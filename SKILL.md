@@ -116,16 +116,21 @@ Every run operates in one of **3 modes** (default: `MODE: INTERACTIVE`):
 
 ---
 
-## Workflow (7 Mandatory Stages & Mode-Aware Gates)
+## Workflow (7 Mandatory Stages & Mode-Aware Gates — Voidmetric `v6.5`)
 
-### Stage 1 — Topic Intake, Mode, Tone Alignment & Asset Request
+### Stage 1 — Topic Intake, Mode, Tone Alignment & `v6.5` 3D/Audio Asset Request
 1. Confirm active mode (`INTERACTIVE`, `OVERNIGHT_AUTOPILOT`, or `FAST_REDO`).
-2. Run `whatif_cli.py init-episode` (`--profile cloud-1080p --bootstrap-remotion` in cloud; `--profile local-2k` on local GPU PC).
+2. Run `whatif_cli.py init-episode` (`--profile cloud-1080p --bootstrap-remotion` in cloud / Codex; `--profile local-2k` on local GPU PC).
 3. **Strict Visual-Tone Integrity (Match the Source Anime's Reality!):** Record the source anime's exact visual reality in `LORE_FACT_SHEET.md` & `PLAN.md`. **NEVER** add fantasy magic halos, glowing energy auras, levitation, or sci-fi beams to grounded/non-supernatural anime (like *Dr. STONE*, *Death Note*, *Vinland Saga*, *Blue Lock*, *Haikyu!!*) — tell grounded stories through bespoke physical environments, realistic props, expressive character acting, and physical micro-FX (steam, chalk dust, rain, sparks) only when physically earned!
-4. Ask the user for (unless ALREADY uploaded upfront):
-   - **Reference images** for the title character (front, 3/4, outfit, iconic props/VFX) — noting clearly that if Stage 3's script features ANY additional named canon character on screen, you **MUST** ask for reference images for EVERY additional named character before Stage 4!
-   - **Voiceover plan** (~52–62 s `.mp3`/`.wav`, target 150–175 words).
-5. Give the user **5 custom SFX generation prompts** tailored strictly to this specific episode's world and story beats.
+4. **3D Character Asset Priority Order (`v6.5` — Hunyuan 3D V3.6 `.glb` & `.vrm` First!):**
+   - **Priority 1 — User-Uploaded `.glb` / `.vrm` Models (ALWAYS PREFERRED!):** If the user uploads **Hunyuan 3D V3.6 `.glb`** models (Multi-View `50k` or `Low-Mode`, `2K/4K PNG`, `Delighting ON`), downloaded **`.glb` / `.vrm`** rigs (Sketchfab / VRoid Hub / Booth / Blender), or **`.vrma`** motion clips, immediately copy them into `workspace-remotion/public/assets/` and **ALWAYS use those real models** via `loadAnimeGLB` (`asset3d_core.ts`) or `loadVRMCharacter` (`vrm_core.ts`) — **NEVER ignore or replace an uploaded `.glb`/`.vrm` with a procedural doll!**
+   - **Priority 2 — Request Missing `.glb` / `.vrm` at Stage 1/3:** If the user hasn't uploaded the title character's `.glb`/`.vrm` yet, give them the exact **Hunyuan 3D V3.6 Multi-View Settings** (`3d.hunyuan.tencent.com` → `Model: 3D生成-V3.6`, `Mode: 图生低模 (Low-Mode)` or `高模生成` at **`50k`** [NEVER `2M`!], `Multi-View: ONLY Front (top-center) + Left-Side (middle-left) + Back (bottom-center)` — leave the 2 top 3/4 corners & right-side blank!, `Texture: ON`, `2K/4K`, `Delighting 去光处理: ON`, `Format: PNG`, `Seamless: OFF`, export **`.glb`**) or let them upload a downloaded `.vrm`/`.glb`.
+   - **Priority 3 — Procedural `rig3d_core.ts` Fallback:** ONLY sculpt procedural `buildAnimeHead3D` rigs when the user provides 2D references WITHOUT a `.glb`/`.vrm` (and use `rig3d_mc.ts` for the locked Channel MC if no `channel_mc.vrm` is supplied).
+5. **Audio Asset Request (`v6.5` Local AI Audio Studio + Physical DSP):**
+   - Ask for (unless already uploaded upfront):
+     - **Voiceover** (~52–62 s `.wav`/`.mp3`, target 150–175 words — user-recorded OR generated locally in **Voidmetric Studio `v6.5` Tab 4** via **`Kokoro-82M`** / **`F5-TTS v1`**).
+     - Optional custom **48 kHz AI SFX** (`MOSS-SoundEffect-v2.0`) and **48 kHz Stereo Instrumental BGM** (`ACE-Step 1.5 Turbo`), which blend seamlessly with `audio_studio.mjs`.
+   - Always give the user **5 custom `MOSS-SoundEffect-v2.0` SFX prompts** AND **1 custom `ACE-Step 1.5 Turbo` instrumental soundtrack prompt** tailored strictly to this episode's world and story beats.
 
 ### Stage 2 — Mandatory Full-Canon Lore & Power Fact-Checker Gate
 > [!CAUTION]
@@ -137,63 +142,86 @@ Every run operates in one of **3 modes** (default: `MODE: INTERACTIVE`):
    - **Tier 3 (STRICTLY EXCLUDE unless requested):** Non-canon filler arcs, non-canon movies/OVAs, uncited fan wiki claims, and powerscaling myths.
 2. Use live web search to verify every mechanic, cost, limitation, and feat, and fill `projects/<slug>/LORE_FACT_SHEET.md` (with chapter/databook/episode citations, unadapted manga/novel spoilers flagged, and What-If real-world extrapolations labeled separately from canon).
 
-### Stage 3 — ~60s Viral Script, Retention Hook, Adversarial Lore Audit & Named-Cast Reference Lock (**GATE 1**)
+### Stage 3 — ~60s Viral Script, Retention Hook, Adversarial Lore Audit & Named-Cast Asset Lock (**GATE 1**)
 1. Draft `projects/<slug>/SCRIPT.md` (**150–175 words**, **`52–62 s` target — NEVER exceed `65 s`!**). Design a fresh, natural viral beat arc tailored to the specific power and twist — avoid robotic gimmicks like forced standalone `"Wrong."` drops.
 2. **First-3-Seconds Retention Hook Check (`f0–f90`):** Confirm that within the first `2.8 s`, the viewer immediately sees **2+ kinetic visual beats** (never a static medium standing shot or slow fade-in!) using physical macro detail, shallow-DOF rack focus, or immediate physical consequence matched to the anime's genre.
-3. **Adversarial Lore Audit & Mandatory `On-Screen Named Cast Roster` Reference Gate (ZERO Unreferenced Named Characters!):**
+3. **Adversarial Lore Audit & Mandatory `On-Screen Named Cast Roster` Asset Gate (ZERO Unreferenced Named Characters!):**
    - Independently try to **disprove every factual claim** in `SCRIPT.md` against `LORE_FACT_SHEET.md` and official canon. Record `PASS` sign-off.
-   - Fill out **`## On-Screen Named Cast Roster`** in `SCRIPT.md` listing **EVERY** named canon anime/manga character appearing on screen (excluding ONLY the locked Channel MC and generic unnamed background humans like a random guard/teller/passerby):
-     - **If ANY extra named canon character appears beyond the title character**, you **MUST explicitly ask the user for reference images for EVERY SINGLE ONE of them at Stage 3 BEFORE Stage 4** (or let them opt to depict those beats via props, cutaways, POV, silhouettes, or the title character alone).
-     - **If the user ONLY supplied references for the title character** (including in `MODE: OVERNIGHT_AUTOPILOT`!), **STRICTLY DO NOT sculpt or show extra named canon anime characters from memory!**
+   - Fill out **`## On-Screen Named Cast Roster & 3D Model Sources`** in `SCRIPT.md` listing **EVERY** named canon anime/manga character appearing on screen and their exact 3D source (`Hunyuan 3D V3.6 .glb` | `Downloaded .vrm/.glb` | `Locked Channel MC` | `Procedural rig3d_core.ts`):
+     - **If ANY extra named canon character appears beyond the title character**, you **MUST explicitly ask the user for a `.glb`/`.vrm` or reference images for EVERY SINGLE ONE of them at Stage 3 BEFORE Stage 4** (or let them depict those beats via props, cutaways, POV, silhouettes, or the title character alone).
+     - **If the user ONLY supplied a `.glb`/`.vrm`/refs for the title character** (including in `MODE: OVERNIGHT_AUTOPILOT`!), **STRICTLY DO NOT invent or sculpt extra named canon anime characters from memory!**
 4. **Stage 3 Mode Gate:**
-   - **`MODE: INTERACTIVE`:** Present `LORE_FACT_SHEET.md`, flagged spoilers, `SCRIPT.md` (with `On-Screen Named Cast Roster` & explicit reference requests for ALL listed named characters), and the 5 SFX prompts. **STOP and wait for approval + voiceover + references.**
-   - **`MODE: OVERNIGHT_AUTOPILOT`:** If voiceover/refs are not yet uploaded, pause **ONCE** to collect them, then run **Stages 4 → 7 nonstop with ZERO further pauses**. If already uploaded upfront, align `SCRIPT.md`, lock the visible named cast strictly to uploaded references, and proceed nonstop through Stages 4 → 7.
+   - **`MODE: INTERACTIVE`:** Present `LORE_FACT_SHEET.md`, flagged spoilers, `SCRIPT.md` (with `On-Screen Named Cast Roster`, 5 `MOSS-SFX` prompts, 1 `ACE-Step 1.5` instrumental BGM prompt, and Hunyuan 3D V3.6 settings if `.glb` is pending). **STOP and wait for approval + voiceover + `.glb`/`.vrm`/refs.**
+   - **`MODE: OVERNIGHT_AUTOPILOT`:** If voiceover or character `.glb`/`.vrm`/refs are not yet uploaded, pause **ONCE** to collect them, then run **Stages 4 → 7 nonstop with ZERO further pauses**. If already uploaded upfront, lock the visible named cast strictly to uploaded assets and proceed nonstop through Stages 4 → 7.
 
-### Stage 4 — 3D Anime Rig Showcase (**HARD STOP IN `INTERACTIVE` | AUTONOMOUS SELF-CRITIQUE IN `OVERNIGHT_AUTOPILOT`**)
+### Stage 4 — 3D Cast & Imported `.GLB` / `.VRM` Showcase (**HARD STOP IN `INTERACTIVE` | AUTONOMOUS SELF-CRITIQUE IN `OVERNIGHT_AUTOPILOT`**)
 > [!CAUTION]
-> - **`MODE: INTERACTIVE`:** **HARD STOP BEFORE VIDEO CREATION** — Build all named character rigs, render turnaround + close-up + expression plates (`f0..f5`), and get explicit user approval before Stage 5–7.
-> - **`MODE: OVERNIGHT_AUTOPILOT`:** Execute a **strict autonomous visual self-critique loop (up to 2 fix iterations)** comparing EVERY rendered `CastSheet3D` plate against the user's reference images, save `projects/<slug>/out/preview_cast_sheet.jpg`, and proceed straight to Stage 5.
+> - **`MODE: INTERACTIVE`:** **HARD STOP BEFORE VIDEO CREATION** — Load/build all named characters, render turnaround + **head/face close-up** + cast lineup plates (`f0..f5`) via `CastSheet3D`, and get explicit user approval before Stage 5–7.
+> - **`MODE: OVERNIGHT_AUTOPILOT`:** Execute a **strict autonomous visual self-critique loop (up to 2 fix iterations)** inspecting EVERY rendered `CastSheet3D` plate (including zoomed face close-up, grounding at `y = 0`, upright facing, cel shading, and height match vs `1.72 m` Channel MC), save `projects/<slug>/out/preview_cast_sheet.jpg`, and proceed straight to Stage 5.
 
-1. **Reuse `rig3d_mc.ts` untouched as the recurring Channel MC.**
-2. **100% Named-Cast Reference & Showcase Coverage:** EVERY named canon character appearing in Stages 5–6 MUST be built from user-supplied references AND showcased in Stage 4 turnaround + face close-up plates — NEVER sneak unreferenced named characters into Stage 6!
-3. **3D Character Anatomy, Hair, Proportions & Acting Craft (`rig3d_core.ts`):**
-   - **NEVER** sculpt humanoid anime heads from plain spheres or circular rings — always use `buildAnimeHead3D({ archetype })` + `createAnimeFaceController()` + `makeAnimeMat({ isFace: true })` (sharp V-chin, upswept 3/4 jawline, planar front UVs, real 3D nose & ears, 10 live expressions, per-character independent organic blinking `1.9–2.8 s`, and live iris `setGaze(gx, gy)` with persistent `customDraw` scars/markings!).
-   - **NO Phantom Lip-Sync + 2-Frame Reaction Lead:** Voidmetric Shorts use an off-screen narrator — **ALWAYS leave `talk = false`** (omit the 3rd arg: `rig.setExpr?.(expr, t)`) during narration! Only pass `talk = true` if that specific character directly speaks a voiced line or battle cry. Trigger expression/gaze swaps **`2 frames` before** spoken punch words!
-   - Match canonical proportions, curved S-wave multi-lock 3D hair (`sculptCurveTube`, bangs framing — never covering — eyes), detailed costumes, and 5-finger articulated hands (`buildHand3D`).
-4. Export `.glb` rigs via `scripts/export_rigs_glb.mjs`, visually compare all rendered plates directly against the user's reference images, fix every flaw, then exit Stage 4 per the active mode gate.
+1. **Channel MC:** Use `channel_mc.vrm` if supplied in `public/assets/`, otherwise reuse `rig3d_mc.ts` untouched.
+2. **Loading Uploaded `.GLB` Models (Hunyuan 3D V3.6 / Downloaded Rigs — `asset3d_core.ts`):**
+   - Copy every user-supplied `.glb` into `workspace-remotion/public/assets/<name>.glb`.
+   - Load via `loadAnimeGLB(staticFile("assets/<name>.glb"), { targetHeight: 1.72, outlineWidth: 0.0045 })` — automatically converts Hunyuan's delighted PNG textures into `ANIME_LIGHT`-synced 3-band cel shading + smooth outlines, normalizes scale to meters, grounds feet cleanly at `y = 0`, and places `SkinnedMesh` rigs on layer `NOINK` so `InkPass` never draws ghost T-pose outlines!
+   - Inspect orientation on `CastSheet3D`: if a downloaded `.glb` faces `-Z` or `±X`, rotate `asset.root.rotation.y` cleanly so front faces `+Z` toward the camera.
+   - Verify **zero blank Frame 0**: ALWAYS preload all async `.glb`/`.vrm`/`.vrma` assets with `delayRender()` in the **outer React component BEFORE mounting `<ThreeCanvas>`**!
+3. **Loading Uploaded `.VRM` + `.VRMA` Models (`vrm_core.ts`):**
+   - Load via `loadVRMCharacter(staticFile("assets/<name>.vrm"), { targetHeight: 1.72 })` + `loadVRMAnimation(staticFile("assets/<clip>.vrma"))`. Call `vrm.syncLighting()`, `vrm.setExpr(expr, t)` (ALWAYS keep `talk = false` during off-screen narration!), and deterministic `vrm.setFrame(f, 30)`.
+4. **Procedural Fallback (`rig3d_core.ts` — ONLY when no `.glb`/`.vrm` was supplied for a character):**
+   - **NEVER** sculpt humanoid anime heads from plain spheres or circular rings — always use `buildAnimeHead3D({ archetype })` + `createAnimeFaceController()` + `makeAnimeMat({ isFace: true })` (sharp V-chin, upswept 3/4 jawline, real 3D nose & ears, 10 expressions, blinking, live `setGaze`, `talk = false` during narration, `sculptCurveTube` hair, `buildHand3D` 5-finger hands). Export `.glb` via `scripts/export_rigs_glb.mjs`.
 
-### Stage 5 — Physical Audio Studio Mastering & Rock-Steady Karaoke Subtitle Sync
-1. Keep the user's voiceover **100% untouched** — run `whatif_cli.py align-voice` to create 48 kHz 24-bit `voice.wav` and exact Whisper timestamps (`words.json`).
+### Stage 5 — Audio Mastering (`v6.5` Local AI Audio + Physical DSP) & Exact `stable-ts` Subtitle Sync
+1. Keep the user's voiceover (`Kokoro-82M`, `F5-TTS v1`, or user recording) **100% untouched** — run `whatif_cli.py align-voice --script-text projects/<slug>/SCRIPT.md --engine auto` (`stable-ts` exact forced alignment against `SCRIPT.md` so anime names like Senku, Beerus, Kyoka Suigetsu, or Mahoraga NEVER misspell or drift!) to create 48 kHz 24-bit `voice.wav` + `words.json`.
 2. Run `whatif_cli.py sync-subtitles --max-words 3` (orphan-free 1–3 word steady karaoke `subtitles_data.ts`) + `export-srt`.
 3. Once `story.ts` timing is finalized (or updated in Stage 6), run `whatif_cli.py extract-events --story-ts src/videos/<slug>/story.ts --remotion-root ./workspace-remotion --output projects/<slug>/audio/events.json` so picture-locked `AUDIO_EVENTS`, `SHOCKWAVES`, and `IMPACT_FRAMES` snap cleanly to exact 30 fps frames!
-4. Configure `projects/<slug>/audio/audio_cues.json` (custom `music_wav` OR bespoke physical-instrument synthesis via `scale_root_hz`, `scale_intervals`, `cutoff_hz`, `drums`, `bpm`, `acts`, `default_space` parametric room IR, `rises`, custom `sfx_files`, and physical SFX primitives in `cues`) and run `node projects/<slug>/audio/audio_studio.mjs` (or `python3 mix_episode.py`, which automatically delegates to `audio_studio.mjs`) to master `mix.wav` (`-14.5 LUFS`, true peak `<= -1.1 dBTP`) with automatic `1.9–3.0 kHz` voice-presence carving, Bark-band SFX stand-out lift, and pre-impact silence dips!
+4. Configure `projects/<slug>/audio/audio_cues.json` using user-provided / Tab 4 **`ACE-Step 1.5 Turbo` `music.wav`** + **`MOSS-SoundEffect-v2.0` `sfx_files`** (and/or bespoke Node.js physical synthesis via `phys_inst.mjs` & `phys_sfx.mjs` with parametric room IR `default_space`), then run `node projects/<slug>/audio/audio_studio.mjs` (or `python3 mix_episode.py`) to master `mix.wav` (`-14.5 LUFS`, true peak `<= -1.1 dBTP`) with automatic `1.9–3.0 kHz` voice-presence carving, Bark-band SFX stand-out lift, and pre-impact silence dips!
 
-### Stage 6 — 100% Bespoke Painted 3D Worlds, Custom Lighting, Custom Camera Directing, Bespoke Acting & Zero-Clipping Look-Check Gate
-1. **100% Bespoke Painted 3D Worlds & Props (`env3d_core.ts`, `props3d_core.ts`):**
-   - Author **every spatial location & hero prop uniquely for this episode** using `makePaintedMat` / `makeEnvTex` / `celTex` / `hash01` and socket held props via `attachToHand` / `attachThroughGrip`.
-   - **Painted Texture Craft (`mromidev` `textures.md` Principles):**
-     - Every major floor, wall, road, ground, or architectural facade MUST carry a deterministic painted `CanvasTexture` (`hash01()`, NEVER `Math.random()` and NEVER flat untextured Play-Doh boxes!).
-     - Use bright sunlit albedos, **colored darks** (`L* >= 18` — deep navy, plum, slate blue-grey, NEVER flat crushed `#000000` blobs!), and thin warm-tinted texture seams (`~0.4×` albedo) so surface lines never fight `InkPass` silhouettes.
-     - Build outdoor skies with layered 3-tone clouds (lit crown, mid transition, cool lavender/violet underside) and rain/night streets with glossy wet reflections + warm contrasting practical lights (windows, lamps, headlights).
-2. **Bespoke 3-Act Custom Lighting & Full Character-to-World Integration (`lights.ts`, `world.ts`):**
-   - Define custom episode lighting moods directly in `lights.ts` via `makeLightPreset({ ... })` shifting color temperature across acts!
-   - **Physical Lighting Craft (`mromidev` `lighting.md` Principles):** Keep sunlit daylight shadows bright & colorful (`shade/lit ≈ 0.46–0.52`, cool/pastel-lavender — NEVER muddy dark brown!), keep sunset/twilight/storm shadows richly chromatic (violet-blue, indigo, steel-blue), compress vivid sky gradient stops into `0°–26°` elevation so deep sky color shows inside a `40°` vertical FOV, drive `sunDisc` for glowing backlit HDR sun halos, AND always sync ALL 5 `ANIME_LIGHT` uniforms (`uLightDir`, `uKeyColor`, `uAmbientTint`, `uRimTint`, `uRimBoost`) so 3D characters live INSIDE the shot's lighting instead of looking pasted-on paper-white!
-   - Keep **`FilmOpticsEffect`** enabled at the end of `EffectComposer` (3-scale warm 35mm halation, radial corner CA leaving faces tack-sharp in center, C1 `tanh` highlight shoulder roll-off, ragged `SHOCKWAVES` refraction rings, and luminance-enveloped film grain).
-3. **100% Custom Multi-Keyframe Camera Directing, Cinema DOF & Pacing (`cam3d_core.ts`, `WhipBlur`, `sakuga_fx.tsx`):**
-   - **Custom Angles Every Shot — ZERO Static Tripods:** Compose bespoke `{ pos, look, fov, roll }` camera trajectories tailored to every shot (tight close-ups, macro prop inserts, 1st-person POV, high/low angles, orbits, tracking arcs, cranes, over-the-shoulder, Rule-of-Thirds mediums, and at least 1 dedicated visual mechanism cutaway/cross-section when explaining the canon catch!).
-   - **Anti-Tripod Motion Grammar:** Chain `2–4` custom `CamKey` keyframes per 3–6 s shot via `runCamKeys(CAMS[id], f)` (targeting `4.5–7.5` real camera moves per 10 s, median `1.5–3.6 px/f`). Use exponential push-ins (`dollyPush`/`zoomPush` + `pushK`), symmetric `glide` (`18–36 f`) for same-room reframes, `cut: true` for large reframes, fast `8–13 f` whips (auto-blurred by 16-tap `WhipBlur`), `±4°–8°` rolled emphasis beats (`rolledCam`), 7-frame `applyImpactKicks15Hz` on hits, and **`6–8 f` `XFADE`** crossfades on major act/location jumps!
-   - **True Cinema DOF + `focusOnPoint` + Foreground Parallax:** Use `cInf: 0` on wides and rich bokeh **`cInf: 10–15`** on close-ups/mediums/inserts (NEVER weak `cInf: 2–3`!). Whenever `cInf >= 8`, lock sharp focus onto the hero via **`focusDist: focusOnPoint(camAt(id, f), heroPos)`** so tilted cameras NEVER accidentally blur the character! Place foreground framing edges at `0.35–0.5× focusDist` (`10–25%` of one edge) for 3D parallax.
-   - **Genre-Matched Sakuga Punctuation:** On supernatural/action/thriller shorts, place `2–4` crisp `2–3 f` `IMPACT_FRAMES` / `HIT_STOPS` / Kanada clumped `SPEEDLINES` / angular `KITE_BOLTS` / `SHOCKWAVES` refraction rings on peak power/reveal hits (`0–2 f` before the punch word), and sweep fast punches/slashes with `createLimbSmearRibbon` or `createAfterImageMat`!
-4. **Custom 26-Bone Character Acting (+ Optional Reusable Movements) & Custom 3D GLSL VFX (`anim3d_core.ts`, `vfx3d.ts`):**
-   - Author custom shot-specific poses directly on the character's 26-bone skeleton via `createPose` + `applyPoseSnapshot` + `blendPoseSnapshots` + `applySecondarySway`, **OR** optionally use/blend any of the 18 reusable humanoid movements in `anim3d_core.ts` (`applyAnimeMotion` / `blendAnimeMotions` — `idle_hero`, `walk`, `run`, `run_skirt_safe`, `sprint_lean`, `hover_float` *(only if canonically flying!)*, `power_charge`, `finger_snap`, `palm_blast`, `sword_slash`, `punch_combo`, `recoil_hit`, `kneel_exhausted`, `wheeze_knees`, `inspect_prop`, `write_board`, `talk_gesture`, `sit_desk`)! Use held anticipation → crisp impact timing on punch words, skirt/coat-safe leg arcs, and never leave MC frozen holding an invisible orb!
-   - Author bespoke episode-specific 3D VFX, physical FX, and 3D action smears directly via `createCustomVFXMat` + `NOISE_GLSL` + `getGlowSpriteTex` + `createLimbSmearRibbon` + `createAfterImageMat` + `setNoInkTree`. Always call `cast.update` + `root.updateMatrixWorld(true)` BEFORE bone-locking VFX or smear ribbons via `bone.localToWorld(...)`.
-5. **Mandatory Automated Gates + 16-Tile Visual Look-Check:**
+### Stage 6 — 100% Bespoke Painted 3D Worlds, Custom Lighting, Custom Camera Directing, `.GLB`/`.VRM` Acting & Zero-Clipping Look-Check Gate
+1. **MANDATORY Frame-0 Async Preload Pattern (NEVER Render a Blank Frame 0!):**
+   Whenever an episode uses `loadAnimeGLB`, `loadMultiPartGLB`, `loadVRMCharacter`, `loadVRMAnimation`, or `bakeRapierDestruction`, ALWAYS await ALL promises inside the **outer Remotion React component** using `delayRender()` / `continueRender()` and **only mount `<ThreeCanvas>` once `assets !== null`**:
+   ```tsx
+   const [handle] = useState(() => delayRender("load-voidmetric-v65-assets"));
+   const [assets, setAssets] = useState<LoadedAssets | null>(null);
+   useEffect(() => {
+     let alive = true;
+     Promise.all([
+       loadAnimeGLB(staticFile("assets/hero.glb"), { targetHeight: 1.72 }),
+       // loadVRMCharacter(...), bakeRapierDestruction(...)
+     ]).then(([hero]) => {
+       if (!alive) return;
+       setAssets({ hero });
+       continueRender(handle);
+     }).catch((e) => cancelRender(e));
+     return () => { alive = false; };
+   }, [handle]);
+   if (!assets) return null;
+   return <ThreeCanvas ...><Scene assets={assets} /></ThreeCanvas>;
+   ```
+2. **100% Bespoke Painted 3D Worlds & Props (`env3d_core.ts`, `world_fx.ts`, `props3d_core.ts`):**
+   - Author **every spatial location & hero prop uniquely for this episode** using `makePaintedMat` / `makeEnvTex` / `celTex` / `hash01` (plus `createAnimeWaterMat`, `createWindGrassField`, `createShinkaiCloudDeck`, `createParametricTree`, `createMangaTextPlane3D`) and socket held props via `attachToHand` / `attachPropToHand` / `attachPropToBone`.
+   - **Painted Texture Craft (`mromidev` `textures.md` Principles):** Every major floor, wall, road, ground, or facade MUST carry a deterministic painted `CanvasTexture` (`hash01()`, NEVER `Math.random()` and NEVER flat untextured Play-Doh boxes!), bright sunlit albedos, **colored darks** (`L* >= 18`), thin warm-tinted seams (`~0.4×` albedo), 3-tone cumulus clouds, and wet-night reflections where appropriate.
+3. **Bespoke 3-Act Custom Lighting & Full Character-to-World Integration (`lights.ts`, `world.ts`):**
+   - Define custom episode lighting moods in `lights.ts` via `makeLightPreset({ ... })` shifting color temperature across acts!
+   - Keep sunlit shadows bright & colorful (`shade/lit ≈ 0.46–0.52`), compress vivid sky gradient stops into `0°–26°` elevation, drive `sunDisc`, AND always sync ALL 5 `ANIME_LIGHT` uniforms (`uLightDir`, `uKeyColor`, `uAmbientTint`, `uRimTint`, `uRimBoost`) so `.glb`, `.vrm`, and procedural characters live INSIDE every lighting mood! Keep **`FilmOpticsEffect`** enabled at the end of `EffectComposer`.
+4. **100% Custom Multi-Keyframe Camera Directing, Cinema DOF & Pacing (`cam3d_core.ts`, `WhipBlur`, `sakuga_fx.tsx`):**
+   - **Custom Angles Every Shot — ZERO Static Tripods:** Chain `2–4` custom `CamKey` keyframes per 3–6 s shot via `runCamKeys(CAMS[id], f)` (targeting `4.5–7.5` moves per 10 s, median `1.5–3.6 px/f`). Use `dollyPush`/`zoomPush` + `pushK`, symmetric `glide` (`18–36 f`), `cut: true` on large reframes, `8–13 f` whips (16-tap `WhipBlur`), `±4°–8°` `rolledCam`, `applyImpactKicks15Hz`, and **`6–8 f` `XFADE`** crossfades on major act/location jumps!
+   - **True Cinema DOF + `focusOnPoint` + Foreground Parallax:** Use `cInf: 0` on wides and rich bokeh **`cInf: 10–15`** on close-ups/mediums/inserts (NEVER weak `cInf: 2–3`!), locking sharp focus with **`focusDist: focusOnPoint(camAt(id, f), heroPos)`** whenever `cInf >= 8`!
+   - **Genre-Matched Sakuga Punctuation:** On supernatural/action/thriller shorts, place `2–4` crisp `2–3 f` `IMPACT_FRAMES` / `HIT_STOPS` / `SPEEDLINES` / `KITE_BOLTS` / `SHOCKWAVES` rings (`0–2 f` before the punch word), `createLimbSmearRibbon`, `bakeRapierDestruction` rubble, and `createDeterministicQuarksRig` GPU sparks!
+5. **Character Acting Across All 3 Rig Tiers (`.GLB`, `.VRM`, & Procedural `rig3d_core.ts`):**
+   - **Hunyuan 3D / Downloaded `.GLB` (`asset3d_core.ts`):**
+     - If rigged with embedded animations: drive deterministically via `asset.setFrame(f, 30)`.
+     - If rigged without embedded clips: pose arms/head/spine cleanly per shot via `asset.poseBone("RightArm", rx, ry, rz)` / `asset.bones` and socket props via `asset.attachPropToBone("RightHand", prop)`.
+     - If static unrigged `.glb`: keep alive on camera via `asset.applySubtleIdle(f, 30)` + expressive staging, turnaways, prop reveals, foreground parallax, and kinetic camera directing (`runCamKeys`)!
+   - **VRM Characters (`vrm_core.ts`):** Drive via `playVrma` / `applyProceduralActing`, `setExpr(expr, t)` (`talk = false`!), `setGaze`/`lookAtWorld`, `attachPropToHand`, and `setFrame(f, 30)`.
+   - **Procedural Rigs (`rig3d_core.ts` + `anim3d_core.ts`):** Custom 26-bone poses (`createPose`), `applyTwoBoneIK`/`applyFootLockIK`, `bakeSpringChain`, or optional 18 reusable motions (`applyAnimeMotion` / `blendAnimeMotions`), keeping `talk = false` during off-screen narration.
+   - Always call `root.updateMatrixWorld(true)` BEFORE bone-locking VFX or smear ribbons via `bone.localToWorld(...)` on layer `NOINK`.
+6. **Mandatory Automated Gates + 16-Tile Visual Look-Check:**
    - Pass ALL 4 checks BEFORE packaging: `npx tsc --noEmit` (`0` errors), `whatif_cli.py check-framing` (`PASS`), `whatif_cli.py check-camera --story-ts` (`PASS`), and `whatif_cli.py check-beats` (`PASS`).
-   - Render all 16 frames of `EpisodeLookCheck3D` (`540×960`), tile into `preview_lookcheck_sheet.jpg`, and **visually inspect EVERY tile** — fix any clipped limb, out-of-focus hero, untextured surface, or off-model detail!
+   - Render all 16 frames of `EpisodeLookCheck3D` (`540×960`), tile into `preview_lookcheck_sheet.jpg`, and **visually inspect EVERY tile** — fix any blank frame-0, flipped/floating `.glb`, ghost T-pose outline, clipped limb, out-of-focus hero, untextured surface, or off-model detail!
 
-### Stage 7 — Package `.zip` for Local PC Render Studio (Primary) & Final Delivery
-1. **DEFAULT CLOUD DELIVERY (Gemini Tasks / Codex → Local PC Render Studio — Native 2K GPU):**
-   - Confirm `projects/<slug>/out/shots.json` and mastered `projects/<slug>/audio/mix.wav` (`-14.5 LUFS`) exist.
+### Stage 7 — Package `.zip` for Voidmetric PC Render Studio `v6.5` (Primary) & Final Delivery
+1. **DEFAULT CLOUD / CODEX DELIVERY (Codex / Gemini Tasks → Voidmetric PC Render Studio `v6.5` — Native 2K GPU):**
+   - Confirm `workspace-remotion/public/assets/` contains all used `.glb`/`.vrm`/`.vrma` files, `projects/<slug>/out/shots.json` exists, and mastered `projects/<slug>/audio/mix.wav` (`-14.5 LUFS`) exists.
    - Package cleanly via:
      ```bash
      python3 scripts/whatif_cli.py package-pc \
@@ -202,7 +230,8 @@ Every run operates in one of **3 modes** (default: `MODE: INTERACTIVE`):
        --out-zip ./episode_<slug>_pc_bundle.zip \
        --output /tmp/pkg_pc.json
      ```
-   - Deliver `./episode_<slug>_pc_bundle.zip` + `preview_cast_sheet.jpg` + `preview_lookcheck_sheet.jpg` + concise QA summary for drag-and-drop native 2K rendering in **Voidmetric PC Render Studio** (`http://127.0.0.1:7860`).
+   - Verify `/tmp/pkg_pc.json` shows `contains_mastered_mix_wav: true`, `contains_shots_json: true`, and lists every `.glb`/`.vrm`/`.vrma` inside `bundled_3d_assets`!
+   - Deliver `./episode_<slug>_pc_bundle.zip` + `preview_cast_sheet.jpg` + `preview_lookcheck_sheet.jpg` + concise QA summary for 1-click drag-and-drop native **2K (`1440×2560`, 30 fps, `EFFECT_MSAA=4`, `--gl=angle`)** rendering in **Voidmetric PC Render Studio `v6.5`** (`http://127.0.0.1:7860`).
 2. **Optional Cloud Self-Render Fallback:** Only if user explicitly requests cloud MP4 render — run `whatif_cli.py render-cloud` (`300`-frame chunks, `--gl swangle --concurrency 1`) + `qa-audit --profile cloud-1080p`.
 3. **Direct Local GPU PC CLI (`local-2k`):** `REMOTION_TMP=F:/remotion-tmp`, render `EpisodeShort2K` (`--crf=16 --gl=angle --concurrency=4`), mux AAC 256k, clean temp caches, run `qa-audit --profile local-2k`.
 
@@ -213,23 +242,27 @@ Every run operates in one of **3 modes** (default: `MODE: INTERACTIVE`):
 | Contract | Locked Rule |
 |---|---|
 | **Zero Hardcoding** | Every set, texture, lighting mood, camera angle/path, character pose, prop, VFX shader, and score is authored bespoke per episode from pure primitives |
-| **Channel MC Rig** | `templates/rigs3d/rig3d_mc.ts` (locked recurring host) |
+| **3D Cast Priority (`v6.5`)** | Uploaded **Hunyuan 3D V3.6 `.glb` (`50k`/`Low-Mode`, Delighting ON, PNG 2K/4K)** & downloaded **`.vrm`/`.glb`** ALWAYS take priority over procedural dolls (`public/assets/` + `loadAnimeGLB` / `loadVRMCharacter`) |
+| **Frame-0 Async Preload** | ALWAYS await `loadAnimeGLB`, `loadVRMCharacter`, `loadVRMAnimation`, and `bakeRapierDestruction` with `delayRender()` in the outer React component BEFORE mounting `<ThreeCanvas>` |
+| **Skinned `NOINK` Rule** | All `VRM` and `SkinnedMesh` `.glb` meshes MUST stay on layer `NOINK` so `InkPass` never draws ghost T-pose outlines |
+| **Channel MC Rig** | `channel_mc.vrm` (when supplied in `public/assets/`) or locked `templates/rigs3d/rig3d_mc.ts` |
 | **Subtitles** | `Subtitles.tsx`: `66px` baseline (`height / 1920` scaled), bundled `Montserrat-Black.ttf`, crisp dark outline + karaoke highlight, **NO black box**, **NO bounce** |
 | **9:16 Safe Frustum** | `halfWidth = D * tan(fov/2) * 0.5625`; `0` clipped heads/limbs/props (`check-framing` PASS) |
 | **Anti-Tripod Camera** | `check-camera` PASS (`median >= 0.85 px/f`, `hold <= 45%`, `bursts >= 2.5/10s`, `0` static tripod shots) |
-| **Cloud 1080p / Local 2K** | Cloud: `1080×1920`, `30 fps`, `EFFECT_MSAA = 2` (NEVER 0!), `--gl=swangle --concurrency=1`; Local PC: `1440×2560`, `30 fps`, `EFFECT_MSAA = 4`, `--gl=angle --concurrency=4`, `-14.5 LUFS` |
+| **Cloud 1080p / Local 2K** | Cloud/Codex: `1080×1920`, `30 fps`, `EFFECT_MSAA = 2` (NEVER 0!), `--gl=swangle --concurrency=1`; Local PC: `1440×2560`, `30 fps`, `EFFECT_MSAA = 4`, `--gl=angle --concurrency=4`, `-14.5 LUFS` |
 
 ---
 
 ## Common Mistakes (Never Repeat!)
 
 1. **NEVER Set `EFFECT_MSAA = 0` With `LensBlur` (100% Black Screen Bug!):** Always use `EFFECT_MSAA = 2` on CPU `swangle` and `EFFECT_MSAA = 4` on GPU.
-2. **OOM Crash on CPU Cloud Sandboxes:** Always use `--gl=swangle --concurrency=1` and 300-frame chunks (`render-cloud`) if cloud-rendering.
-3. **Floating or Behind-the-Hand VFX:** Call `root.updateMatrixWorld(true)` first, attach via `bone.localToWorld(...)`, and place VFX strictly on layer `NOINK`.
-4. **9:16 Edge Clipping:** Always pass `check-framing` and visually inspect all 16 tiles of `EpisodeLookCheck3D`.
-5. **NaN Bloom Blackout:** Always clamp non-integer powers as `Math.pow(Math.max(0, x), exp)`.
-6. **`dispose={null}` on `InkPass`:** Never put `dispose={null}` on `<primitive object={fx.ink} />`; dispose safely in `useEffect`.
-7. **Phantom Lip-Sync During Narrator Voiceover:** Keep `talk = false` (omit 3rd arg in `rig.setExpr?.(expr, t)`) unless that specific character directly speaks in the audio.
-8. **Static Tripod Cameras:** Never park 1 slow camera keyframe for 3–6 s; chain `2–4` custom `CamKey` moves via `runCamKeys` and pass `check-camera`.
-9. **Inventing Unreferenced Named Anime Characters From Memory:** ALWAYS list EVERY named canon character in Stage 3's `On-Screen Named Cast Roster`, ask for reference images for ALL of them before Stage 4, and showcase ALL of them in Stage 4 `CastSheet3D` — OR keep the visible named cast strictly limited to characters whose reference images were supplied!
-10. **Paper-White Pasted-On Characters, Weak `cInf: 2–3` DOF, or Out-Of-Focus Heroes:** Always sync all 5 `ANIME_LIGHT` uniforms (`uLightDir`, `uKeyColor`, `uAmbientTint`, `uRimTint`, `uRimBoost`) in `world.ts`, use `cInf: 10–15` on CU/MS/Inserts (`0` on wides), and pass `focusDist: focusOnPoint(camAt(id, f), heroPos)` whenever `cInf >= 8`!
+2. **Blank Frame 0 When Loading `.GLB` / `.VRM`:** NEVER load `loadAnimeGLB` / `loadVRMCharacter` inside `<ThreeCanvas>` — ALWAYS `delayRender()` + await in the outer React component and only mount `<ThreeCanvas>` once assets are non-null!
+3. **Ghost T-Pose Black Outlines Over Skinned `.GLB` / `.VRM`:** Keep every `VRM` and `SkinnedMesh` on layer `NOINK` (`asset3d_core.ts` and `vrm_core.ts` do this automatically — never reset their layer back to `0`!).
+4. **Exporting `2M`-Polygon `.GLB` From Hunyuan 3D:** `2M` triangles freeze Three.js/Chromium! Always generate at **`50k`** (or **`图生低模` Low-Mode** / Retopo down to `30k–50k`) with **Delighting (`去光处理`) ON** and **PNG `2K`/`4K`**.
+5. **Ignoring Uploaded `.GLB` / `.VRM` Models:** NEVER overwrite or ignore a user-supplied Hunyuan 3D `.glb` or downloaded `.vrm`/`.glb` by sculpting a procedural capsule doll in its place!
+6. **OOM Crash on CPU Cloud Sandboxes:** Always use `--gl=swangle --concurrency=1` and 300-frame chunks (`render-cloud`) if cloud-rendering.
+7. **Floating or Behind-the-Hand VFX:** Call `root.updateMatrixWorld(true)` first, attach via `bone.localToWorld(...)` / `attachPropToBone`, and place VFX strictly on layer `NOINK`.
+8. **9:16 Edge Clipping & NaN Bloom Blackout:** Always pass `check-framing`, visually inspect all 16 tiles of `EpisodeLookCheck3D`, clamp `Math.pow(Math.max(0, x), exp)`, and never put `dispose={null}` on `<primitive object={fx.ink} />`.
+9. **Phantom Lip-Sync & Static Tripod Cameras:** Keep `talk = false` during off-screen narration, chain `2–4` custom `CamKey` moves per shot via `runCamKeys`, and pass `check-camera`.
+10. **Inventing Unreferenced Named Anime Characters From Memory:** ALWAYS list EVERY named canon character in Stage 3's `On-Screen Named Cast Roster`, ask for `.glb`/`.vrm`/refs for ALL of them before Stage 4, and showcase ALL of them in Stage 4 `CastSheet3D`.
+11. **Paper-White Pasted-On Characters, Weak `cInf: 2–3` DOF, or Out-Of-Focus Heroes:** Always sync all 5 `ANIME_LIGHT` uniforms (`uLightDir`, `uKeyColor`, `uAmbientTint`, `uRimTint`, `uRimBoost`) in `world.ts`, use `cInf: 10–15` on CU/MS/Inserts (`0` on wides), and pass `focusDist: focusOnPoint(camAt(id, f), heroPos)` whenever `cInf >= 8`!

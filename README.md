@@ -21,45 +21,59 @@ A 100% zero-hardcoding, end-to-end production workflow pack and AI agent skill f
 
 ---
 
-## Using This Pack Inside Gemini Tasks / Codex (Choose Your Mode!)
+## Recommended 3D Character Asset Workflow (`v6.5`)
 
-### Mode 1: `OVERNIGHT_AUTOPILOT` (Sleep Mode — Upload Refs + Voiceover & Wake Up to the Ready PC `.zip`)
+1. **Hunyuan 3D V3.6 (`3d.hunyuan.tencent.com` → Multi-View Mode):**
+   - Generate a clean 3-view A-pose sheet (`Front | Side | Back`), upload **ONLY 3 slots** (**Front** top-center, **Left-Side** middle-left, **Back** bottom-center — leave top corners & right-side blank!).
+   - Settings: **`3D生成 - V3.6`**, **`图生低模` (Low-Mode)** or **`高模生成` at `50k`** *(NEVER `2M`!)*, **Texture: ON**, **`2K` or `4K`**, **Delighting (`去光处理`): ON**, **Format: `PNG`**, **Seamless: OFF** → export **`.glb`**.
+2. **Downloaded Studio Rigs (Sketchfab / VRoid Hub / Booth.pm / MMD → Blender):**
+   - Drop **`.vrm`** into **Tab 3 (`VRM & Motion Studio`)** or **`.glb`** into **Tab 2 (`RTX AI Asset Forge`)** (or upload directly into Codex / Gemini Tasks!).
+3. **Local AI Audio (`Voidmetric PC Render Studio v6.5` Tab 4 — 100% Commercial-Safe MIT / Apache 2.0):**
+   - Voiceover: **`Kokoro-82M`** / **`F5-TTS v1`** | 48 kHz AI SFX: **`MOSS-SoundEffect-v2.0`** | 48 kHz Stereo BGM: **`ACE-Step 1.5 Turbo`**.
+
+---
+
+## Using This Pack Inside Codex / Gemini Tasks (Choose Your Mode!)
+
+### Mode 1: `OVERNIGHT_AUTOPILOT` (Upload `.glb`/`.vrm` + Voiceover & Wake Up to the Ready PC `.zip`)
 
 ```text
 Clone my workflow pack from https://github.com/gad4523-maker/anime-whatif-3d-voidmetric.git
-Read SKILL.md completely and run in MODE: OVERNIGHT_AUTOPILOT using `cloud-1080p` settings for Look-Check stills (EFFECT_MSAA=2, --gl=swangle, --concurrency=1).
+Read SKILL.md completely and run Voidmetric v6.5 in MODE: OVERNIGHT_AUTOPILOT using `cloud-1080p` settings for Look-Check stills (EFFECT_MSAA=2, --gl=swangle, --concurrency=1).
 
 Topic: "What If You Woke Up With [CHARACTER]'s Power?"
 
 Rules:
-- ZERO hardcoded presets: author 100% bespoke painted 3D environments (`makePaintedMat`), custom lighting moods (`makeLightPreset`), custom camera angles & trajectories (`runCamKeys` + `focusOnPoint`), bespoke character acting (`createPose`), custom props (`attachToHand`), and bespoke 3D GLSL/physical VFX (`createCustomVFXMat`) tailored strictly to this anime's world and visual reality (zero fantasy magic auras on grounded anime!).
-- ZERO UNREFERENCED NAMED CHARACTERS: Strictly cap visible named anime characters ONLY to characters whose reference images I actually provided (plus locked Channel MC and generic unnamed extras) — NEVER invent extra named canon characters from memory!
-- If I already uploaded my voiceover & references: run Stages 1 -> 7 completely nonstop with ZERO pauses (if not yet uploaded, pause ONCE after Stage 3 with the tight 52–62 s script + On-Screen Named Cast Roster + 5 SFX prompts, then run Stages 4 -> 7 nonstop!).
-- Run autonomous visual self-critique & auto-fix loops (up to 2 iterations) on BOTH Stage 4 `CastSheet3D` (`f0..f5`) AND Stage 6 `EpisodeLookCheck3D` (16 tiles), pass `tsc --noEmit`, `check-framing`, `check-camera --story-ts`, and `check-beats`, and deliver `episode_<slug>_pc_bundle.zip` via `package-pc` (DO NOT CPU-render the video in the cloud!).
+- PRIORITY 1 REAL 3D MODELS: Copy every `.glb` (Hunyuan 3D V3.6 / downloaded) and `.vrm`/`.vrma` file I uploaded straight into `workspace-remotion/public/assets/` and load them via `loadAnimeGLB` (`asset3d_core.ts`) or `loadVRMCharacter` (`vrm_core.ts`) — NEVER ignore or replace my uploaded `.glb`/`.vrm` with a procedural doll!
+- FRAME-0 ASYNC PRELOAD & NOINK SAFETY: Await ALL `loadAnimeGLB` / `loadVRMCharacter` / `bakeRapierDestruction` promises with `delayRender()` in the outer React component BEFORE mounting `<ThreeCanvas>` (zero blank Frame 0!), and keep all VRM / SkinnedMesh rigs on layer `NOINK`.
+- ZERO HARDCODING: Author 100% bespoke painted 3D environments (`makePaintedMat`), custom lighting (`makeLightPreset` + 5-uniform `ANIME_LIGHT` sync), custom camera paths (`runCamKeys` + `focusOnPoint`), bespoke character acting (`poseBone` / `setFrame` / `applySubtleIdle` / `playVrma` / `createPose`), custom props, and bespoke 3D VFX tailored strictly to this anime's visual reality (zero fantasy magic auras on grounded anime!).
+- ZERO UNREFERENCED NAMED CHARACTERS: Strictly cap visible named canon characters ONLY to characters whose `.glb`/`.vrm`/refs I provided (plus locked Channel MC and unnamed extras).
+- If I already uploaded my `.glb`/`.vrm` + voiceover: run Stages 1 -> 7 completely nonstop with ZERO pauses (if not yet uploaded, pause ONCE after Stage 3 with the 52–62 s script + Named Cast Roster + 5 MOSS-SFX prompts + 1 ACE-Step BGM prompt, then run Stages 4 -> 7 nonstop!).
+- Run autonomous visual self-critique & auto-fix loops (up to 2 iterations) on BOTH Stage 4 `CastSheet3D` (`f0..f5`, checking face close-up, grounding, orientation & scale) AND Stage 6 `EpisodeLookCheck3D` (16 tiles), pass `tsc --noEmit`, `check-framing`, `check-camera --story-ts`, and `check-beats`, and deliver `episode_<slug>_pc_bundle.zip` via `package-pc` (confirming all `.glb`/`.vrm` assets & `mix.wav` are inside — DO NOT CPU-render the video in the cloud!).
 ```
 
-### Mode 2: `INTERACTIVE` (Hands-On Approval at Script & 3D Character Gates)
+### Mode 2: `INTERACTIVE` (Hands-On Approval at Script & Stage 4 3D Cast Showcase Gates)
 
 ```text
 Clone my workflow pack from https://github.com/gad4523-maker/anime-whatif-3d-voidmetric.git
-Read SKILL.md completely and run in MODE: INTERACTIVE using `cloud-1080p` settings for Look-Check stills (EFFECT_MSAA=2, --gl=swangle, --concurrency=1).
+Read SKILL.md completely and run Voidmetric v6.5 in MODE: INTERACTIVE using `cloud-1080p` settings for Look-Check stills (EFFECT_MSAA=2, --gl=swangle, --concurrency=1).
 
 Topic: "What If You Woke Up With [CHARACTER]'s Power?"
 
 Start at Stage 1 & Stage 2:
-1. Run the Full-Canon Lore Fact-Checker (Manga/Manhwa/Light Novels + Official Databooks + Canon Anime — exclude filler/fan myths, flag unadapted spoilers) and draft LORE_FACT_SHEET.md + tight 52–62 s (150–175 words) SCRIPT.md with an explicit On-Screen Named Cast Roster + 5 custom SFX prompts + Adversarial Lore Audit.
-2. ZERO UNREFERENCED NAMED CHARACTERS: Explicitly ask me for reference images for EVERY SINGLE named canon character in the roster before Stage 4! PAUSE for my approval + voiceover + references.
-3. HARD STOP AT STAGE 4: Build highly accurate 3D anime rigs (`buildAnimeHead3D` + `createAnimeFaceController`) for every approved named character, render turnaround + profile + lineup + live expression plates (`f0..f5`), and SHOW ME before proceeding to Stage 5–7.
-4. STAGE 6 ZERO-HARDCODING BESPOKE CRAFT: Author bespoke painted 3D sets (`makePaintedMat`), custom lighting (`makeLightPreset` + full `ANIME_LIGHT` sync), custom multi-keyframe camera trajectories (`runCamKeys` + `focusOnPoint` + `cInf: 10–15` bokeh + `XFADE` + genre-matched Sakuga punctuation), custom 26-bone acting (`createPose`, `talk = false` during off-screen narration), and bespoke VFX (`createCustomVFXMat`). Pass `tsc --noEmit`, `check-framing`, `check-camera`, `check-beats`, and visually verify all 16 Look-Check tiles.
-5. STAGE 7 PC EXPORT: Package via `python3 scripts/whatif_cli.py package-pc` for native 2K GPU rendering in Voidmetric PC Render Studio (DO NOT CPU-render in cloud!).
+1. Run the Full-Canon Lore Fact-Checker (Manga/Manhwa/Light Novels + Official Databooks + Canon Anime — exclude filler/fan myths, flag unadapted spoilers) and draft LORE_FACT_SHEET.md + tight 52–62 s (150–175 words) SCRIPT.md with an explicit `On-Screen Named Cast Roster & 3D Model Sources` + 5 MOSS-SFX prompts + 1 ACE-Step 1.5 instrumental BGM prompt + Adversarial Lore Audit.
+2. ZERO UNREFERENCED NAMED CHARACTERS: Explicitly ask me for `.glb` (Hunyuan 3D V3.6 `50k`/Low-Mode, Delighting ON, PNG) / `.vrm` models (or refs) for EVERY named canon character in the roster + voiceover before Stage 4! PAUSE for my approval & uploads.
+3. HARD STOP AT STAGE 4: Copy my uploaded `.glb`/`.vrm` models into `public/assets/`, load them via `loadAnimeGLB` / `loadVRMCharacter` with outer `delayRender()` preloading (NEVER replace uploaded `.glb`/`.vrm` with procedural dolls!), render turnaround + head close-up + lineup plates (`f0..f5`), and SHOW ME before proceeding to Stages 5–7.
+4. STAGE 5–6 BESPOKE CRAFT: Run `align-voice --script-text SCRIPT.md` (`stable-ts`), master `-14.5 LUFS` `mix.wav` via `audio_studio.mjs`, build bespoke painted 3D sets, custom lighting (`ANIME_LIGHT` synced), anti-tripod `runCamKeys` + `focusOnPoint` + `cInf: 10–15` bokeh + `XFADE`, and character acting (`talk = false` during narration). Pass `tsc --noEmit`, `check-framing`, `check-camera`, `check-beats`, and visually verify all 16 Look-Check tiles.
+5. STAGE 7 PC EXPORT: Package via `python3 scripts/whatif_cli.py package-pc` (verifying `bundled_3d_assets` + `mix.wav`) for native 2K GPU rendering in Voidmetric PC Render Studio v6.5 (DO NOT CPU-render in cloud!).
 ```
 
 ### Mode 3: `FAST_REDO` (Re-Direct an Existing Episode Nonstop Into a Fresh PC `.zip`)
 
 ```text
 Clone my workflow pack from https://github.com/gad4523-maker/anime-whatif-3d-voidmetric.git
-Read SKILL.md completely and run in MODE: FAST_REDO.
-Reuse the uploaded voiceover, script, and approved 3D character rigs, rebuild the worlds, custom lighting, custom camera directing (`runCamKeys` + `focusOnPoint`), bespoke acting, and bespoke VFX strictly following v4.0 zero-hardcoding craft, pass `tsc --noEmit`, `check-framing`, `check-camera`, `check-beats`, visually inspect all 16 Look-Check tiles, and package `episode_<slug>_pc_bundle.zip` via `package-pc` with ZERO pauses!
+Read SKILL.md completely and run Voidmetric v6.5 in MODE: FAST_REDO.
+Reuse the uploaded voiceover, script, and approved `.glb`/`.vrm` 3D character models in `public/assets/`, rebuild the worlds, custom lighting, custom camera directing (`runCamKeys` + `focusOnPoint`), bespoke acting, and bespoke VFX strictly following v6.5 zero-hardcoding craft (with outer `delayRender()` preloading & `NOINK` skinned safety), pass `tsc --noEmit`, `check-framing`, `check-camera`, `check-beats`, visually inspect all 16 Look-Check tiles, and package `episode_<slug>_pc_bundle.zip` via `package-pc` with ZERO pauses!
 ```
 
 ---

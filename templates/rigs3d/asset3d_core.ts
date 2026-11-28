@@ -1,9 +1,9 @@
-// Voidmetric v5.0 Universal Cel-Shaded .glb / AI-Mesh / Multi-Part Loader (Zero Hardcoding!)
-// Loads ANY `.glb` forged by local RTX 4060 `TripoSG`, `PartCrafter`, `UniRig + Blender 4.5 LTS`, or external 3D tools
-// and automatically converts materials into Voidmetric's `ANIME_LIGHT`-synced cel-shaded anime look:
+// Voidmetric v6.5 Universal Cel-Shaded .glb Loader — Hunyuan 3D V3.6, Downloaded Rigs, TripoSG & Blender!
+// Loads ANY `.glb` (Hunyuan 3D V3.6 Multi-View 50k/Low-Mode with Delighting ON, Sketchfab/Blender rigged `.glb`,
+// or local RTX `TripoSG` / `PartCrafter` / `UniRig`) and converts materials into Voidmetric's `ANIME_LIGHT`-synced cel look:
 //   - Rigid meshes: `makeAnimeMat` (3-band chromatic cel + Fresnel rim + crisp specular) + optional smooth-normal ink hull
 //   - SkinnedMesh rigs: `three-custom-shader-material` extending `MeshStandardMaterial` so skeletal bone skinning,
-//     morph targets, embedded PBR albedo textures, AND Three.js shadows work 100% natively!
+//     morph targets, embedded delighted PNG albedo textures, AND Three.js shadows work 100% natively (placed on `NOINK`!).
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import CustomShaderMaterial from "three-custom-shader-material/vanilla";
@@ -49,6 +49,14 @@ export type LoadedAnimeGLB = {
   bounds: THREE.Box3;
   /** Deterministically evaluate embedded GLB skeletal/node animation at exact frame `f` (safe across `--concurrency=4`!). */
   setFrame: (f: number, fps?: number, loop?: boolean) => void;
+  /** Find a bone by exact name or case-insensitive substring/RegExp (works across Mixamo, Hunyuan3D, Sketchfab & Blender rigs). */
+  getBone: (nameOrPattern: string | RegExp) => THREE.Bone | null;
+  /** Rotate a named/matched skeleton bone in radians (for custom shot acting on rigged Hunyuan/Mixamo `.glb` characters). */
+  poseBone: (nameOrPattern: string | RegExp, rx: number, ry: number, rz: number) => boolean;
+  /** Socket any 3D prop (sword, flask, weapon) directly onto a matched skeleton bone. */
+  attachPropToBone: (nameOrPattern: string | RegExp, prop: THREE.Object3D, offset?: [number, number, number], rot?: [number, number, number]) => boolean;
+  /** Subtle deterministic breathing & weight-shift motion for static unrigged Hunyuan3D `.glb` models so they stay alive on camera. */
+  applySubtleIdle: (f: number, fps?: number, amp?: number) => void;
   dispose: () => void;
 };
 
@@ -294,6 +302,25 @@ export async function loadAnimeGLB(url: string, opts: AnimeGLBOpts = {}): Promis
     action.play();
   }
 
+  const baseSceneScale = scene.scale.clone();
+  const baseScenePos = scene.position.clone();
+  const boneEntries = Object.entries(bones);
+
+  const findBone = (nameOrPattern: string | RegExp): THREE.Bone | null => {
+    if (typeof nameOrPattern === "string") {
+      if (bones[nameOrPattern]) return bones[nameOrPattern];
+      const needle = nameOrPattern.toLowerCase();
+      for (const [k, b] of boneEntries) {
+        if (k.toLowerCase().includes(needle)) return b;
+      }
+      return null;
+    }
+    for (const [k, b] of boneEntries) {
+      if (nameOrPattern.test(k)) return b;
+    }
+    return null;
+  };
+
   return {
     root,
     scene,
@@ -309,6 +336,42 @@ export async function loadAnimeGLB(url: string, opts: AnimeGLBOpts = {}): Promis
       const dur = Math.max(1e-4, action.getClip().duration);
       const t = Math.max(0, f) / fps;
       mixer.setTime(loop ? t % dur : Math.min(t, dur - 1e-4));
+      root.updateMatrixWorld(true);
+    },
+    getBone: findBone,
+    poseBone(nameOrPattern: string | RegExp, rx: number, ry: number, rz: number) {
+      const b = findBone(nameOrPattern);
+      if (!b) return false;
+      b.rotation.set(rx, ry, rz);
+      root.updateMatrixWorld(true);
+      return true;
+    },
+    attachPropToBone(
+      nameOrPattern: string | RegExp,
+      prop: THREE.Object3D,
+      offset: [number, number, number] = [0, 0, 0],
+      rot: [number, number, number] = [0, 0, 0]
+    ) {
+      const b = findBone(nameOrPattern);
+      if (!b) return false;
+      prop.position.set(offset[0], offset[1], offset[2]);
+      prop.rotation.set(rot[0], rot[1], rot[2]);
+      b.add(prop);
+      root.updateMatrixWorld(true);
+      return true;
+    },
+    applySubtleIdle(f: number, fps = 30, amp = 1.0) {
+      const t = Math.max(0, f) / fps;
+      const breath = Math.sin(t * 2.15) * 0.008 * amp;
+      const sway = Math.sin(t * 1.1) * 0.018 * amp;
+      scene.scale.set(
+        baseSceneScale.x * (1 - breath * 0.35),
+        baseSceneScale.y * (1 + breath),
+        baseSceneScale.z * (1 - breath * 0.35)
+      );
+      scene.position.set(baseScenePos.x, baseScenePos.y, baseScenePos.z);
+      scene.rotation.z = sway;
+      scene.rotation.y = Math.sin(t * 0.75) * 0.028 * amp;
       root.updateMatrixWorld(true);
     },
     dispose() {

@@ -893,6 +893,7 @@ def cmd_package_pc(args: argparse.Namespace) -> None:
     file_count = 0
     found_mix = False
     found_shots = False
+    bundled_3d_assets: list[str] = []
 
     with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         for dirpath, dirnames, filenames in os.walk(remotion_root):
@@ -915,6 +916,8 @@ def cmd_package_pc(args: argparse.Namespace) -> None:
                 arcname = Path(remotion_root.name) / rel
                 zf.write(fp, arcname.as_posix())
                 file_count += 1
+                if fp.suffix.lower() in (".glb", ".gltf", ".vrm", ".vrma"):
+                    bundled_3d_assets.append(rel.as_posix())
                 if re.match(r"mix.*\.wav$", fn):
                     found_mix = True
                 if re.match(r"shots.*\.json$", fn):
@@ -937,10 +940,11 @@ def cmd_package_pc(args: argparse.Namespace) -> None:
         "size_mb": size_mb,
         "contains_mastered_mix_wav": found_mix,
         "contains_shots_json": found_shots,
-        "renderer_app": "Voidmetric PC Render Studio (http://127.0.0.1:7860)",
+        "bundled_3d_assets": bundled_3d_assets,
+        "renderer_app": "Voidmetric PC Render Studio v6.5 (http://127.0.0.1:7860)",
     }
     write_json(Path(args.output).resolve(), report)
-    print(f"Success! Packaged {file_count} files ({size_mb} MB, mix_wav={found_mix}, shots_json={found_shots}) -> {out_zip}")
+    print(f"Success! Packaged {file_count} files ({size_mb} MB, mix_wav={found_mix}, shots_json={found_shots}, 3d_assets={len(bundled_3d_assets)}) -> {out_zip}")
 
 
 # ---------------------------------------------------------------------------

@@ -12,15 +12,15 @@ Design a natural, high-retention ~52–62 s (`150–175` words) narrative tailor
 
 ---
 
-## On-Screen Named Cast Roster (STRICT — Zero Unreferenced Named Characters!)
+## On-Screen Named Cast Roster & 3D Model Sources (STRICT — Zero Unreferenced Named Characters!)
 > [!CAUTION]
-> List **EVERY** named canon anime/manga character who will visually appear on screen below. **NEVER** invent or sculpt extra named canon characters from memory without asking the user for their reference images first AND showcasing them in Stage 4 `CastSheet3D`! If the user only supplied refs for the title character, depict other canon beats via props, cutaways, 1st-person POV, dramatic shadows/silhouettes, or the title character alone! (Unnamed generic background extras like a random guard/teller/passerby do not need anime refs.)
+> List **EVERY** named canon anime/manga character who will visually appear on screen below AND their exact 3D model source (**Priority 1:** User-uploaded **Hunyuan 3D V3.6 `.glb`** or downloaded **`.vrm` / `.glb`**; **Priority 2:** Locked Channel MC `channel_mc.vrm` / `rig3d_mc.ts`; **Priority 3:** Procedural `rig3d_core.ts` ONLY when user supplies 2D references without a `.glb`/`.vrm`). **NEVER** invent or sculpt extra named canon characters from memory without user approval & assets!
 
-| Character | Role | Named Canon Character? | Reference Images Supplied? | Shown in Stage 4 `CastSheet3D`? |
-|---|---|---|---|---|
-| **Channel MC** | Locked Recurring Host | No (Locked `rig3d_mc.ts`) | Locked Rig | Yes (`f2`, `f3`) |
-| **[Title Character]** | Primary Guest | **Yes** | **[Yes / Pending User Upload]** | **Yes (`f0`, `f1`, `f3`, `f4`, `f5`)** |
-| *(Add row ONLY if user explicitly provides refs for another named character!)* | | | | |
+| Character | Role | Named Canon? | 3D Model Source (`.glb` / `.vrm` / Procedural) | Asset Status | Shown in Stage 4 `CastSheet3D`? |
+|---|---|---|---|---|---|
+| **Channel MC** | Locked Recurring Host | No | `channel_mc.vrm` (if supplied) or `rig3d_mc.ts` | Locked | Yes (`f2`, `f3`) |
+| **[Title Character]** | Primary Guest | **Yes** | **[Hunyuan 3D V3.6 `.glb` / Downloaded `.vrm`/`.glb` / Procedural]** | **[Uploaded / Pending]** | **Yes (`f0`, `f1`, `f3`, `f4`, `f5`)** |
+| *(Add row ONLY if user explicitly provides a `.glb`/`.vrm` or refs for another named character!)* | | | | | |
 
 ---
 
@@ -29,9 +29,13 @@ Design a natural, high-retention ~52–62 s (`150–175` words) narrative tailor
 [Write clean, punchy, spoken-rhythm 150-175 word (~52-62 s) script here]
 ```
 
-## Custom SFX Generation Prompts (Give to User at Intake)
-1. `sfx_power_hum.mp3` — `[Tailored prompt for signature aura/charge hum]`
-2. `sfx_power_trigger.mp3` — `[Tailored prompt for crisp activation/snap/tap]`
-3. `sfx_power_impact.mp3` — `[Tailored prompt for signature ability effect]`
-4. `sfx_catastrophe_boom.mp3` — `[Tailored prompt for mid-video escalation shockwave]`
-5. `sfx_twist_finale.mp3` — `[Tailored prompt for twist/safeguard shatter]`
+## Voidmetric `v6.5` Local AI Audio Studio Prompts (Give to User at Intake / Stage 3)
+### A. 5 Bespoke 48 kHz AI SFX Prompts (`MOSS-SoundEffect-v2.0` — Tab 4)
+1. `sfx_power_hum.wav` — `[Tailored acoustic description for signature aura/charge hum]`
+2. `sfx_power_trigger.wav` — `[Tailored acoustic description for crisp activation/snap/tap]`
+3. `sfx_power_impact.wav` — `[Tailored acoustic description for signature ability effect]`
+4. `sfx_catastrophe_boom.wav` — `[Tailored acoustic description for mid-video escalation shockwave]`
+5. `sfx_twist_finale.wav` — `[Tailored acoustic description for twist/safeguard shatter]`
+
+### B. 1 Bespoke 48 kHz Stereo Instrumental Soundtrack Prompt (`ACE-Step 1.5 Turbo` — Tab 4)
+- `music.wav` (`[Instrumental]`, `60 s`, BPM `[e.g. 126]`): `[Tailored instruments, genre, dynamics, tension build & climax matching this anime's world]`
