@@ -237,6 +237,25 @@ Every run operates in one of **3 modes** (default: `MODE: INTERACTIVE`):
 
 ---
 
+## Remote PC Bridge (`VOIDMETRIC_PC_URL` + `VOIDMETRIC_PC_TOKEN`) — Offload Heavy Work to the User's RTX 4060
+
+**Step 0 of every run:** check whether the user's prompt (or env) contains `VOIDMETRIC_PC_URL` and `VOIDMETRIC_PC_TOKEN`. If both exist, run:
+
+```bash
+python3 scripts/remote_pc_bridge.py ping
+```
+
+- **Ping OK** -> use the remote RTX 4060 for the heavy steps below. **Never print or commit the token.**
+- **Ping fails / variables absent** -> fall back to the normal `gemini-to-pc` flow (build in cloud, give the user the `package-pc` `.zip` to render locally). Say so plainly; never fake a remote result.
+
+| Heavy step | Remote command (stdlib-only client) |
+|---|---|
+| Narration (`Kokoro-82M` / `F5-TTS`) | `python3 scripts/remote_pc_bridge.py audio --engine kokoro --voice am_michael --text "<script>" --out projects/<slug>/voice/voice.wav` |
+| AI SFX (`MOSS-SoundEffect-v2.0`) | `python3 scripts/remote_pc_bridge.py audio --engine moss-sfx --prompt "<bespoke sfx>" --duration 3.5 --out projects/<slug>/audio/sfx/<name>.wav` |
+| BGM (`ACE-Step 1.5 Turbo`) | `python3 scripts/remote_pc_bridge.py audio --engine acestep --prompt "<bespoke score>" --duration 62 --out projects/<slug>/audio/music.wav` |
+| Native 2K 30 fps render + QA | `python3 scripts/remote_pc_bridge.py render --zip <bundle>.zip --out-dir projects/<slug>/out` |
+
+Rules: run `align-voice` (stable-ts) locally on the downloaded `voice.wav` as usual; one GPU job at a time (the PC returns HTTP 409 when busy — wait and retry); desktop GUI routes are blocked over the tunnel by design. The user starts the bridge with `Start_Remote_Bridge.bat` on their PC and keeps that window open.
 ## Locked Technical & Channel Contracts
 
 | Contract | Locked Rule |
@@ -266,3 +285,4 @@ Every run operates in one of **3 modes** (default: `MODE: INTERACTIVE`):
 9. **Phantom Lip-Sync & Static Tripod Cameras:** Keep `talk = false` during off-screen narration, chain `2–4` custom `CamKey` moves per shot via `runCamKeys`, and pass `check-camera`.
 10. **Inventing Unreferenced Named Anime Characters From Memory:** ALWAYS list EVERY named canon character in Stage 3's `On-Screen Named Cast Roster`, ask for `.glb`/`.vrm`/refs for ALL of them before Stage 4, and showcase ALL of them in Stage 4 `CastSheet3D`.
 11. **Paper-White Pasted-On Characters, Weak `cInf: 2–3` DOF, or Out-Of-Focus Heroes:** Always sync all 5 `ANIME_LIGHT` uniforms (`uLightDir`, `uKeyColor`, `uAmbientTint`, `uRimTint`, `uRimBoost`) in `world.ts`, use `cInf: 10–15` on CU/MS/Inserts (`0` on wides), and pass `focusDist: focusOnPoint(camAt(id, f), heroPos)` whenever `cInf >= 8`!
+
