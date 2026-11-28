@@ -194,6 +194,8 @@ export function applyAnimeCelToObject(
 
     if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) {
       mesh.material = buildSkinnedAnimeCSM(srcMat, opts);
+      // Keep SkinnedMesh on NOINK so non-skinned InkPass normal override never draws ghost T-pose outlines!
+      mesh.layers.set(NOINK);
       skinnedMeshes.push(mesh as THREE.SkinnedMesh);
       meshes.push(mesh);
       return;

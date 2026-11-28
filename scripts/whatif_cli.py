@@ -1451,6 +1451,35 @@ def cmd_forge_asset(args: argparse.Namespace) -> None:
 
     produced_files: list[str] = []
     mode = args.mode
+    orig_image_path = inp_path if inp_path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp") else None
+    blender_cands = [
+        Path(r"C:\Program Files\Blender Foundation\Blender 4.5\blender.exe"),
+        Path(r"C:\Program Files\Blender Foundation\Blender 4.4\blender.exe"),
+        Path(shutil.which("blender") or ""),
+    ]
+    blender_exe = next((b for b in blender_cands if b and b.exists() and b.is_file()), None)
+
+    def maybe_bake_texture(mesh_file: Path) -> None:
+        if not getattr(args, "bake_texture", False) or not orig_image_path or not blender_exe:
+            return
+        baker_py = lab_root / "blender_texture_bake.py"
+        if not baker_py.exists() or not mesh_file.exists():
+            return
+        tex_tmp = mesh_file.with_suffix(".textured.glb")
+        run_step(
+            [
+                str(blender_exe), "--background", "--python", str(baker_py), "--",
+                "--mesh", str(mesh_file),
+                "--image", str(orig_image_path),
+                "--output", str(tex_tmp),
+                "--size", "1024",
+                "--cel-boost",
+            ],
+            lab_root,
+            lab_root,
+        )
+        if tex_tmp.exists():
+            shutil.move(str(tex_tmp), str(mesh_file))
 
     if mode in ("triposg", "full-rig"):
         tripo_dir = lab_root / "TripoSG"
@@ -1468,6 +1497,7 @@ def cmd_forge_asset(args: argparse.Namespace) -> None:
             tripo_dir,
             tripo_dir,
         )
+        maybe_bake_texture(mesh_out)
         produced_files.append(str(mesh_out))
         if mode == "full-rig":
             inp_path = mesh_out
@@ -1492,8 +1522,10 @@ def cmd_forge_asset(args: argparse.Namespace) -> None:
         part_dir = out_root / tag
         if (part_dir / "object.glb").exists():
             shutil.copy2(part_dir / "object.glb", out_glb)
+            maybe_bake_texture(out_glb)
             produced_files.append(str(out_glb))
         for p in sorted(part_dir.glob("part_*.glb")):
+            maybe_bake_texture(p)
             produced_files.append(str(p))
 
     if mode in ("unirig", "full-rig"):
@@ -1527,12 +1559,6 @@ def cmd_forge_asset(args: argparse.Namespace) -> None:
             unirig_dir,
         )
         produced_files.append(str(skel_fbx))
-        blender_cands = [
-            Path(r"C:\Program Files\Blender Foundation\Blender 4.5\blender.exe"),
-            Path(r"C:\Program Files\Blender Foundation\Blender 4.4\blender.exe"),
-            Path(shutil.which("blender") or ""),
-        ]
-        blender_exe = next((b for b in blender_cands if b and b.exists() and b.is_file()), None)
         autoskin_py = lab_root / "blender_autoskin_glb.py"
         if blender_exe and autoskin_py.exists():
             run_step(
@@ -1566,6 +1592,53 @@ def cmd_forge_asset(args: argparse.Namespace) -> None:
     if args.output:
         write_json(Path(args.output).resolve(), payload)
     print(f"Forge complete ({mode}) -> {out_glb}")
+
+
+# ---------------------------------------------------------------------------
+# 13. convert-motion (Voidmetric v6.0 Mixamo .fbx / .bvh -> VRM 1.0 .vrma)
+# ---------------------------------------------------------------------------
+def cmd_convert_motion(args: argparse.Namespace) -> None:
+    lab_root = Path(args.lab_dir or os.environ.get("VOIDMETRIC_AI_LAB", r"F:\burgess\voidmetric-ai-lab")).resolve()
+    conv_py = lab_root / "blender_fbx_to_vrma.py"
+    if not conv_py.exists():
+        fail(f"Converter script not found: {conv_py}")
+    blender_cands = [
+        Path(r"C:\Program Files\Blender Foundation\Blender 4.5\blender.exe"),
+        Path(r"C:\Program Files\Blender Foundation\Blender 4.4\blender.exe"),
+        Path(shutil.which("blender") or ""),
+    ]
+    blender_exe = next((b for b in blender_cands if b and b.exists() and b.is_file()), None)
+    if not blender_exe:
+        fail("Blender 4.5 LTS not found on this machine.")
+
+    inp_p = Path(args.input).resolve()
+    if not inp_p.exists():
+        fail(f"Input motion file not found: {inp_p}")
+    out_p = Path(args.out_vrma).resolve()
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+
+    proc = subprocess.run(
+        [
+            str(blender_exe), "--background", "--python", str(conv_py), "--",
+            "--input", str(inp_p),
+            "--output", str(out_p),
+            "--fps", str(args.fps),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0 or not out_p.exists():
+        fail(f"FBX/BVH -> VRMA conversion failed:\n{proc.stderr[-800:] or proc.stdout[-800:]}")
+    payload = {
+        "status": "ok",
+        "input": str(inp_p),
+        "out_vrma": str(out_p),
+        "fps": args.fps,
+        "voidmetric_snippet": f'const anim = await loadVRMAnimation(staticFile("assets/{out_p.name}")); if (anim) vrm.playVrma(anim);',
+    }
+    if args.output:
+        write_json(Path(args.output).resolve(), payload)
+    print(f"Converted motion -> {out_p}")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1694,10 +1767,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_fg.add_argument("--num-parts", type=int, default=4, help="PartCrafter part count (2..12, default 4)")
     p_fg.add_argument("--rmbg", action="store_true", help="Remove background automatically in PartCrafter")
     p_fg.add_argument("--seed", type=int, default=42, help="Deterministic RNG seed")
+    p_fg.add_argument("--bake-texture", action="store_true", help="Project 2D reference colors onto UV-unwrapped .glb via headless Blender 4.5")
     p_fg.add_argument("--optimize", action="store_true", help="Run gltf-transform optimize on output .glb")
     p_fg.add_argument("--lab-dir", default="", help="Optional override for voidmetric-ai-lab root")
     p_fg.add_argument("--output", default="", help="Optional JSON report path")
     p_fg.set_defaults(func=cmd_forge_asset)
+
+    p_cm = sub.add_parser("convert-motion", help="Voidmetric v6.0 Mixamo .fbx / .bvh -> official VRM 1.0 .vrma motion converter")
+    p_cm.add_argument("--input", required=True, help="Input Mixamo .fbx or .bvh motion clip")
+    p_cm.add_argument("--out-vrma", required=True, help="Destination .vrma path")
+    p_cm.add_argument("--fps", type=int, default=30, help="Target sample FPS (default 30)")
+    p_cm.add_argument("--lab-dir", default="", help="Optional override for voidmetric-ai-lab root")
+    p_cm.add_argument("--output", default="", help="Optional JSON report path")
+    p_cm.set_defaults(func=cmd_convert_motion)
 
     return p
 
