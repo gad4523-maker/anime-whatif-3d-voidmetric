@@ -1472,7 +1472,8 @@ def cmd_forge_asset(args: argparse.Namespace) -> None:
                 "--mesh", str(mesh_file),
                 "--image", str(orig_image_path),
                 "--output", str(tex_tmp),
-                "--size", "1024",
+                "--size", "2048",
+                "--smooth-iters", "4",
                 "--cel-boost",
             ],
             lab_root,
@@ -1641,6 +1642,66 @@ def cmd_convert_motion(args: argparse.Namespace) -> None:
     print(f"Converted motion -> {out_p}")
 
 
+# ---------------------------------------------------------------------------
+# 14. forge-audio (Voidmetric v6.5 Commercial-Safe Local RTX AI Audio Studio)
+# ---------------------------------------------------------------------------
+def cmd_forge_audio(args: argparse.Namespace) -> None:
+    lab_root = Path(args.lab_dir or os.environ.get("VOIDMETRIC_AI_LAB", r"F:\burgess\voidmetric-ai-lab")).resolve()
+    audio_dir = lab_root / "audio_lab"
+    audio_py = audio_dir / ".venv" / "Scripts" / "python.exe"
+    forge_py = audio_dir / "audio_forge.py"
+    if not audio_py.exists() or not forge_py.exists():
+        fail(f"Local Audio Lab not configured at {audio_dir}")
+
+    out_wav = Path(args.out_wav).resolve()
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [str(audio_py), "-u", str(forge_py), args.engine]
+    if args.engine == "kokoro":
+        if not args.text:
+            fail("--text is required for engine=kokoro")
+        cmd += ["--text", args.text, "--voice", args.voice, "--speed", str(args.speed), "--output", str(out_wav)]
+    elif args.engine == "f5tts":
+        if not args.text or not args.ref_audio:
+            fail("--text and --ref-audio are required for engine=f5tts")
+        cmd += [
+            "--text", args.text, "--ref-audio", str(Path(args.ref_audio).resolve()),
+            "--ref-text", args.ref_text, "--speed", str(args.speed), "--seed", str(args.seed), "--output", str(out_wav),
+        ]
+    elif args.engine == "moss-sfx":
+        if not args.prompt:
+            fail("--prompt is required for engine=moss-sfx")
+        cmd += [
+            "--prompt", args.prompt, "--negative-prompt", args.negative_prompt,
+            "--duration", str(args.duration), "--steps", str(args.steps), "--cfg", str(args.cfg),
+            "--seed", str(args.seed), "--output", str(out_wav),
+        ]
+    elif args.engine == "acestep":
+        if not args.prompt:
+            fail("--prompt is required for engine=acestep")
+        cmd += [
+            "--prompt", args.prompt, "--lyrics", args.lyrics, "--bpm", str(args.bpm),
+            "--duration", str(args.duration), "--steps", str(args.steps), "--cfg", str(args.cfg),
+            "--seed", str(args.seed), "--output", str(out_wav),
+        ]
+
+    env = os.environ.copy()
+    env["HF_HOME"] = str(lab_root / ".cache" / "hf")
+    env["TORCH_HOME"] = str(lab_root / ".cache" / "torch")
+    proc = subprocess.run(cmd, cwd=str(audio_dir), env=env, capture_output=True, text=True)
+    if proc.returncode != 0 or not out_wav.exists():
+        fail(f"Audio forge ({args.engine}) failed:\n{proc.stderr[-800:] or proc.stdout[-800:]}")
+    payload: dict[str, Any] = {"status": "ok", "engine": args.engine, "out_wav": str(out_wav)}
+    for ln in proc.stdout.splitlines():
+        if ln.startswith("AUDIO_FORGE_RESULT:"):
+            try:
+                payload.update(json.loads(ln.split("AUDIO_FORGE_RESULT:", 1)[1]))
+            except Exception:
+                pass
+    if args.output:
+        write_json(Path(args.output).resolve(), payload)
+    print(f"Audio forge ({args.engine}) complete -> {out_wav}")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="whatif_cli.py", description="Voidmetric Anime What-If 3D Short CLI")
     sub = p.add_subparsers(dest="command", required=True)
@@ -1780,6 +1841,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_cm.add_argument("--lab-dir", default="", help="Optional override for voidmetric-ai-lab root")
     p_cm.add_argument("--output", default="", help="Optional JSON report path")
     p_cm.set_defaults(func=cmd_convert_motion)
+
+    p_fa = sub.add_parser("forge-audio", help="Voidmetric v6.5 local commercial-safe RTX AI Audio Studio (Kokoro-82M / F5-TTS / MOSS-SFX v2 / ACE-Step 1.5)")
+    p_fa.add_argument("--engine", choices=["kokoro", "f5tts", "moss-sfx", "acestep"], required=True, help="Commercial-safe local AI audio engine")
+    p_fa.add_argument("--out-wav", required=True, help="Destination 48 kHz 24-bit WAV path")
+    p_fa.add_argument("--text", default="", help="Narration script text (for kokoro / f5tts)")
+    p_fa.add_argument("--voice", default="am_michael", help="Kokoro voice id (default am_michael)")
+    p_fa.add_argument("--speed", type=float, default=1.08, help="Narration speaking speed (default 1.08)")
+    p_fa.add_argument("--ref-audio", default="", help="3-10s reference voice sample path (for f5tts)")
+    p_fa.add_argument("--ref-text", default="", help="Optional transcript of reference voice sample (for f5tts)")
+    p_fa.add_argument("--prompt", default="", help="Bespoke acoustic SFX or soundtrack description (for moss-sfx / acestep)")
+    p_fa.add_argument("--negative-prompt", default="low quality, muffled, speech, voices", help="Negative prompt (for moss-sfx)")
+    p_fa.add_argument("--lyrics", default="[Instrumental]", help="Optional lyrics (for acestep; default [Instrumental])")
+    p_fa.add_argument("--bpm", type=int, default=124, help="Target BPM (for acestep)")
+    p_fa.add_argument("--duration", type=float, default=4.0, help="Target duration in seconds (for moss-sfx / acestep)")
+    p_fa.add_argument("--steps", type=int, default=50, help="Diffusion steps (50 for moss-sfx, 8 for acestep)")
+    p_fa.add_argument("--cfg", type=float, default=4.5, help="CFG guidance scale")
+    p_fa.add_argument("--seed", type=int, default=42, help="Deterministic RNG seed")
+    p_fa.add_argument("--lab-dir", default="", help="Optional override for voidmetric-ai-lab root")
+    p_fa.add_argument("--output", default="", help="Optional JSON report path")
+    p_fa.set_defaults(func=cmd_forge_audio)
 
     return p
 
