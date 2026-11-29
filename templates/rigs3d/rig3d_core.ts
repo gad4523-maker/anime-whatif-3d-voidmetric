@@ -1600,7 +1600,7 @@ export function buildHand3D(
       const a3 = g === "grip_blade" ? 1.02 : 0.92;
       for (const f of [idx, mid, rng, pnk]) curl(f, a1, a2, a3, 0);
     } else if (g === "snap") {
-      // Crisp thumb + middle-finger Shambles snap pinch with expressive index/ring/pinky spread
+      // Crisp thumb + middle-finger snap pinch with expressive index/ring/pinky spread
       curl(th, 0.68, 0.74, 0.54, side * 0.36);
       curl(idx, 0.08, 0.10, 0.08, -side * 0.14);
       curl(mid, 1.06, 1.18, 0.88, 0);

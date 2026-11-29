@@ -1120,25 +1120,27 @@ export type EnergyShellMesh = {
 
 /**
  * Pure 3D Stylized Energy Barrier / Domain Dome / Aura Shell (`createEnergyShellMesh`):
- * - `style: "barrier"` (default): scrolling cel energy veins + Fresnel silhouette rim.
- * - `style: "spatial_dome"`: crystal-clear interior (keeps characters 100% crisp inside, zero murky smudge!)
- *   with razor-sharp luminous spherical perimeter rim + subtle surgical scanlines (canon Law `ROOM` style).
+ * Parameterized continuous surface shell (`interiorAlpha`, `noiseOpacity`, `rimPower`, `doubleSide`)
+ * with Fresnel silhouette rim, ink outline edge, and floor intersection feather on layer `NOINK`.
  */
 export function createEnergyShellMesh(opts: {
   shape?: "sphere" | "dome" | "cylinder";
-  style?: "barrier" | "spatial_dome";
   radius?: number;
   height?: number;
   colorCore?: THREE.ColorRepresentation;
   colorMid?: THREE.ColorRepresentation;
   inkColor?: THREE.ColorRepresentation;
+  interiorAlpha?: number;
+  noiseOpacity?: number;
+  rimPower?: number;
+  rimAlpha?: number;
+  doubleSide?: boolean;
   floorY?: number;
   floorFeather?: number;
   hdrBoost?: number;
 } = {}): EnergyShellMesh {
   const r = opts.radius ?? 1.8;
   const shape = opts.shape ?? "dome";
-  const style = opts.style ?? "barrier";
   const h = opts.height ?? r * 2.2;
   const geo =
     shape === "sphere"
@@ -1147,68 +1149,47 @@ export function createEnergyShellMesh(opts: {
         ? new THREE.CylinderGeometry(r, r * 1.06, h, 36, 12, true)
         : new THREE.SphereGeometry(r, 36, 20, 0, Math.PI * 2, 0, Math.PI * 0.52);
 
-  const hdr = opts.hdrBoost ?? (style === "spatial_dome" ? 1.65 : 1.45);
-  const fragBody =
-    style === "spatial_dome"
-      ? /* glsl */ `
+  const hdr = opts.hdrBoost ?? 1.45;
+  const doubleSide = opts.doubleSide ?? false;
+  const mat = createCustomVFXMat({
+    colorA: opts.colorMid ?? "#2e96ff",
+    colorB: opts.colorCore ?? "#ccf6ff",
+    additive: false,
+    doubleSide,
+    extraUniforms: {
+      uInkColor: { value: new THREE.Color(opts.inkColor ?? "#0d061c") },
+      uFloorY: { value: opts.floorY ?? -99.0 },
+      uFeather: { value: opts.floorFeather ?? 0.25 },
+      uHdr: { value: hdr },
+      uInteriorAlpha: { value: opts.interiorAlpha ?? 0.04 },
+      uNoiseOpacity: { value: opts.noiseOpacity ?? 0.28 },
+      uRimPower: { value: opts.rimPower ?? 2.4 },
+      uRimAlpha: { value: opts.rimAlpha ?? 0.82 },
+    },
+    fragmentBody: /* glsl */ `
       vec3 N = normalize(vNormal);
       vec3 V = normalize(vViewDir);
       float ndv = abs(dot(N, V));
-      float fres = pow(1.0 - ndv, 3.0);
-
-      // Subtle optical refraction shimmer restricted mainly toward outer spherical curve
-      float sweep = pow(max(0.0, sin(vWorldPos.y * 4.5 - uTime * 3.2)), 6.0) * smoothstep(0.18, 0.72, fres);
-      float floorMask = uFloorY > -90.0 ? smoothstep(uFloorY - 0.04, uFloorY + uFeather, vWorldPos.y) : 1.0;
-
-      float innerTint = 0.035 * smoothstep(0.05, 0.65, 1.0 - ndv);
-      float rimBand = smoothstep(0.38, 0.78, fres);
-      float whiteEdge = smoothstep(0.76, 0.94, fres);
-
-      vec3 col = mix(uColorA, uColorB * uHdr, clamp(rimBand * 0.65 + whiteEdge + sweep * 0.45, 0.0, 1.0));
-      col = mix(col, uInkColor, smoothstep(0.95, 0.995, fres) * 0.35);
-      float alpha = clamp(innerTint + 0.52 * rimBand + 0.38 * whiteEdge + 0.14 * sweep, 0.0, 0.94) * floorMask * uIntensity;
-      if (alpha < 0.015) discard;
-      gl_FragColor = vec4(col, alpha);
-    `
-      : /* glsl */ `
-      vec3 N = normalize(vNormal);
-      vec3 V = normalize(vViewDir);
-      float ndv = abs(dot(N, V));
-      float fres = pow(1.0 - ndv, 2.2);
+      float fres = pow(1.0 - ndv, uRimPower);
 
       float nA = fbm3(vWorldPos * 1.8 + vec3(0.0, -uTime * 1.25, uTime * 0.5));
       float nB = vnoise(vWorldPos * 4.4 + vec3(uTime * 0.9, uTime * 1.1, -uTime * 0.8));
-      // Narrow bright cel contour veins + crisp sheer shell fill
       float contour = (1.0 - smoothstep(0.02, 0.06, abs(nA - 0.54))) * 0.85 + smoothstep(0.68, 0.72, nB) * 0.45;
       float floorMask = uFloorY > -90.0 ? smoothstep(uFloorY, uFloorY + uFeather, vWorldPos.y) : 1.0;
 
-      float rimCore = smoothstep(0.45, 0.62, fres);
-      float outerInk = smoothstep(0.76, 0.88, fres);
+      float rimCore = smoothstep(0.42, 0.72, fres);
+      float outerInk = smoothstep(0.80, 0.94, fres);
 
-      vec3 col = mix(uColorA, uColorB * uHdr, clamp(contour * 0.8 + rimCore, 0.0, 1.0));
-      col = mix(col, uInkColor, outerInk * 0.92);
-      float alpha = clamp(0.07 + 0.36 * contour + 0.78 * fres, 0.0, 0.92) * floorMask * uIntensity;
-      if (alpha < 0.02) discard;
+      vec3 col = mix(uColorA, uColorB * uHdr, clamp(contour * (uNoiseOpacity * 2.2) + rimCore, 0.0, 1.0));
+      col = mix(col, uInkColor, outerInk * 0.82);
+      float alpha = clamp(uInteriorAlpha + uNoiseOpacity * contour + uRimAlpha * fres, 0.0, 0.94) * floorMask * uIntensity;
+      if (alpha < 0.015) discard;
       gl_FragColor = vec4(col, alpha);
-    `;
-
-  const mat = createCustomVFXMat({
-    colorA: opts.colorMid ?? (style === "spatial_dome" ? "#3cd8ff" : "#2e96ff"),
-    colorB: opts.colorCore ?? (style === "spatial_dome" ? "#e8feff" : "#ccf6ff"),
-    additive: false,
-    doubleSide: style === "spatial_dome",
-    extraUniforms: {
-      uInkColor: { value: new THREE.Color(opts.inkColor ?? (style === "spatial_dome" ? "#0b4674" : "#0d061c")) },
-      uFloorY: { value: opts.floorY ?? -99.0 },
-      uFeather: { value: opts.floorFeather ?? (style === "spatial_dome" ? 0.14 : 0.25) },
-      uHdr: { value: hdr },
-    },
-    fragmentBody: fragBody,
+    `,
   });
 
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;
-  mesh.renderOrder = style === "spatial_dome" ? 8 : 5;
   setNoInkTree(mesh);
 
   return {
@@ -1219,154 +1200,6 @@ export function createEnergyShellMesh(opts: {
       if (pulseScale !== undefined) mesh.scale.setScalar(pulseScale);
       mat.uniforms.uTime.value = time;
       mat.uniforms.uIntensity.value = opacity;
-    },
-    dispose() {
-      geo.dispose();
-      mat.dispose();
-    },
-  };
-}
-
-export type SpatialDomeRig = {
-  group: THREE.Group;
-  shell: EnergyShellMesh;
-  groundRing: THREE.Mesh;
-  /** Drive expanding crystal-clear spatial dome (`radius` in meters, plus ground slice ring!). */
-  update: (time: number, radius: number, opacity?: number, center?: [number, number, number]) => void;
-  dispose: () => void;
-};
-
-/**
- * Canon Surgical / Spatial Operating Dome (`createSpatialDomeRig` — e.g. Law's `ROOM`):
- * Combines a crystal-clear translucent `"spatial_dome"` sphere (zero murky interior noise over characters!)
- * with a crisp glowing ground-slice ring computed from `sqrt(R^2 - (centerY - floorY)^2)`!
- */
-export function createSpatialDomeRig(opts: {
-  colorCore?: THREE.ColorRepresentation;
-  colorMid?: THREE.ColorRepresentation;
-  inkColor?: THREE.ColorRepresentation;
-  floorY?: number;
-  hdrBoost?: number;
-} = {}): SpatialDomeRig {
-  const floorY = opts.floorY ?? 0;
-  const group = new THREE.Group();
-  const shell = createEnergyShellMesh({
-    shape: "sphere",
-    style: "spatial_dome",
-    radius: 1.0,
-    colorCore: opts.colorCore ?? "#e8feff",
-    colorMid: opts.colorMid ?? "#38d8ff",
-    inkColor: opts.inkColor ?? "#0d5588",
-    floorY: floorY - 0.02,
-    floorFeather: 0.12,
-    hdrBoost: opts.hdrBoost ?? 1.7,
-  });
-
-  const ringGeo = new THREE.RingGeometry(0.955, 1.0, 64);
-  ringGeo.rotateX(-Math.PI * 0.5);
-  const ringMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(opts.colorMid ?? "#6eeeff").multiplyScalar(1.45),
-    transparent: true,
-    opacity: 0.85,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-    toneMapped: false,
-  });
-  const groundRing = new THREE.Mesh(ringGeo, ringMat);
-  groundRing.position.y = floorY + 0.018;
-  groundRing.renderOrder = 9;
-
-  group.add(shell.mesh, groundRing);
-  setNoInkTree(group);
-
-  return {
-    group,
-    shell,
-    groundRing,
-    update(time: number, radius: number, opacity = 1.0, center?: [number, number, number]) {
-      const visible = opacity > 0.01 && radius > 0.02;
-      group.visible = visible;
-      if (!visible) return;
-      if (center) {
-        shell.mesh.position.set(center[0], center[1], center[2]);
-      }
-      shell.mesh.scale.setScalar(radius);
-      shell.update(time, opacity);
-      const dy = shell.mesh.position.y - floorY;
-      const cutR = radius > Math.abs(dy) ? Math.sqrt(radius * radius - dy * dy) : 0;
-      groundRing.visible = cutR > 0.05;
-      if (groundRing.visible) {
-        groundRing.position.set(shell.mesh.position.x, floorY + 0.018, shell.mesh.position.z);
-        groundRing.scale.setScalar(cutR);
-        ringMat.opacity = Math.min(0.9, opacity * 1.15);
-      }
-    },
-    dispose() {
-      shell.dispose();
-      ringGeo.dispose();
-      ringMat.dispose();
-    },
-  };
-}
-
-export type BladeSheathAuraRig = {
-  group: THREE.Group;
-  update: (time: number, extendLength?: number, intensity?: number) => void;
-  dispose: () => void;
-};
-
-/**
- * Sleek Blade-Coating Energy Aura (`createBladeSheathAuraRig` — e.g. `K-ROOM Anesthesia`, Aura Blades):
- * Hugs a weapon blade cleanly along `+Y` (origin = blade base at guard) and scales smoothly during extension!
- */
-export function createBladeSheathAuraRig(opts: {
-  length?: number;
-  radius?: number;
-  colorCore?: THREE.ColorRepresentation;
-  colorOuter?: THREE.ColorRepresentation;
-  inkColor?: THREE.ColorRepresentation;
-} = {}): BladeSheathAuraRig {
-  const baseLen = opts.length ?? 1.25;
-  const baseR = opts.radius ?? 0.042;
-  const group = new THREE.Group();
-  const geo = new THREE.CylinderGeometry(baseR * 0.45, baseR, baseLen, 16, 12, false);
-  geo.translate(0, baseLen * 0.5, 0);
-
-  const mat = createCustomVFXMat({
-    colorA: opts.colorOuter ?? "#2cd8ff",
-    colorB: opts.colorCore ?? "#ffffff",
-    additive: false,
-    doubleSide: true,
-    extraUniforms: {
-      uInkColor: { value: new THREE.Color(opts.inkColor ?? "#094878") },
-    },
-    fragmentBody: /* glsl */ `
-      vec3 N = normalize(vNormal);
-      vec3 V = normalize(vViewDir);
-      float fres = pow(1.0 - abs(dot(N, V)), 2.2);
-      float flow = smoothstep(0.28, 0.78, sin(vUv.y * 18.0 - uTime * 9.0) * 0.5 + 0.5);
-      vec3 col = mix(uColorA, uColorB * 1.8, clamp(0.42 * (1.0 - fres) + flow * 0.45 + fres * 0.5, 0.0, 1.0));
-      col = mix(col, uInkColor, smoothstep(0.86, 0.98, fres) * 0.45);
-      float tipFade = smoothstep(1.0, 0.88, vUv.y);
-      float alpha = clamp(0.24 + 0.55 * fres + 0.18 * flow, 0.0, 0.92) * tipFade * uIntensity;
-      if (alpha < 0.02) discard;
-      gl_FragColor = vec4(col, alpha);
-    `,
-  });
-
-  const sheath = new THREE.Mesh(geo, mat);
-  sheath.renderOrder = 7;
-  group.add(sheath);
-  setNoInkTree(group);
-
-  return {
-    group,
-    update(time: number, extendLength = baseLen, intensity = 1.0) {
-      group.visible = intensity > 0.01 && extendLength > 0.02;
-      if (!group.visible) return;
-      sheath.scale.set(1, extendLength / baseLen, 1);
-      mat.uniforms.uTime.value = time;
-      mat.uniforms.uIntensity.value = intensity;
     },
     dispose() {
       geo.dispose();

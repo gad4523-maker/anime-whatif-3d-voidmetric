@@ -26,9 +26,9 @@ Complete this table after voice alignment and before authoring `world.ts`, `stor
 
 ## Review before render
 
-- [ ] Cast matches the verified canon roster. CastSheet3D (`f0..f6`) shows grounded rigs, scale, close-up details, AND accurate wrist/finger grips below guards (`attachWeaponGrip` / `attachPalmProp`, zero floating chest/air props).
-- [ ] Spatial domes use `createSpatialDomeRig` (`style: "spatial_dome"`, clear interior + crisp perimeter rim + floor ring) and at least 3 distinct set zones / camera azimuths prevent a flat single-plaza look.
+- [ ] Cast matches the verified canon roster. CastSheet3D (`f0..f6`) shows grounded rigs, scale, close-up details, AND accurate wrist/finger grips below guards (`attachThroughGrip` / `attachToHand` inside `hand.root`, zero floating world-space props, zero inverted blades).
+- [ ] Translucent fields/barriers keep clear interiors (`createEnergyShellMesh` with low `interiorAlpha`/`noiseOpacity` + crisp Fresnel rim) and bespoke sculpted hero props replace any plain primitive cubes for named script nouns, across `>= 3` distinct set zones / camera azimuths.
 - [ ] All async assets finish loading before ThreeCanvas mounts. Skinned meshes, atmospheric volumes, and transparent effect cards use `NOINK`.
 - [ ] Sets, lights, props, camera moves and film envelopes are authored for this episode. Shadows retain colour and characters share the scene lighting.
-- [ ] Camera (`azimuth_span >= 42°` or distinct set zones), beat sync, TypeScript, and `check-framing --scene --story-ts --plan` (including active hero props in `framingBindings`) pass.
-- [ ] Review every EpisodeLookCheck3D sample and reject any floating handheld object, reversed blade, murky dome interior, cube stand-in for named nouns, or untouched repeated pose before packaging!
+- [ ] Camera (`azimuth_span >= 42°` or distinct set zones), beat sync, TypeScript, and `check-framing --scene --story-ts --plan` (including every active hero prop in `framingBindings`) pass.
+- [ ] Render and visually inspect EVERY `EpisodeLookCheck3D` sample (`shot entries, mids, ends, and all VISUAL_BEATS`) across every shot — reject & fix any floating handheld object, reversed/backward weapon, clouded face inside a barrier, cube stand-in for named nouns, unmoved mannequin pose, phantom lip-sync (`talk=true`), or camera framing defect before packaging!
