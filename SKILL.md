@@ -92,7 +92,7 @@ All subcommands write structured JSON to `--output` and exit `1` on errors:
 4. **`check-camera`** — **Anti-Tripod Cinema Camera Gate** (`--story-ts` pre-render OR `--video` post-render). Enforces dynamic pacing (`median >= 0.85 px/f`, target `1.5–3.6 px/f`; `hold_pct <= 45%`; `bursts_per_10s >= 2.5`, target `4.5–7.6`) and flags any shot `>= 2.5 s` parked on a static tripod.
 5. **`extract-events`** — Auto-extracts picture-locked `AUDIO_EVENTS`, `SHOCKWAVES`, and `IMPACT_FRAMES` directly from `story.ts` into `projects/<slug>/audio/events.json` so physical SFX and pre-impact silence dips lock cleanly to exact 30 fps animation frames with zero manual drift.
 6. **`sync-subtitles`** & **`export-srt`** — Converts `words.json` into steady 1–3 word karaoke `subtitles_data.ts` & `.srt` with automatic orphan-word avoidance.
-7. **`check-beats`** — Verifies visual impact cues land `0–4 frames` before their spoken punch word.
+7. **`check-script` / `check-beats`** — Audit spoken rhythm, locked cast, claim traceability and aligned pauses with `check-script --strict`. Use `check-beats --story-ts`, `--shots-json`, or `--check-pacing` to require two visual events by 2.8s and a maximum 4.5s visual gap. Legacy word-sync calls retain their existing verdicts.
 8. **`package-pc`** — Pure-Python `.zip` packager bundling `workspace-remotion` (including `mix.wav`, `shots.json`, `short_qa.py`, excluding `node_modules/` and caches) for **Voidmetric PC Render Studio**.
 9. **`render-cloud`** — OOM-proof resumable 300-frame chunked 1080p CPU renderer (`--gl swangle --concurrency 1`) + lossless FFmpeg concat & audio mux.
 10. **`qa-audit`** — Runs `scripts/short_qa.py` enforcing resolution/fps, `-16.5..-13.0 LUFS`, `0` black/frozen frames, `<= 5%` held frames.
@@ -136,23 +136,17 @@ Every run operates in one of **3 modes** (default: `MODE: INTERACTIVE`):
    - Also synthesize physical Node.js fallback WAVs in `audio/` via `audio_studio.mjs` so the packaged `.zip` already has a complete `-14.5 LUFS` `mix.wav` out of the box (and upgrades effortlessly when the user injects Tab 4 AI SFX/BGM on their PC!).
 
 ### Stage 2 — Mandatory Full-Canon Lore & Power Fact-Checker Gate
-> [!CAUTION]
-> **NEVER restrict fact-checking to anime-only, and NEVER guess canon rules.**
 
-1. **Official Canon Authority Hierarchy:**
-   - **Tier 1 (Primary Canon):** Original source material (**Manga, Manhwa, Light Novels / Web Novels**), **Official Databooks / Fanbooks**, and **Author Q&As / Interviews**.
-   - **Tier 2 (Canon Adaptation):** Canon Anime & Canon Movies (document both continuities whenever Manga and Anime diverge).
-   - **Tier 3 (STRICTLY EXCLUDE unless requested):** Non-canon filler arcs, non-canon movies/OVAs, uncited fan wiki claims, and powerscaling myths.
-2. Use live web search to verify every mechanic, cost, limitation, and feat, and fill `projects/<slug>/LORE_FACT_SHEET.md` (with chapter/databook/episode citations, unadapted manga/novel spoilers flagged, and What-If real-world extrapolations labeled separately from canon).
+1. Follow the [lore, script and pacing guide](references/LORE_SCRIPT_PACING_GUIDE.md). Identify the original work, governing continuity, latest verified chapter/volume and adaptation cutoff. Search catalog metadata for leads, then open the works themselves.
+2. Use Tier 1 original material, official databooks, and attributable author Q&As for claims about that continuity. Use Tier 2 official adaptations for what they establish and record divergences. Exclude Tier 3 filler and unsupported fan claims from the governing continuity.
+3. In `LORE_FACT_SHEET.md`, record the primary locators, limits, and exceptions. Map exact spoken canon claims to evidence and keep conditional real-world consequences under their own inference IDs. Flag unadapted spoilers against the episode’s spoiler policy.
 
 ### Stage 3 — ~60s Viral Script, Retention Hook, Adversarial Lore Audit & Named-Cast Asset Lock (**GATE 1**)
-1. Draft `projects/<slug>/SCRIPT.md` (**150–175 words**, **`52–62 s` target — NEVER exceed `65 s`!**). Design a fresh, natural viral beat arc tailored to the specific power and twist — avoid robotic gimmicks like forced standalone `"Wrong."` drops.
-2. **First-3-Seconds Retention Hook Check (`f0–f90`):** Confirm that within the first `2.8 s`, the viewer immediately sees **2+ kinetic visual beats** (never a static medium standing shot or slow fade-in!) using physical macro detail, shallow-DOF rack focus, or immediate physical consequence matched to the anime's genre.
-3. **Adversarial Lore Audit & Mandatory `On-Screen Named Cast Roster` Asset Gate (ZERO Unreferenced Named Characters!):**
-   - Independently try to **disprove every factual claim** in `SCRIPT.md` against `LORE_FACT_SHEET.md` and official canon. Record `PASS` sign-off.
-   - Fill out **`## On-Screen Named Cast Roster & 3D Model Sources`** in `SCRIPT.md` listing **EVERY** named canon anime/manga character appearing on screen and their exact 3D source (`Procedural rig3d_core.ts` | `Locked Channel MC` | optional user-supplied `.vrm`/`.glb`):
-     - Match each named character's exact canon visual design from verified official references / model sheets (or user-uploaded 2D refs / `.vrm`/`.glb`). **ZERO surprise unapproved cast additions mid-video!**
-4. **Directing outline.** Use the [camera and film look guide](references/CAMERA_FILM_LOOK_GUIDE.md) to map visual actions and changes in scale to the script. Leave exact frame timing for aligned voice or a frame-timed script.
+
+1. Follow the [lore, script and pacing guide](references/LORE_SCRIPT_PACING_GUIDE.md). Draft 150–175 spoken words for 52–62s and a hard 65s cap after alignment. Use 3.3–4.1 words per second in voiced runs, with room for breath and picture. Get the paradox and a physical consequence into the opening sentence within 16 words. Plan two distinct kinetic frames in f0..f84.
+2. Map every sentence to a visible action, with authored re-hooks around 6–10s apart and an earned reveal. Set `Twist silence` around the reveal. End on the payoff word. Use the [camera and film look guide](references/CAMERA_FILM_LOOK_GUIDE.md) to plan the visual handoff.
+3. Try to disprove each factual clause against the chosen continuity and review exceptions, translations and disabled spoilers. Update the claim matrix after any rewrite and record the adversarial audit `PASS`. Lock every visible named character and model source in `## On-Screen Named Cast Roster` using verified reference material.
+4. Run `whatif_cli.py check-script --script-md SCRIPT.md --lore-md LORE_FACT_SHEET.md --strict --output script-draft-qa.json` before cast production or the first final voice pass.
 5. **Stage 3 Mode Gate:**
    - **`MODE: INTERACTIVE`:** Present `LORE_FACT_SHEET.md`, flagged spoilers, `SCRIPT.md` (with `On-Screen Named Cast Roster`, ready-to-paste `Kokoro-82M` script, `MOSS-SFX` prompts, and `ACE-Step 1.5` instrumental BGM prompt). **STOP and wait for approval + voiceover (or optional character refs).**
    - **`MODE: OVERNIGHT_AUTOPILOT`:** If user uploaded a voiceover upfront (or asked for self-contained timed pacing + Tab 4 prompts for later PC Studio replacement), run **Stages 1 → 7 nonstop with ZERO pauses**. Only pause once at Stage 3 if the user explicitly asked to supply their own external voiceover before building shots.
@@ -170,14 +164,14 @@ Every run operates in one of **3 modes** (default: `MODE: INTERACTIVE`):
    - Copy into `workspace-remotion/public/assets/`, await `loadAnimeGLB` / `loadVRMCharacter` in outer `delayRender()` BEFORE mounting `<ThreeCanvas>`, and keep skinned meshes on layer `NOINK` (`poseBoneDelta` / `resetPose` for AccuRIG `CC_Base_*`, `setExpr` on VRM).
 
 ### Stage 5 — Audio Mastering (`v6.5` Local AI Audio + Physical DSP) & Exact `stable-ts` Subtitle Sync
-1. Preserve the narrator's natural vocal timbre & timing (`Kokoro-82M`, `F5-TTS v1`, or user recording) — run `whatif_cli.py align-voice --script-text projects/<slug>/SCRIPT.md --engine auto` (`stable-ts` exact forced alignment against `SCRIPT.md` so anime names like Senku, Beerus, Kyoka Suigetsu, or Mahoraga NEVER misspell or drift!) to create 48 kHz 24-bit `voice.wav` + `words.json`. (`audio_studio.mjs` applies transparent 68 Hz rumble HPF + gentle sibilance/crest protection by default unless `"voice_untouched": true`.)
-2. Run `whatif_cli.py sync-subtitles --max-words 3` (orphan-free 1–3 word steady karaoke `subtitles_data.ts`) + `export-srt`.
+1. Preserve the narrator's natural vocal timbre & timing (`Kokoro-82M`, `F5-TTS v1`, or user recording) — run `whatif_cli.py align-voice --script-text projects/<slug>/SCRIPT.md --engine auto` (`stable-ts` exact forced alignment against `SCRIPT.md` using only the spoken block so production notes and prompt prose stay out of the alignment) to create 48 kHz 24-bit `voice.wav` + `words.json`. (`audio_studio.mjs` applies transparent 68 Hz rumble HPF + gentle sibilance/crest protection by default unless `"voice_untouched": true`.)
+2. Audit the measured cue start, WPM and gaps with `check-script --words-json voice/words.json --cues-json audio/audio_cues.json`. Listen to pronunciations and intentional pauses, then run `whatif_cli.py sync-subtitles --max-words 3` (orphan-free 1–3 word steady karaoke `subtitles_data.ts`) + `export-srt`.
 3. Once `story.ts` timing is finalized (or updated in Stage 6), run `whatif_cli.py extract-events --story-ts src/videos/<slug>/story.ts --remotion-root ./workspace-remotion --output projects/<slug>/audio/events.json` so picture-locked `AUDIO_EVENTS`, `SHOCKWAVES`, and `IMPACT_FRAMES` snap cleanly to exact 30 fps frames!
 4. Configure `projects/<slug>/audio/audio_cues.json` **including `music_prompt`, `sfx_files`, `sfx_prompts`, and `acts.twist_silence_start_s` / `twist_silence_end_s`** (or `acts.silences`), so users can generate all missing AI BGM & SFX stems in **1 click** inside Tab 4 Batch Studio (or `whatif_cli.py batch-audio`), and run `node projects/<slug>/audio/audio_studio.mjs` (or `python3 mix_episode.py`) to master `mix.wav` (`-14.5 LUFS`, true peak `<= -1.1 dBTP`) with twist-silence automation on **both** AI `music.wav` and procedural scores, dual-band (`340 Hz` de-mud + `2.4 kHz` presence) voice carving, hero-to-bed SFX ducking, active-block SFX leveling, Bark-band stand-out lift, and pre-impact silence dips!
 
 ### Stage 6 — 100% Bespoke Painted 3D Worlds, Custom Lighting, Custom Camera Directing, `.GLB`/`.VRM` Acting & Zero-Clipping Look-Check Gate
 
-**Entry gate.** Follow the [camera and film look guide](references/CAMERA_FILM_LOOK_GUIDE.md). Before authoring `world.ts` or `story.ts`, lock every shot and beat in `PLAN.md`. Measure the staging and ray clearance, record 2–4 camera keys, eye position, FOV, focus and optics transitions, then pass `check-blueprint` and run `init-episode --start-production`. Update the plan before changing locked timing or lens choices. This applies to every execution mode, including FAST_REDO.
+**Entry gate.** Follow the [camera and film look guide](references/CAMERA_FILM_LOOK_GUIDE.md). Before authoring `world.ts` or `story.ts`, lock every shot and beat in `PLAN.md`. Measure the staging and ray clearance, record 2–4 camera keys, eye position, FOV, focus and optics transitions, then pass `check-blueprint` and rerun `check-script --strict` with `--lore-md`, `--plan-md`, `--cues-json`, and aligned `--words-json` when available. Run `init-episode --start-production` once the blueprint is locked. Update the plan before changing locked timing or lens choices. This applies to every execution mode, including FAST_REDO.
 1. **MANDATORY Frame-0 Async Preload Pattern (NEVER Render a Blank Frame 0!):**
    Whenever an episode uses `loadAnimeGLB`, `loadMultiPartGLB`, `loadVRMCharacter`, `loadVRMAnimation`, or `bakeRapierDestruction`, ALWAYS await ALL promises inside the **outer Remotion React component** using `delayRender()` / `continueRender()` and **only mount `<ThreeCanvas>` once `assets !== null`**:
    ```tsx
@@ -216,7 +210,7 @@ Every run operates in one of **3 modes** (default: `MODE: INTERACTIVE`):
    - **Optional Uploaded `.VRM` (`vrm_core.ts`):** Drive via `playVrma` / `applyProceduralActing`, `setExpr(expr, t)` (`talk = false`!), `setGaze`/`lookAtWorld`, `attachPropToHand`, and `setFrame(f, 30)`.
    - Always call `root.updateMatrixWorld(true)` BEFORE bone-locking VFX or smear ribbons via `bone.localToWorld(...)` on layer `NOINK`.
 6. **Mandatory Automated Gates and Visual Look-Check**
-   - Pass ALL 4 checks BEFORE packaging: `npx tsc --noEmit` (`0` errors), `whatif_cli.py check-framing --story-ts ... --plan ...` (`PASS`), `whatif_cli.py check-camera --story-ts` (`PASS`), and `whatif_cli.py check-beats` (`PASS`).
+   - Pass ALL 4 checks BEFORE packaging: `npx tsc --noEmit` (`0` errors), `whatif_cli.py check-framing --story-ts ... --plan ...` (`PASS`), `whatif_cli.py check-camera --story-ts` (`PASS`), and `whatif_cli.py check-beats --story-ts ... --remotion-root ...` (`PASS`). The pacing report must show two distinct visual frames in f0..f84 and a largest visual gap of 135f or less. Declare meaningful nonverbal `VISUAL_BEATS` when an action does not change the shot.
    - Render every sampled frame of `EpisodeLookCheck3D` (`540×960`), tile into `preview_lookcheck_sheet.jpg`, and **visually inspect EVERY tile** — fix any blank frame-0, flipped/floating `.glb`, ghost T-pose outline, clipped limb, out-of-focus hero, untextured surface, or off-model detail!
 
 ### Stage 7 — Package `.zip` for Voidmetric PC Render Studio `v6.5` (Primary) & Final Delivery
@@ -243,6 +237,7 @@ Every run operates in one of **3 modes** (default: `MODE: INTERACTIVE`):
 |---|---|
 | **Zero Hardcoding** | Every set, texture, lighting mood, camera angle/path, character pose, prop, VFX shader, and score is authored bespoke per episode from pure primitives |
 | **3D Cast Workflow (`v6.5`)** | **Priority 1:** AI-sculpted procedural 3D anime rigs (`rig3d_core.ts` + `rig3d_mc.ts`) with full limbs, IK, spring cloth/hair & 10 live expressions; **Optional override:** any `.vrm`/`.glb` the user voluntarily supplies (`public/assets/` + outer `delayRender()` + `NOINK`) |
+| **Narration and visual pacing** | Frame-timed opening consequence, two distinct visual events by 2.8s, and a maximum 4.5s picture gap. Use an authored canon-based structure and a verified runtime of at most 65s. |
 | **Frame-0 Async Preload** | ALWAYS await `loadAnimeGLB`, `loadVRMCharacter`, `loadVRMAnimation`, and `bakeRapierDestruction` with `delayRender()` in the outer React component BEFORE mounting `<ThreeCanvas>` |
 | **Skinned `NOINK` Rule** | All `VRM` and `SkinnedMesh` `.glb` meshes MUST stay on layer `NOINK` so `InkPass` never draws ghost T-pose outlines |
 | **Channel MC Rig** | Locked `templates/rigs3d/rig3d_mc.ts` (or `channel_mc.vrm` if supplied in `public/assets/`) |

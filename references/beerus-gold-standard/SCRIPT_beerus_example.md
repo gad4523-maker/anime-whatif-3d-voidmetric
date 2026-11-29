@@ -23,3 +23,11 @@ One second of guilt or panic breaks your grip, letting the purple fire eat strai
 Worse, Beerus once sneezed in his sleep and erased two suns, and casually tapped a table to split a planet in half.
 Even he needed Whis — an Angel who rewinds time by three minutes — to undo his mistakes.
 And when your finger slips on Earth, there's no Angel here to turn back the clock.
+
+## On-Screen Named Cast Roster
+
+| Character | Role | Named canon? | 3D model source | Asset status |
+|---|---|---|---|---|
+| Channel MC | Recurring host | No | Channel MC rig | Locked |
+| Beerus | Guest | Yes | Episode’s procedural Beerus rig | Locked |
+| Whis | Guest | Yes | Episode’s procedural Whis rig | Locked |

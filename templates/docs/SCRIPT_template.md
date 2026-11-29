@@ -1,41 +1,41 @@
-# {{EPISODE_TITLE}} — Viral ~60s Script
-**Slug:** `{{EPISODE_SLUG}}` | **Genre Mode:** `[supernatural_combat | grounded_genius | mecha_tech | dark_thriller]` | **Target Duration:** `52–62 s` (`150–175 words`, NEVER >65 s!) | **Format:** Native 2K `1440×2560` / 1080p `1080×1920`, 30 fps
+# {{EPISODE_TITLE}} — Narration and Retention
 
-> [!IMPORTANT]
-> Every factual claim below must trace directly back to `LORE_FACT_SHEET.md` and pass the Adversarial Lore Audit before voiceover or 3D rigging begins. Avoid stale repetitive gimmicks (like inserting a robotic standalone `"Wrong."` in the middle — earn the turn naturally through a shocking visual consequence!).
+Episode slug `{{EPISODE_SLUG}}` · 30 fps · 9:16
 
-## Custom Story Structure (Author Fresh For This Power & Twist!)
-Design a natural, high-retention ~52–62 s (`150–175` words) narrative tailored uniquely to this character's canon rules and real-world twist — never force a cookie-cutter formula or repetitive gimmick lines:
-- **Opening 3-Second Hook:** Immediate kinetic visual consequence in the first `2.8 s` (no slow intro).
-- **Canon Rule & Escalation:** Verify exact canon mechanics and escalate consequences organically.
-- **Earned Twist & Hidden Catch:** Pivot naturally into the canon limit/drawback with a visual mechanism reveal and haunting final punchline.
+Target 150–175 spoken words over 52–62 seconds. Use approximately 3.3–4.1 words per second in voiced runs and budget breath, visual time, and the reveal inside the runtime. The hard limit is 65 seconds.
 
----
-
-## On-Screen Named Cast Roster & 3D Model Sources (STRICT — Locked Roster!)
-> [!CAUTION]
-> List **EVERY** named canon anime/manga character who will visually appear on screen below AND their exact 3D model source (**Priority 1:** AI-sculpted procedural anime rig via `rig3d_core.ts` matched to verified canonical refs / uploaded 2D sheets; **Locked Host:** Channel MC `rig3d_mc.ts`; **Optional Override:** user-supplied `.vrm`/`.glb` if provided). **NEVER** add surprise unlisted characters mid-video!
-
-| Character | Role | Named Canon? | 3D Model Source | Asset Status | Shown in Stage 4 `CastSheet3D`? |
-|---|---|---|---|---|---|
-| **Channel MC** | Locked Recurring Host | No | `rig3d_mc.ts` (or `channel_mc.vrm` if supplied) | Locked | Yes (`f2`, `f3`) |
-| **[Title Character]** | Primary Guest | **Yes** | **`rig3d_core.ts` AI-sculpted (or uploaded `.vrm`/`.glb`)** | **[Ready / Sculpting]** | **Yes (`f0`, `f1`, `f3`, `f4`, `f5`)** |
-| *(Add row ONLY if listed upfront in Stage 3 Roster & showcased in Stage 4 `CastSheet3D`!)* | | | | | |
-
----
-
-## Voiceover Script (Draft)
+## Voiceover Script
 ```text
-[Write clean, punchy, spoken-rhythm 150-175 word (~52-62 s) script here]
+[Write only the words the narrator will read.]
 ```
 
-## Voidmetric `v6.5` Local AI Audio Studio Prompts (Also Populate in `audio/audio_cues.json` for 1-Click Tab 4 Batch!)
-### A. Bespoke 48 kHz AI SFX Prompts (`MOSS-SoundEffect-v2.0` -> `sfx_files` + `sfx_prompts` in `audio_cues.json`)
-1. `sfx_power_hum.wav` — `[Tailored acoustic description for signature aura/charge hum]`
-2. `sfx_power_trigger.wav` — `[Tailored acoustic description for crisp activation/snap/tap]`
-3. `sfx_power_impact.wav` — `[Tailored acoustic description for signature ability effect]`
-4. `sfx_catastrophe_boom.wav` — `[Tailored acoustic description for mid-video escalation shockwave]`
-5. `sfx_twist_finale.wav` — `[Tailored acoustic description for twist/safeguard shatter]`
+## Beat & Retention Map
 
-### B. 1 Bespoke 48 kHz Stereo Instrumental Soundtrack Prompt (`ACE-Step 1.5 Turbo` -> `music_prompt` in `audio_cues.json`)
-- `music.wav` (`[Instrumental]`, `60 s`, BPM `[e.g. 126]`): `[Tailored instruments, genre, dynamics, tension build & climax matching this anime's world]`
+Hook word: [One to three contiguous words from the opening consequence]
+Twist silence: [start_s..end_s]
+
+| Frame | Sentence | Canon claim or inference | Visible action | Retention purpose |
+|---|---|---|---|---|
+| [Start frame] | [1-based sentence number] | [C01, E01, or narrative connective with its purpose] | [Observable action the audience can understand with sound off] | [What changes, what question opens, or what pays off] |
+
+- Open on the paradox and its immediate physical consequence in 16 words or fewer. Plan at least two distinct kinetic action frames or cuts in `PLAN.md` within f0–f84. Begin on the image and premise. Skip greetings and stock openers such as “Ever wondered…”.
+- Map every spoken sentence to what the audience sees. Add another row when two actions share a sentence. Let a familiar consequence establish the scale, then use the power’s actual rules to change the stakes. Mark genuine changes in the viewer’s question as `Re-hook — ...` roughly every 6–10 seconds.
+- Earn the reveal through the mechanic and what the viewer has already seen. Align `Twist silence` to `acts.twist_silence_start_s` and `acts.twist_silence_end_s` in `audio/audio_cues.json`, or the corresponding `acts.silences` window. Give the audience the discovery through action. Skip standalone “Wrong.” reversals.
+- Resolve the opening question with a last spoken word that lands on the image. Omit the outro CTA. Update frame estimates after word alignment.
+
+## On-Screen Named Cast Roster
+
+Lock the exact on-screen names and their asset sources before building. Add every visible named character and record who will appear in CastSheet3D. A character mentioned only in narration needs no model. Delete any unused placeholder row.
+
+| Character | Role | Named canon? | 3D model source | Asset status | CastSheet3D frames |
+|---|---|---|---|---|---|
+| Channel MC | Recurring host | No | `rig3d_mc.ts` or supplied `channel_mc.vrm` | Locked | `f2`, `f3` |
+| [Canon character, if shown] | [Role] | Yes | [Verified visual refs + procedural rig, or user-supplied VRM/GLB] | [Locked once source is agreed] | [Turnaround, face, lineup] |
+
+## Voidmetric v6.5 Local AI Audio Studio Prompts
+
+### A. Bespoke 48 kHz MOSS-SFX Prompts
+1. `[episode-specific_file].wav` — [Sound source, timing, texture, perspective and what to keep silent]
+
+### B. Bespoke 48 kHz ACE-Step Instrumental Prompt
+- [Episode-specific instruments, dynamics, space and silence around narration and the reveal]

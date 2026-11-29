@@ -86,10 +86,13 @@ Reuse the uploaded voiceover, script, and existing character assets, rebuild the
 
 ## CLI Quick Reference
 
+See the [lore, script and pacing guide](references/LORE_SCRIPT_PACING_GUIDE.md) for the staged checks and the aligned-audio and visual QA inputs.
+
 ```bash
 python3 scripts/whatif_cli.py init-episode --slug <slug> --title "<Title>" --remotion-root ./workspace-remotion --profile cloud-1080p --bootstrap-remotion --output /tmp/init.json
-python3 scripts/whatif_cli.py align-voice --input ./raw_voice.mp3 --wav-out ./workspace-remotion/projects/<slug>/voice/voice.wav --words-out ./workspace-remotion/projects/<slug>/voice/words.json
-python3 scripts/whatif_cli.py sync-subtitles --words-json ./workspace-remotion/projects/<slug>/voice/words.json --ts-out ./workspace-remotion/src/videos/<slug>/subtitles_data.ts --output /tmp/subs.json
+python3 scripts/whatif_cli.py check-script --script-md ./workspace-remotion/projects/<slug>/SCRIPT.md --lore-md ./workspace-remotion/projects/<slug>/LORE_FACT_SHEET.md --strict --output /tmp/script-qa.json
+python3 scripts/whatif_cli.py align-voice --fps 30 --input ./raw_voice.mp3 --wav-out ./workspace-remotion/projects/<slug>/voice/voice.wav --words-out ./workspace-remotion/projects/<slug>/voice/words.json --script-text ./workspace-remotion/projects/<slug>/SCRIPT.md
+python3 scripts/whatif_cli.py sync-subtitles --fps 30 --max-words 3 --words-json ./workspace-remotion/projects/<slug>/voice/words.json --ts-out ./workspace-remotion/src/videos/<slug>/subtitles_data.ts --output /tmp/subs.json
 # Complete PLAN.md after aligning the words, then unlock scene and story authoring.
 python3 scripts/whatif_cli.py check-blueprint --plan ./workspace-remotion/projects/<slug>/PLAN.md --output /tmp/blueprint.json
 python3 scripts/whatif_cli.py init-episode --slug <slug> --title "<Title>" --remotion-root ./workspace-remotion --start-production --output /tmp/production.json
@@ -97,7 +100,7 @@ python3 scripts/whatif_cli.py check-framing --story-ts ./workspace-remotion/src/
 python3 scripts/whatif_cli.py check-camera --story-ts ./workspace-remotion/src/videos/<slug>/story.ts --remotion-root ./workspace-remotion --output /tmp/cam.json
 python3 scripts/whatif_cli.py extract-events --story-ts ./workspace-remotion/src/videos/<slug>/story.ts --remotion-root ./workspace-remotion --output ./workspace-remotion/projects/<slug>/audio/events.json
 node ./workspace-remotion/projects/<slug>/audio/audio_studio.mjs
-python3 scripts/whatif_cli.py check-beats --words-json ./workspace-remotion/projects/<slug>/voice/words.json --beats-json ./beats.json --output /tmp/beats.json
+python3 scripts/whatif_cli.py check-beats --words-json ./workspace-remotion/projects/<slug>/voice/words.json --beats-json ./beats.json --fps 30 --story-ts ./workspace-remotion/src/videos/<slug>/story.ts --remotion-root ./workspace-remotion --output /tmp/beats.json
 python3 scripts/whatif_cli.py forge-asset --mode triposg --input ./ref.png --out-glb ./workspace-remotion/public/assets/hero.glb --bake-texture --optimize
 python3 scripts/whatif_cli.py convert-motion --input ./mixamo_dash.fbx --out-vrma ./workspace-remotion/public/assets/dash.vrma --fps 30
 python3 scripts/whatif_cli.py forge-audio --engine kokoro --text "What if you woke up with..." --voice am_michael --out-wav ./workspace-remotion/projects/<slug>/voice/voice.wav

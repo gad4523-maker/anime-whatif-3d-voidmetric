@@ -8,6 +8,8 @@ Works identically on:
 Subcommands:
   init-episode    Scaffold pre-production or start production after blueprint validation
   check-blueprint Validate the frame-locked directing table in PLAN.md
+  check-script    Audit narration, lore traceability, and optional aligned pacing
+  check-beats     Verify word sync and optionally gate the visual opening and pacing
   check-framing   Exact 9:16 perspective frustum zero-clipping validator
   sync-subtitles  Generate rock-steady floating karaoke subtitles_data.ts
   render-cloud    OOM-proof, resumable chunked CPU 1080p render + FFmpeg concat + audio mux
@@ -345,7 +347,7 @@ def cmd_init_episode(args: argparse.Namespace) -> None:
         "next_steps": [
             "1. If on a fresh cloud sandbox, run `npm install` in remotion_root and `pip install numpy scipy pillow`.",
             "2. Complete Canon Fact-Check & fill LORE_FACT_SHEET.md (flagging any manga spoilers).",
-            "3. Draft SCRIPT.md (~150-175 words, ~52-62 s), classify episode genre, run Adversarial Lore Audit, and get user approval.",
+            "3. Draft SCRIPT.md (150-175 words, 52-62 s), finish the adversarial lore audit, and run check-script --strict.",
             "4. Build guest 3D anime rig(s) in rig3d_guest.ts, export .glb, and get turnaround approval.",
             "5. Lock PLAN.md after voice alignment and run check-blueprint, then rerun init-episode with --start-production.",
             "6. Author the locked shots and run check-framing --story-ts --plan, check-camera, and EpisodeLookCheck3D.",
@@ -1148,18 +1150,7 @@ def cmd_align_voice(args: argparse.Namespace) -> None:
     if getattr(args, "script_text", ""):
         sp = Path(args.script_text).resolve()
         if sp.exists():
-            raw_txt = sp.read_text(encoding="utf-8")
-            # Strip markdown headings/stage brackets if pointing directly at SCRIPT.md
-            cleaned_lines = []
-            for ln in raw_txt.splitlines():
-                s = ln.strip()
-                if not s or s.startswith("#") or s.startswith("|") or s.startswith("---") or s.startswith(">"):
-                    continue
-                s = re.sub(r"\[[^\]]+\]", "", s)
-                s = re.sub(r"\*\*([^*]+)\*\*", r"\1", s)
-                if s.strip():
-                    cleaned_lines.append(s.strip())
-            script_text = " ".join(cleaned_lines)
+            script_text = _extract_script_voice_text(sp, allow_unsectioned=True)
 
     pref_engine = getattr(args, "engine", "auto")
 
@@ -1386,6 +1377,501 @@ def cmd_export_srt(args: argparse.Namespace) -> None:
 # ---------------------------------------------------------------------------
 # 10. check-beats (Verify Visual Impacts Land 0-4 Frames Before Punch Words!)
 # ---------------------------------------------------------------------------
+# Pillar 3 narration and lore audit
+_NARRATION_WORD = re.compile(r"[^\W_]+(?:['’\-][^\W_]+)*", re.UNICODE)
+_HOOK_SECONDS = 2.8
+_MAX_VISUAL_GAP_SECONDS = 4.5
+_MAX_VOICE_PAUSE_SECONDS = 0.38
+_DRAFT_WORDS_PER_SECOND = 2.8
+_ARTICULATION_WORDS_PER_SECOND = 3.7
+
+
+def _md_section(markdown: str, title: str) -> str | None:
+    """Read a level-two section; tolerate legacy subtitle/version suffixes."""
+    headings = list(re.finditer(r"^##[ \t]+(.+?)[ \t]*#*[ \t]*$", markdown, re.M))
+    for index, heading in enumerate(headings):
+        if re.match(rf"(?:{title})(?=$|[\s(&:,—–-])", heading[1], re.I):
+            end = headings[index + 1].start() if index + 1 < len(headings) else len(markdown)
+            return markdown[heading.end():end].strip()
+    return None
+
+
+def _clean_narration(body: str) -> str:
+    body = re.sub(r"<!--.*?-->", "", body, flags=re.S)
+    lines = []
+    for line in body.splitlines():
+        line = line.strip()
+        if not line or line.startswith(("#", "|", ">", "```", "~~~")) or re.fullmatch(r"[-*_ ]{3,}", line):
+            continue
+        line = re.sub(r"^([-*+] |\d+[.)] )", "", line)
+        line = re.sub(r"\[([^\]\n]+)\]\([^)\n]+\)", r"\1", line)
+        line = re.sub(r"\[[^\]\n]*\]", "", line)  # Inline stage directions
+        lines.append(re.sub(r"\*\*([^*]+)\*\*|``?([^`]+)``?", lambda m: m[1] or m[2], line))
+    return " ".join(" ".join(lines).split())
+
+
+def _narration_from_text(raw: str, *, allow_unsectioned: bool = False) -> str:
+    body = _md_section(raw, r"Voiceover\s+Script")
+    if body is None:
+        return _clean_narration(raw) if allow_unsectioned else ""
+    fenced = re.search(r"^(`{3,}|~{3,})[^\n]*\n(.*?)^\1[ \t]*$", body, re.M | re.S)
+    return _clean_narration(fenced[2] if fenced else body)
+
+
+def _extract_script_voice_text(script_md: Path, *, allow_unsectioned: bool = False) -> str:
+    if not script_md.exists():
+        return ""
+    return _narration_from_text(
+        script_md.read_text(encoding="utf-8-sig"), allow_unsectioned=allow_unsectioned,
+    )
+
+
+def _script_sentences(text: str) -> list[str]:
+    # Abbreviations and decimal punctuation should not end the opening sentence.
+    parts = re.split(r"(?<=[.!?])(?:[\"”’])?\s+", text)
+    sentences: list[str] = []
+    pending = ""
+    for part in parts:
+        pending = f"{pending} {part}".strip()
+        if re.search(r"(?:\b(?:Mr|Mrs|Ms|Dr|St|vs|e\.g|i\.e)\.|\b[A-Z]\.)$", part):
+            continue
+        if _NARRATION_WORD.search(pending):
+            sentences.append(pending)
+        pending = ""
+    if _NARRATION_WORD.search(pending):
+        sentences.append(pending)
+    return sentences
+
+
+def _words_in(text: str) -> list[str]:
+    return [w.casefold().replace("’", "'") for w in _NARRATION_WORD.findall(text)]
+
+
+def _estimated_syllables(tokens: list[str]) -> int:
+    total = 0
+    for word in tokens:
+        vowel_groups = len(re.findall(r"[aeiouy]+", word))
+        silent_e = word.endswith("e") and not word.endswith(("le", "ee"))
+        total += max(1, vowel_groups - int(silent_e))
+    return total
+
+
+def _phrase_index(tokens: list[str], phrase: list[str]) -> int | None:
+    return next((i for i in range(len(tokens) - len(phrase) + 1) if tokens[i:i + len(phrase)] == phrase), None) if phrase else None
+
+
+def _markdown_rows(section: str, first_column: str) -> list[list[str]]:
+    rows = [
+        [cell.strip().replace(r"\|", "|") for cell in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+        for line in section.splitlines() if line.strip().startswith("|")
+    ]
+    for i, row in enumerate(rows):
+        if row[0].casefold() == first_column.casefold() and i + 1 < len(rows):
+            return rows[i + 2:]
+    return []
+
+
+def _unfilled(text: str) -> bool:
+    text = re.sub(r"\[([^\]\n]+)\]\([^)\n]+\)", r"\1", text)
+    text = re.sub(r"^\s*[-*]\s+\[[ xX]\]\s+", "", text, flags=re.M)
+    return (not text.strip(" *_`—–-.\n\r\t") or
+            bool(re.search(r"\[[^\]\n]+\]|\b(?:TODO|TBD|placeholder)\b", text, re.I)))
+
+
+def _lore_findings(raw: str, narration: str) -> list[tuple[str, str]]:
+    issues = []
+    authority = _md_section(raw, r"(?:0\.\s*)?Canon Authority") or ""
+    source = re.search(r"^\s*(?:[-*]\s+)?(?:\*\*)?Primary (?:Original )?Source(?:\*\*)?:\s*(.+)$", authority, re.M | re.I)
+    source_text = source[1] if source else (_md_section(raw, r"Primary (?:Original )?Source") or "")
+    if _unfilled(source_text):
+        issues.append(("PRIMARY_SOURCE", "Fill Primary Original Source with the title, edition and verified locator."))
+    limits = _md_section(raw, r"(?:2\.\s*)?Stated (?:Canon )?Limits")
+    if limits is None or _unfilled(limits):
+        issues.append(("STATED_LIMITS", "Fill Stated Canon Limits with cited scope, conditions and weaknesses."))
+    audit = _md_section(raw, r"6\.\s*Adversarial Lore Audit") or ""
+    status = re.search(r"^\s*(?:[-*]\s+)?(?:\*\*)?Status(?:\*\*)?:\s*([^\n]+)$", audit, re.M | re.I)
+    if not status or status[1].strip(" \t`*").upper() != "PASS":
+        issues.append(("LORE_AUDIT", "Adversarial Lore Audit must have a Status of PASS."))
+    matrix = _md_section(raw, r"(?:\d+\.\s*)?Claim-to-Citation Traceability Matrix") or ""
+    rows = _markdown_rows(matrix, "Claim in SCRIPT.md")
+    narration_words = _words_in(narration)
+    claim_ids: set[str] = set()
+    if not rows:
+        issues.append(("CLAIM_MATRIX", "Add audited claim rows to the Claim-to-Citation Traceability Matrix."))
+    for i, row in enumerate(rows, 1):
+        if len(row) != 4 or any(_unfilled(cell) for cell in row):
+            issues.append(("CLAIM_MATRIX", f"Claim row {i} has an empty or placeholder cell."))
+            continue
+        claim = re.fullmatch(r"(C\d+)\s+(?:[–—-]\s+)?(.+)", row[0].strip(" `*"), re.I)
+        if (not claim or claim[1].upper() in claim_ids
+            or _phrase_index(narration_words, _words_in(claim[2])) is None):
+            issues.append(("CLAIM_TRACE", f"Claim row {i} needs a unique C-number and the exact spoken clause."))
+        if claim:
+            claim_ids.add(claim[1].upper())
+        if row[3].strip(" `*").upper() != "PASS":
+            issues.append(("CLAIM_VERDICT", f"Claim row {i} has a verdict other than PASS."))
+    return issues
+
+
+def _read_qa_json(path: str) -> Any:
+    return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+
+
+def _twist_windows(cues: dict[str, Any]) -> list[tuple[float, float]]:
+    acts = cues.get("acts") or {}
+    if not isinstance(acts, dict):
+        raise ValueError("audio cues acts must be an object")
+    if isinstance(acts.get("silences"), list):
+        entries = [(s.get("start_s"), s.get("end_s")) for s in acts["silences"] if isinstance(s, dict)]
+    else:
+        entries = [(acts.get("twist_silence_start_s"), acts.get("twist_silence_end_s"))]
+    windows = []
+    for a, b in entries:
+        if a is None and b is None:
+            continue
+        if a is None or b is None:
+            raise ValueError("a silence window requires both start and end")
+        start, end = float(a), float(b)
+        if not math.isfinite(start) or not math.isfinite(end) or start < 0 or end <= start + 0.04:
+            raise ValueError("silence window must start at or after 0 and last longer than 0.04s")
+        windows.append((start, end))
+    return sorted(windows)
+
+
+def _longest_uncovered_gap(a: float, b: float, windows: list[tuple[float, float]]) -> float:
+    cursor, longest = a, 0.0
+    for start, end in windows:
+        if start >= b:
+            break
+        if end <= cursor:
+            continue
+        longest = max(longest, start - cursor)
+        cursor = min(b, end)
+    return max(longest, b - cursor)
+
+
+def _aligned_voice_metrics(raw: Any, windows: list[tuple[float, float]],
+                           opener: list[str], hook: list[str]) -> dict[str, Any]:
+    meta = raw if isinstance(raw, dict) else {}
+    rows = meta.get("words", raw if isinstance(raw, list) else [])
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("words.json requires a nonempty words array")
+    timed_tokens: list[tuple[str, float, float]] = []
+    starts: list[float] = []
+    ends: list[float] = []
+    for row in rows:
+        a, b = float(row["start"]), float(row["end"])
+        if not math.isfinite(a) or not math.isfinite(b) or not 0 <= a <= b or (starts and a < starts[-1]):
+            raise ValueError("word times must be finite, nonnegative and ordered by start")
+        text = _words_in(str(row.get("word", row.get("text", ""))))
+        if not text:
+            continue
+        starts.append(a)
+        ends.append(b)
+        timed_tokens.extend((word, a, b) for word in text)
+    if not starts or max(ends) <= starts[0]:
+        raise ValueError("no timed narration words with positive duration")
+    last_end = max(ends)
+    media_duration = float(meta.get("duration_s", last_end))
+    if not math.isfinite(media_duration) or media_duration <= 0:
+        raise ValueError("duration_s must be finite and positive")
+    elapsed = max(last_end, media_duration)
+    gaps = []
+    prior_end, active_seconds = ends[0], ends[0] - starts[0]
+    for a, b in zip(starts[1:], ends[1:]):
+        if a > prior_end:
+            gaps.append({"start_s": prior_end, "end_s": a, "raw_s": a - prior_end,
+                         "uncovered_s": _longest_uncovered_gap(prior_end, a, windows)})
+        active_seconds += max(0.0, b - max(a, prior_end))
+        prior_end = max(b, prior_end)
+    prefix = [word for word, _, _ in timed_tokens[:len(opener)]]
+    i = _phrase_index(prefix, hook) if hook else None
+    hook_time = timed_tokens[i][1] if i is not None else None
+    return {
+        "duration_s": elapsed, "first_word_s": starts[0], "last_word_end_s": last_end,
+        "spoken_wpm": round(len(timed_tokens) * 60 / (last_end - starts[0]), 1),
+        "articulation_wpm": round(len(timed_tokens) * 60 / active_seconds, 1) if active_seconds else None,
+        "aligned_word_count": len(timed_tokens), "hook_word_start_s": hook_time,
+        "longest_raw_gap_s": max((g["raw_s"] for g in gaps), default=0),
+        "longest_unintended_gap_s": max((g["uncovered_s"] for g in gaps), default=0),
+        "dead_air": [g for g in gaps if g["uncovered_s"] > _MAX_VOICE_PAUSE_SECONDS + 1e-9],
+        "intentional_silence_windows_s": windows,
+    }
+
+
+def cmd_check_script(args: argparse.Namespace) -> None:
+    issues: list[dict[str, Any]] = []
+
+    def issue(severity: str, code: str, message: str) -> None:
+        issues.append({"severity": severity, "code": code, "message": message})
+
+    try:
+        raw = Path(args.script_md).read_text(encoding="utf-8-sig")
+    except OSError as exc:
+        raw = ""
+        issue("ERROR", "SCRIPT_FILE", str(exc))
+    narration = _narration_from_text(raw)
+    words = _words_in(narration)
+    sentences = _script_sentences(narration)
+    lengths = [len(_words_in(s)) for s in sentences]
+    longest_clause = 0
+    opener = _words_in(sentences[0]) if sentences else []
+    if not narration:
+        issue("ERROR", "VOICEOVER_SECTION", "Fill the Voiceover Script section with spoken lines.")
+    elif not 120 <= len(words) <= 195:
+        issue("ERROR", "WORD_COUNT", "Narration needs 120–195 words. Aim for 150–175.")
+    elif not 145 <= len(words) <= 180:
+        issue("WARNING", "WORD_COUNT", "Narration falls outside the 145–180 word warning bounds.")
+    if len(opener) > 18:
+        issue("ERROR", "OPENING_LENGTH", "Opening sentence exceeds the 18-word ceiling.")
+    elif len(opener) > 16:
+        issue("WARNING", "OPENING_LENGTH", "Aim for 16 words or fewer in the opening sentence.")
+    if opener and re.match(r"^[\s\"“]*(?:imagine a world\b|ever wondered\b|(?:hey|hi|hello)\b|welcome\b)", sentences[0], re.I):
+        issue("ERROR", "SLOW_OPENING", "Open on the premise and its immediate consequence. Remove the greeting or stock setup.")
+    for i, sentence in enumerate(sentences, 1):
+        clauses = re.split(r"[,;:—–]", sentence)
+        clause_words = max(len(_words_in(c)) for c in clauses)
+        longest_clause = max(longest_clause, clause_words)
+        if clause_words > 24:
+            issue("WARNING", "LONG_CLAUSE", f"Sentence {i} contains a clause longer than 24 words.")
+        if (re.fullmatch(r"[\s\"“']*wrong[.!?\"”'\s]*", sentence, re.I)
+            or re.search(r"\b(?:little did (?:he|she|they|you) know|fast forward|in conclusion|it goes without saying)\b", sentence, re.I)):
+            issue("WARNING", "STOCK_PHRASE", f"Sentence {i} uses a stock transition or standalone reversal.")
+        if re.search(r"\b(?:is|are|was|were|be|been|being)\s+(?:\w+ly\s+)?\w+(?:ed|en)\s+by\b", sentence, re.I):
+            issue("WARNING", "PASSIVE_VOICE", f"Sentence {i} may read more clearly with the visual actor first.")
+        if i >= 3 and lengths[i - 3:i] == [lengths[i - 1]] * 3 and (i == 3 or lengths[i - 4] != lengths[i - 1]):
+            issue("WARNING", "MONOTONOUS_RHYTHM", f"Sentences {i - 2}–{i} have the same word count.")
+    if sentences and re.search(r"\b(?:like and subscribe|thanks for watching|follow for more|subscribe for more)\b", sentences[-1], re.I):
+        issue("WARNING", "OUTRO_CTA", "Let the final line land on the payoff instead of a stock CTA.")
+
+    roster = _md_section(raw, r"On-Screen Named Cast Roster") or ""
+    roster_rows = _markdown_rows(roster, "Character")
+    cast_rows = [row for row in roster_rows if len(row) >= 5
+                 and not _unfilled(row[0]) and not _unfilled(row[3])
+                 and row[4].strip(" `*").casefold() == "locked"]
+    if not cast_rows:
+        issue("ERROR", "LOCKED_CAST", "Add a named cast row with its model source and Locked asset status.")
+    elif args.strict and len(cast_rows) != len(roster_rows):
+        issue("ERROR", "UNRESOLVED_CAST", "Lock the model source for every listed character and remove unused placeholder rows.")
+
+    beat_map = _md_section(raw, r"Beat & Retention Map") or ""
+    mapped = set()
+    rehooks = set()
+    last_map_frame = 0
+    map_rows = _markdown_rows(beat_map, "Frame")
+    for row in map_rows:
+        if len(row) == 5 and row[0].isdigit() and row[1].isdigit() and not any(_unfilled(c) for c in row):
+            mapped.add(int(row[1]))
+            frame = int(row[0])
+            if re.match(r"re[- ]?hook\b", row[4], re.I):
+                rehooks.add(frame)
+            if frame < last_map_frame:
+                issue("WARNING", "RETENTION_ORDER", "Keep the retention map in chronological order.")
+            last_map_frame = max(last_map_frame, frame)
+        else:
+            issue("WARNING", "RETENTION_MAP", "Each map row needs a frame, sentence number, logic, visible action and retention purpose.")
+    if map_rows and mapped != set(range(1, len(sentences) + 1)):
+        issue("WARNING", "SENTENCE_COVERAGE", "Give every spoken sentence a concrete visual action in the retention map.")
+    elif args.strict and not map_rows:
+        issue("ERROR", "RETENTION_MAP", "Fill the Beat & Retention Map for an episode in production.")
+    rehook_edges = sorted({0, *rehooks, last_map_frame})
+    longest_rehook_gap = max((b - a for a, b in zip(rehook_edges, rehook_edges[1:])), default=0)
+    if longest_rehook_gap > 300:
+        issue("WARNING", "REHOOK_GAP", f"{longest_rehook_gap / 30:.1f}s between documented re-hooks or payoff. Aim for 6–10s.")
+
+    hook_field = re.search(r"^Hook word:[ \t]*(.+)$", beat_map, re.M | re.I)
+    hook = _words_in(hook_field[1]) if hook_field and not _unfilled(hook_field[1]) else []
+    hook_index = _phrase_index(opener, hook)
+    if hook and (hook_index is None or len(hook) > 3):
+        issue("ERROR", "HOOK_WORD", "Choose one to three contiguous words from the opening premise.")
+    elif args.strict and not hook:
+        issue("ERROR", "HOOK_WORD", "Identify the first meaningful consequence cue with Hook word.")
+    twist_field = re.search(r"^Twist silence:[ \t]*(\d+(?:\.\d+)?)\s*\.\.\s*(\d+(?:\.\d+)?)\s*$", beat_map, re.M | re.I)
+    twist = tuple(map(float, twist_field.groups())) if twist_field else None
+    if twist and twist[1] <= twist[0] + 0.04:
+        issue("ERROR", "TWIST_SILENCE", "The planned twist silence must last longer than 0.04s.")
+    elif args.strict and not twist:
+        issue("ERROR", "TWIST_SILENCE", "Record the earned reveal's silence window in seconds.")
+
+    if args.lore_md:
+        try:
+            lore = Path(args.lore_md).read_text(encoding="utf-8-sig")
+            for code, message in _lore_findings(lore, narration):
+                issue("ERROR", code, message)
+        except OSError as exc:
+            issue("ERROR", "LORE_FILE", str(exc))
+
+    windows: list[tuple[float, float]] = []
+    if args.cues_json:
+        try:
+            windows = _twist_windows(_read_qa_json(args.cues_json))
+            if twist and not any(math.isclose(twist[0], a, abs_tol=0.001) and math.isclose(twist[1], b, abs_tol=0.001)
+                                 for a, b in windows):
+                issue("ERROR", "TWIST_CUES_MISMATCH", "The script's twist silence does not match audio_cues.json.")
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            issue("ERROR", "CUES_FILE", str(exc))
+
+    voice = None
+    if args.words_json:
+        try:
+            voice = _aligned_voice_metrics(_read_qa_json(args.words_json), windows, opener, hook)
+            if voice["duration_s"] > 65.0:
+                issue("ERROR", "VOICE_DURATION", "Aligned audio exceeds the 65.0s production limit.")
+            if twist and not 0 <= twist[0] < twist[1] <= voice["duration_s"]:
+                issue("ERROR", "TWIST_SILENCE", "The planned twist silence extends beyond the aligned timeline.")
+            if voice["first_word_s"] > _HOOK_SECONDS or (voice["hook_word_start_s"] or 0) > _HOOK_SECONDS:
+                issue("ERROR", "TIME_TO_HOOK", "The aligned opener or its consequence cue starts after 2.8s.")
+            elif hook and voice["hook_word_start_s"] is None:
+                issue("WARNING", "UNALIGNED_HOOK", "The declared hook word was not found in the aligned opening.")
+            if voice["dead_air"]:
+                issue("WARNING", "DEAD_AIR", f"{len(voice['dead_air'])} word gaps exceed 0.38s outside intentional silence.")
+        except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
+            issue("ERROR", "WORDS_FILE", str(exc))
+    estimate = len(words) / _DRAFT_WORDS_PER_SECOND
+    hook_estimate = hook_index / _ARTICULATION_WORDS_PER_SECOND if hook_index is not None else None
+    if not args.words_json and hook_estimate is not None and hook_estimate > _HOOK_SECONDS:
+        issue("WARNING", "DRAFT_HOOK_TIME", "The declared hook cue may land after 2.8s at the draft articulation rate.")
+
+    pacing = None
+    if args.plan_md:
+        plan = Path(args.plan_md)
+        aligned = Path(args.words_json) if args.words_json else plan.parent / "voice" / "words.json"
+        blueprint = _blueprint_report(plan, aligned if args.words_json or aligned.is_file() else None)
+        for message in blueprint["issues"]:
+            issue("ERROR", "PLAN_BLUEPRINT", message)
+        if not blueprint["issues"]:
+            visual = [(s["a"], "plan_cut") for s in blueprint["shots"] if s["a"] > 0]
+            visual += [(cue["action_frame"], "plan_action") for s in blueprint["shots"] for cue in s["anchors"]]
+            pacing = _visual_pacing(visual, 30, blueprint["total_frames"])
+            for message in pacing["issues"]:
+                issue("ERROR", "PLAN_PACING", message)
+
+    errors = sum(i["severity"] == "ERROR" for i in issues)
+    warnings = len(issues) - errors
+    passed = not (errors or (args.strict and warnings))
+    report = {
+        "overall_status": "PASS" if passed else "FAIL", "strict": args.strict,
+        "word_count": len(words), "estimated_duration_s": round(estimate, 2),
+        "estimated_voiced_run_s": [round(len(words) / rate, 2) for rate in (4.1, 3.3)],
+        "in_word_target": 150 <= len(words) <= 175, "in_duration_target": 52 <= (voice["duration_s"] if voice else estimate) <= 62,
+        "opening_word_count": len(opener), "hook_word": " ".join(hook) or None,
+        "estimated_hook_word_s": round(hook_estimate, 3) if hook_estimate is not None else None,
+        "sentence_word_counts": lengths, "longest_clause_words": longest_clause,
+        "estimated_syllables": _estimated_syllables(words),
+        "rehook_frames": sorted(rehooks), "longest_rehook_gap_frames": longest_rehook_gap,
+        "locked_cast": [r[0].strip(" `*") for r in cast_rows],
+        "voice": voice, "plan_pacing": pacing, "warnings_count": warnings, "errors_count": errors,
+        "issues": issues,
+    }
+    write_json(Path(args.output), report)
+    print(f"Script check {report['overall_status']} ({len(words)} words, {errors} errors, {warnings} warnings). Report: {args.output}")
+    if not passed:
+        sys.exit(1)
+
+
+def _visual_pacing(events: list[tuple[int, str]], fps: int, total_frames: int | None) -> dict[str, Any]:
+    hook_end = math.floor(_HOOK_SECONDS * fps + 1e-9)
+    limit = math.floor(_MAX_VISUAL_GAP_SECONDS * fps)
+    sources: dict[int, set[str]] = {}
+    issues = []
+    for f, source in events:
+        if f < 0 or (total_frames is not None and f >= total_frames):
+            issues.append(f"{source} frame {f} is outside the timeline.")
+        else:
+            sources.setdefault(f, set()).add(source)
+    frames = sorted(sources)
+    hook = [f for f in frames if f <= hook_end]
+    if len(hook) < 2:
+        issues.append(f"Opening has {len(hook)} distinct visual frames (needs 2 in f0..f{hook_end}).")
+    edges = sorted({0, *frames, *([total_frames] if total_frames is not None else [])})
+    gaps = [{"start_frame": a, "end_frame": b, "frames": b - a} for a, b in zip(edges, edges[1:])]
+    longest = max(gaps, key=lambda gap: gap["frames"], default=None)
+    if longest and longest["frames"] > limit:
+        issues.append(f"Visual gap f{longest['start_frame']}..f{longest['end_frame']} "
+                      f"is {longest['frames']}f (limit {limit}f).")
+    return {
+        "status": "FAIL" if issues else "PASS", "total_frames": total_frames,
+        "hook_window_end_frame": hook_end, "hook_event_count": len(hook), "hook_event_frames": hook,
+        "events": [{"frame": f, "sources": sorted(sources[f])} for f in frames],
+        "max_gap_frames": longest["frames"] if longest else 0, "max_gap": longest,
+        "max_allowed_gap_frames": limit, "issues": issues,
+    }
+
+
+def _event_frame(value: Any) -> int:
+    if type(value) is not int:
+        raise ValueError(f"visual event needs an integer frame, got {value!r}")
+    return value
+
+
+def _visual_events(rows: Any, source: str) -> list[tuple[int, str]]:
+    if not isinstance(rows, list):
+        raise ValueError(f"{source} must be an array")
+    return [
+        (_event_frame(row.get("f", row.get("frame", row.get("impact_frame"))) if isinstance(row, dict) else row), source)
+        for row in rows
+    ]
+
+
+def _shot_pacing(raw: Any, source: str, fps: int) -> tuple[list[tuple[int, str]], int | None]:
+    meta = raw if isinstance(raw, dict) else {}
+    if "fps" in meta and meta["fps"] != fps:
+        raise ValueError(f"{source} FPS {meta['fps']} differs from --fps {fps}")
+    shots = meta.get("shots", raw if isinstance(raw, list) else [])
+    if not isinstance(shots, list) or not shots:
+        raise ValueError(f"{source} requires a nonempty shots array")
+    starts = [_event_frame(s["a"]) for s in shots]
+    ends = [_event_frame(s["b"]) for s in shots]
+    if any(a < 0 or a >= b for a, b in zip(starts, ends)):
+        raise ValueError(f"{source} has an invalid shot range")
+    total = _event_frame(meta.get("total_frames", meta.get("total", max(ends))))
+    if total < max(ends):
+        raise ValueError(f"{source} has a shot beyond its declared timeline")
+    events = [(f, source) for f in starts if f > 0]
+    events += _visual_events(meta.get("visual_events", []), source + "_visual")
+    return events, total
+
+
+def _collect_pacing(args: argparse.Namespace, beats_raw: Any, beats: list[dict[str, Any]], words_raw: Any) -> dict[str, Any]:
+    events = [(int(b.get("frame", b.get("impact_frame", 0))), "word_beat") for b in beats]
+    meta = beats_raw if isinstance(beats_raw, dict) else {}
+    events += _visual_events(meta.get("visual_events", []), "visual_event")
+    total = _event_frame(meta["total_frames"]) if "total_frames" in meta else None
+    if args.shots_json:
+        shots_events, shots_total = _shot_pacing(_read_qa_json(args.shots_json), "shots_json", args.fps)
+        events += shots_events
+        if total is not None and total != shots_total:
+            raise ValueError(f"shots.json total {shots_total}f differs from beats.json total {total}f.")
+        total = shots_total
+    if args.story_ts:
+        story = Path(args.story_ts).resolve()
+        if not story.is_file():
+            raise ValueError(f"story.ts not found: {story}")
+        if not args.remotion_root and len(story.parents) < 4:
+            raise ValueError("Use --remotion-root for a story outside src/videos/<slug>.")
+        root = Path(args.remotion_root).resolve() if args.remotion_root else story.parents[3]
+        data = _eval_story_cam_samples(story, root, pacing=True)
+        story_events, story_total = _shot_pacing(data, "story_shot", args.fps)
+        events += story_events
+        events += _visual_events(data["impacts"], "story_impact")
+        if total is not None and total != story_total:
+            raise ValueError(f"story.ts total {story_total}f differs from the JSON timeline total {total}f.")
+        total = story_total
+    if total is None:
+        if isinstance(words_raw, dict) and "total_frames" in words_raw and words_raw.get("fps", args.fps) == args.fps:
+            total = _event_frame(words_raw["total_frames"])
+        else:
+            words = words_raw.get("words", []) if isinstance(words_raw, dict) else words_raw
+            end_times = [float(w["end"]) for w in words if "end" in w]
+            if isinstance(words_raw, dict) and "duration_s" in words_raw:
+                end_times.append(float(words_raw["duration_s"]))
+            if end_times:
+                total = math.ceil(max(end_times) * args.fps)
+    if total is not None and total <= 0:
+        raise ValueError("pacing timeline must have a positive total frame count")
+    return _visual_pacing(events, args.fps, total)
+
+
 def cmd_check_beats(args: argparse.Namespace) -> None:
     words_path = Path(args.words_json).resolve()
     beats_path = Path(args.beats_json).resolve()
@@ -1395,9 +1881,12 @@ def cmd_check_beats(args: argparse.Namespace) -> None:
         fail(f"Beats JSON not found: {beats_path}")
 
     fps = int(args.fps)
-    words = json.loads(words_path.read_text(encoding="utf-8")).get("words", [])
-    beats_raw = json.loads(beats_path.read_text(encoding="utf-8"))
-    beats = beats_raw.get("beats", beats_raw if isinstance(beats_raw, list) else [])
+    if fps <= 0:
+        fail("--fps must be positive")
+    words_raw = _read_qa_json(str(words_path))
+    words = words_raw if isinstance(words_raw, list) else words_raw.get("words", [])
+    beats_raw = _read_qa_json(str(beats_path))
+    beats = beats_raw if isinstance(beats_raw, list) else beats_raw.get("beats", [])
 
     def clean_tok(s: str) -> str:
         return re.sub(r"[^a-z0-9]+", "", s.lower())
@@ -1411,13 +1900,13 @@ def cmd_check_beats(args: argparse.Namespace) -> None:
         kw = clean_tok(raw_kw)
         occ = int(b.get("occurrence", 1))
         matches = [w for w in words if clean_tok(str(w.get("word", w.get("text", "")))) == kw]
-        if not kw or len(matches) < occ:
+        if not kw or not 1 <= occ <= len(matches):
             results.append({"name": name, "keyword": raw_kw, "status": "MISSING_WORD"})
             late_count += 1
             continue
         w = matches[occ - 1]
         w_frame = int(round(float(w["start"]) * fps))
-        delta = v_frame - w_frame  # negative = visual lands before word (ideal: -4..+2)
+        delta = v_frame - w_frame  # Negative values anticipate the beat.
         if -6 <= delta <= 2:
             st = "PASS"
         elif delta > 2:
@@ -1442,17 +1931,27 @@ def cmd_check_beats(args: argparse.Namespace) -> None:
         "issues_count": late_count,
         "beats": results,
     }
+    if args.check_pacing or args.story_ts or args.shots_json or (isinstance(beats_raw, dict) and "visual_events" in beats_raw):
+        try:
+            pacing = _collect_pacing(args, beats_raw, beats, words_raw)
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            pacing = {"status": "FAIL", "issues": [str(exc)]}
+        report["pacing"] = pacing
+        if pacing["issues"]:
+            report["overall_status"] = "FAIL"
+            report["issues_count"] += len(pacing["issues"])
     write_json(Path(args.output).resolve(), report)
-    print(f"Beat-sync check {report['overall_status']} ({late_count} late/missing beats). Report written to: {args.output}")
-    if late_count > 0 and not args.warn_only:
+    pacing_label = f", visual pacing {report['pacing']['status']}" if "pacing" in report else ""
+    print(f"Beat-sync check {report['overall_status']} ({late_count} late/missing beats{pacing_label}). Report written to: {args.output}")
+    if report["overall_status"] == "FAIL" and not args.warn_only:
         sys.exit(1)
 
 
 # ---------------------------------------------------------------------------
 # 11. check-camera (Anti-Tripod Cinema Camera Velocity & Burst Auditor!)
 # ---------------------------------------------------------------------------
-def _eval_story_cam_samples(story_ts: Path, remotion_root: Path, *, framing: bool = False) -> dict[str, Any]:
-    """Bundle story.ts in memory with esbuild (from remotion_root/node_modules) and dump per-frame CamState."""
+def _eval_story_cam_samples(story_ts: Path, remotion_root: Path, *, framing: bool = False, pacing: bool = False) -> dict[str, Any]:
+    """Evaluate the episode module with the workspace's esbuild."""
     node_bin = shutil.which("node")
     if not node_bin:
         fail("Node.js not found on PATH (required to evaluate story.ts).")
@@ -1462,7 +1961,8 @@ const path = require("path");
 const { createRequire } = require("module");
 const remotionRoot = process.argv[1];
 const storyTs = process.argv[2];
-const framing = process.argv[3] === "framing";
+const mode = process.argv[3];
+const framing = mode === "framing";
 const req = createRequire(path.join(remotionRoot, "package.json"));
 let esbuild;
 try { esbuild = req("esbuild"); } catch (e) {
@@ -1471,6 +1971,7 @@ try { esbuild = req("esbuild"); } catch (e) {
 const built = esbuild.buildSync({
   entryPoints: [storyTs],
   bundle: true,
+  nodePaths: [path.join(remotionRoot, "node_modules")],
   platform: "node",
   format: "cjs",
   write: false,
@@ -1484,6 +1985,13 @@ const exp = mod.exports;
 const fps = Number(exp.FPS || 30);
 const shots = Array.isArray(exp.SHOTS) ? exp.SHOTS : [];
 const total = Number(exp.TOTAL || (shots.length ? shots[shots.length - 1].b : 0));
+if (mode === "pacing") {
+  process.stdout.write(JSON.stringify({
+    fps, total, shots: shots.map(({ a, b }) => ({ a, b })),
+    visual_events: exp.VISUAL_BEATS ?? [],
+    impacts: exp.IMPACT_FRAMES ?? [],
+  }));
+} else {
 if (!Number.isInteger(total) || total < 1 || !shots.length || typeof exp.camAt !== "function") {
   throw new Error("story.ts must export nonempty SHOTS and camAt(id, f); TOTAL defaults to the last shot's b");
 }
@@ -1534,13 +2042,17 @@ process.stdout.write(JSON.stringify({
   })),
   hasTargets: exp.FRAMING_TARGETS != null, hasOccluders: exp.OCCLUDERS != null, samples,
 }));
+}
 """
     proc = subprocess.run(
-        [node_bin, "-e", js_probe, str(remotion_root), str(story_ts), "framing" if framing else "motion"],
+        [node_bin, "-e", js_probe, str(remotion_root), str(story_ts), "pacing" if pacing else "framing" if framing else "motion"],
         capture_output=True, encoding="utf-8",
     )
     if proc.returncode != 0:
-        fail(f"Failed evaluating story.ts cameras:\n{proc.stderr.strip() or proc.stdout.strip()}")
+        detail = proc.stderr.strip() or proc.stdout.strip()
+        if pacing:
+            raise ValueError(f"Failed evaluating story.ts visual events:\n{detail}")
+        fail(f"Failed evaluating story.ts cameras:\n{detail}")
     return json.loads(proc.stdout)
 
 
@@ -2120,16 +2632,6 @@ def cmd_forge_audio(args: argparse.Namespace) -> None:
     print(f"Audio forge ({args.engine}) complete -> {out_wav}")
 
 
-def _extract_script_voice_text(script_md: Path) -> str:
-    if not script_md.exists():
-        return ""
-    raw = script_md.read_text(encoding="utf-8", errors="ignore")
-    m = re.search(r"##\s*Voiceover\s*Script[^\n]*\n+```[^\n]*\n([\s\S]*?)\n```", raw, re.I)
-    if m:
-        return re.sub(r"\s+", " ", m.group(1)).strip()
-    return ""
-
-
 def cmd_batch_audio(args: argparse.Namespace) -> None:
     lab_root = Path(args.lab_dir or os.environ.get("VOIDMETRIC_AI_LAB", r"F:\burgess\voidmetric-ai-lab")).resolve()
     audio_dir = lab_root / "audio_lab"
@@ -2327,7 +2829,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_al.add_argument("--fps", type=int, required=True, help="Target FPS (30)")
     p_al.add_argument("--model", default="base", help="Whisper model size (tiny/base/small, default base)")
     p_al.add_argument("--language", default="en", help="Spoken language code (default en)")
-    p_al.add_argument("--script-text", default="", help="Optional ground-truth narration text/SCRIPT.md for exact `stable-ts` forced alignment (zero misspelled anime names!)")
+    p_al.add_argument("--script-text", default="", help="Ground-truth narration text or a SCRIPT.md Voiceover Script block for stable-ts alignment")
     p_al.add_argument("--engine", choices=["auto", "stable-ts", "faster-whisper", "whisper"], default="auto", help="Alignment backend (default auto: stable-ts -> faster-whisper -> whisper)")
     p_al.add_argument("--output", default="", help="Optional compact alignment summary JSON path")
     p_al.set_defaults(func=cmd_align_voice)
@@ -2346,11 +2848,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_srt.add_argument("--output", required=True, help="Path to write export summary JSON")
     p_srt.set_defaults(func=cmd_export_srt)
 
-    p_bt = sub.add_parser("check-beats", help="Verify visual impact frames land 0-4 frames before spoken punch words")
+    p_sc = sub.add_parser("check-script", help="Audit spoken script, lore traceability and optional aligned/visual pacing")
+    p_sc.add_argument("--script-md", required=True, help="Episode script with a Voiceover Script section")
+    p_sc.add_argument("--lore-md", help="Lore sheet with resolved claim matrix and adversarial audit")
+    p_sc.add_argument("--words-json", help="Forced-aligned words.json for measured cadence and duration")
+    p_sc.add_argument("--plan-md", help="Locked PLAN.md for opening and visual pacing verification")
+    p_sc.add_argument("--cues-json", help="Pillar 1 audio_cues.json with intentional silence windows")
+    p_sc.add_argument("--strict", action="store_true", help="Fail warnings and require the beat map, hook cue, and twist window")
+    p_sc.add_argument("--output", required=True, help="Path to write script audit JSON")
+    p_sc.set_defaults(func=cmd_check_script)
+
+    p_bt = sub.add_parser("check-beats", help="Audit spoken-word anticipation and optional visual opening and pacing")
     p_bt.add_argument("--words-json", required=True, help="Word timestamp JSON")
     p_bt.add_argument("--beats-json", required=True, help="Beats JSON ({beats: [{name, frame, keyword, occurrence?}]})")
     p_bt.add_argument("--fps", type=int, required=True, help="Video FPS (30)")
-    p_bt.add_argument("--warn-only", action="store_true", help="Exit 0 even if beats are late")
+    p_bt.add_argument("--story-ts", help="Enable pacing from story SHOTS, VISUAL_BEATS and IMPACT_FRAMES")
+    p_bt.add_argument("--remotion-root", help="Remotion workspace containing esbuild for --story-ts")
+    p_bt.add_argument("--shots-json", help="Enable pacing using the shot ranges in an exported shots.json")
+    p_bt.add_argument("--check-pacing", action="store_true", help="Enable visual pacing with beats.json timing alone")
+    p_bt.add_argument("--warn-only", action="store_true", help="Report failures while exiting 0")
     p_bt.add_argument("--output", required=True, help="Path to write beat-sync report JSON")
     p_bt.set_defaults(func=cmd_check_beats)
 

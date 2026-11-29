@@ -20,8 +20,9 @@ Series / canon source: [ANIME / MANGA TITLE]
 
 HIGH-ROI WORKFLOW RULES (STRICT)
 1. STAGES 1-2 — FULL-CANON LORE CHECK & 52-62 s VIRAL SCRIPT:
-   - Fact-check Manga/Novel + Official Databooks + Canon Anime (exclude filler & fan myths; flag unadapted spoilers) -> LORE_FACT_SHEET.md.
-   - Write tight 52-62 s (150-175 words) SCRIPT.md with a shocking 2.8 s visual hook, escalating beats, and a strong twist ending.
+   - Follow references/LORE_SCRIPT_PACING_GUIDE.md. Fact-check Manga/Novel + Official Databooks + Canon Anime (exclude filler & fan myths; flag unadapted spoilers) -> LORE_FACT_SHEET.md.
+   - Trace exact spoken clauses to primary evidence and run check-script --strict with SCRIPT.md and LORE_FACT_SHEET.md before production.
+   - Write a 52–62s (150–175 word) script. Open with a power-specific paradox in 16 words or fewer and two distinct visual changes by f84. Map every sentence to visible action and earn the final payoff through the canon mechanic.
    - Include:
      * `On-Screen Named Cast Roster` (keep visible named cast tightly focused and accurate to canon!)
      * Ready-to-copy-paste **Voidmetric Studio Tab 4 Prompts**:
@@ -36,6 +37,7 @@ HIGH-ROI WORKFLOW RULES (STRICT)
    - Render Stage 4 `CastSheet3D` (`f0..f5`: turnaround, face close-ups, canon scale lineup vs 1.72m MC) and run autonomous visual self-critique (up to 2 iterations). [If MODE is INTERACTIVE, stop here + after Stage 3 for my approval; if OVERNIGHT_AUTOPILOT or FAST_REDO, proceed nonstop.]
 
 3. STAGE 5 — AUDIO SETUP (FOR 1-CLICK TAB 4 UPGRADE ON MY PC):
+   - Copy the planned Twist silence window to audio_cues.json and run check-script against the aligned words and locked plan when available.
    - If I uploaded a voiceover, align it via `align-voice --script-text SCRIPT.md` (`stable-ts`) and `sync-subtitles`.
    - If NO voiceover was uploaded yet: author exact word-timed beats + clean `subtitles_data.ts` & `shots.json`, configure `audio_cues.json` naming all Tab 4 SFX slots + `music.wav`, and synthesize physical Node.js fallback SFX/music via `audio_studio.mjs` so `-14.5 LUFS` `mix.wav` works immediately AND upgrades in 1 click when I inject real AI WAVs in PC Studio Tab 4!
 
@@ -45,6 +47,6 @@ HIGH-ROI WORKFLOW RULES (STRICT)
    - Upgrade visual punch with Studio Sakuga Cel VFX (`vfx3d_core.ts`, `particles3d_core.ts`, `destruct3d_core.ts`, `sakuga_fx.tsx`): layer `createToonVFXMat` (quantized cel bands + sharp ink rim), `createSlashArcMesh`, `createBranchingBoltRig`, `three.quarks` (`trail`/`mesh`/`stretched` + `star`/`toon` sprites), `Voronoi`/`Rapier3D` shatter, `HitStop`, `ImpactFrameCue`, and Kanada speed wedges — zero blurry generic blobs!
 
 5. STAGE 7 — VERIFY & PACKAGE FOR LOCAL 2K PC RENDER:
-   - Pass ALL checks: `npx tsc --noEmit`, `check-framing --story-ts ... --plan ...`, `check-camera --story-ts`, `check-beats`, and inspect all `EpisodeLookCheck3D` tiles (`preview_lookcheck_sheet.jpg`), fixing any flaws (up to 2 iterations).
+   - Pass ALL checks: `npx tsc --noEmit`, `check-framing --story-ts ... --plan ...`, `check-camera --story-ts`, `check-beats --story-ts ... --remotion-root ...`, and inspect all `EpisodeLookCheck3D` tiles (`preview_lookcheck_sheet.jpg`), fixing any flaws (up to 2 iterations).
    - Deliver `./episode_<slug>_pc_bundle.zip` via `package-pc` (DO NOT CPU-render the MP4 in cloud!) alongside `preview_cast_sheet.jpg`, `preview_lookcheck_sheet.jpg`, and the copy-paste **Tab 4 Voice / MOSS-SFX / ACE-Step BGM prompts**!
 ```

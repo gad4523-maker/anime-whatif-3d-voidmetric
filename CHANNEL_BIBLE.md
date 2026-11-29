@@ -8,7 +8,7 @@ Maintain this log across every episode so your channel builds an unmistakable, c
 - **Channel Face (Recurring MC 3D Rig):** `templates/rigs3d/rig3d_mc.ts` (v2.0 — 24 articulated bones, razor-sharp anime V-jawline, jet-black matte 3D glasses, 18-lock spiky black hair, black zip hoodie over white tee, cargo pants, high-top sneakers, live 4-expression UV face switcher).
 - **Visual Style:** Dragon Ball FighterZ–style 3-band GLSL cel shading + smooth-normal inverted-hull dark-plum ink outlines + bone-locked HDR volumetric GLSL VFX + `mromidev` two-tone 3D worlds + 6-level HDR Mipmap Bloom.
 - **Subtitle Brand Style:** Bundled OFL `Montserrat-Black.ttf`, `60px` baseline (`height / 1920` scaled), crisp dark outline + active-word purple/gold karaoke highlight, **NO black background box**, **NO pop-up/bounce animation**.
-- **Audio Brand Spec:** Untouched voiceover, `-14.5 LUFS` integrated master (`48 kHz / 24-bit` → AAC `256k`), dead-silent music cut on the mid-video twist question.
+- **Audio Brand Spec:** Untouched voiceover, `-14.5 LUFS` integrated master (`48 kHz / 24-bit` → AAC `256k`), episode-authored music drop at the earned mechanism reveal.
 
 ---
 

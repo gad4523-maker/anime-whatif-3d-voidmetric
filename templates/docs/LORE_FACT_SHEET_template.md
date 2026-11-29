@@ -1,43 +1,60 @@
 # Full-Canon Lore & Power Fact Sheet — {{EPISODE_TITLE}}
-**Slug:** `{{EPISODE_SLUG}}` | **Canon Policy:** Full Official Canon (**Original Source Manga / Manhwa / Light Novels + Official Databooks / Author Q&As + Canon Anime** — NOT restricted to anime-only; non-canon filler & fan myths strictly excluded).
 
----
+Episode slug `{{EPISODE_SLUG}}`
 
 ## 0. Canon Authority & Continuity Map
-- **Primary Original Source:** [Manga / Manhwa / Light Novel title + latest verified chapter/volume]
-- **Official Databooks / Fanbooks / Author Q&As Consulted:** [Title / SBS / Interview]
-- **Canon Anime / Canon Movies Consulted:** [Series / Episodes / Canon Films]
-- **Manga vs. Anime Continuity Divergences (if any):** [Note exact differences clearly, e.g., DBS Manga vs. Anime]
 
----
+- **Primary Original Source:** [Official title, edition/translation, latest verified chapter or volume, publisher link, checked date]
+- **Assigned continuity:** [The version the script follows and why]
+- **Tier 1 material consulted:** [Original manga, manhwa or light novel, official databooks, and attributable author Q&As consulted]
+- **Tier 2 adaptation consulted:** [Canon anime episodes or films and their direct official sources]
+- **Tier 3 leads excluded:** [Non-canon filler, unrelated continuity, fan-wiki or powerscaling claims that lack source support]
 
-## 1. Verified Canon Mechanics (With Primary Citations)
-- **Ability Name & Exact Mechanism:** [Describe exact how it works] — *Source: [Manga Ch. XX / LN Vol. X / Official Databook / Anime Ep. XX]*
-- **Activation & Cost (Stamina / Ki / Cursed Energy / Mana / Mental State):** [Describe exact cost] — *Source: [Citation]*
-- **Signature Canon Feats:**
-  1. [Feat 1 + Chapter/Volume/Episode citation]
-  2. [Feat 2 + Chapter/Volume/Episode citation]
+Use Tier 1 for the chosen original continuity. Use Tier 2 for adaptation-specific claims and record divergences. For anime-original work, identify the original official screen work as the governing source. Record absence of information as uncertainty.
 
-## 2. Stated Canon Limits, Rules & Weaknesses (Foundation of the Twist!)
-- **Hard Limitation #1:** [What it CANNOT do or what breaks control] — *Source: [Citation]*
-- **Hard Limitation #2:** [Backlash / collateral damage / fatal flaw] — *Source: [Citation]*
+| Rule or feat | Original continuity and locator | Adaptation and locator | Treatment in this episode |
+|---|---|---|---|
+| [Exact divergence or explicitly record none found for the checked claims] | [Chapter, volume or source] | [Episode, film or source] | [Which version is spoken or shown] |
 
-## 3. Common Fan Myths & Non-Canon Filler to AVOID
-- ❌ **Myth / Non-Canon Filler:** [Common viral misconception or anime-only filler feat]
-  - ✅ **Official Canon Reality:** [What manga/novel/databook actually states + citation]
+## 1. Verified Canon Mechanics
 
-## 4. Unadapted Manga / Novel Spoilers (Flagged for User Choice)
-> [!WARNING]
-> Full latest official canon (including manga/novel material) is **included by default**. Uncheck any unadapted spoiler below if you prefer to hold it back:
-- [x] **Spoiler Item 1:** [Manga Ch. XX / LN Vol. X feat or rule — NOT yet animated]
+- [Mechanism and activation conditions with exact primary locator]
+- [Cost, scale, target scope and exceptional cases with exact primary locator]
+- [What was actually shown, who did it, and the scene conditions with exact primary locator]
+
+## 2. Stated Canon Limits, Rules & Weaknesses
+
+- [Explicit limitation, who states or demonstrates it, and chapter/volume/episode locator]
+- [Counterexample or undocumented boundary and what the source supports]
+
+## 3. Claim-to-Citation Traceability Matrix
+
+Give each atomic factual clause from `SCRIPT.md` a stable `C01`-style identifier. Include the exact spoken wording and a locator that someone else can reopen. Put `PASS` in the verdict column once the evidence supports the spoken wording, scope and continuity. Revise unsupported wording in the script before marking it as passed.
+
+| Claim in SCRIPT.md | Canon Rule / Feat | Primary Citation (Ch./Vol./Databook) | Audit Verdict |
+|---|---|---|---|
+| [C01 — exact spoken clause] | [What the source establishes] | [Work, continuity, chapter/volume/page/episode and publisher link] | PENDING |
+
+## 4. Unadapted Spoiler Toggle
+
+Set the user’s spoiler policy and record it before script approval. Full canon can be researched under either policy. Use checked items in the episode only when the selected policy allows them.
+
+- **Spoiler policy:** [Include flagged material or adapted-only, with the user's instruction if supplied]
+- **Adaptation cutoff:** [Last released official episode/film checked and date]
+- [ ] [Spoiler ID, chapter/volume, plain-language warning, and the claim IDs it affects]
+- [ ] [Confirm disabled spoilers are absent from narration, on-screen text, imagery and thumbnail]
 
 ## 5. What-If Real-World Consequence Extrapolations
-*(Clearly separated from canon so viewers recognize creative extrapolation vs. stated lore)*
-- [How this canon rule behaves if a normal human wakes up with it on real-world Earth]
 
----
+Use `E01`-style IDs. Write the governing canon rule, the added real-world assumption, the concrete observable consequence, and its uncertainty. Apply the same distinction to physics and social consequences.
 
-## 6. Adversarial Lore Audit Sign-Off (Completed After Drafting `SCRIPT.md`)
-- **Auditor:** Independent fact-check pass
-- **Status:** `[PENDING / PASS / REVISIONS REQUIRED]`
-- **Line-by-Line Findings:** [Summary of verified claims & any corrected lines]
+| Inference | Canon rule | Added assumption | Observable consequence and uncertainty |
+|---|---|---|---|
+| [E01] | [Claim ID or scene locator] | [Episode assumption] | [Inferred result and caveat] |
+
+## 6. Adversarial Lore Audit
+
+- **Auditor and date:** [Independent pass]
+- **Status:** PENDING
+- **Counterevidence checked:** [Conflicting continuity, exceptions, translation ambiguity, outlier feat, spoiler cutoff]
+- **Line-by-line findings:** [Corrections, source disagreements, and claim IDs rechecked]

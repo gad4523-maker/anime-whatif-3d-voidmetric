@@ -70,6 +70,8 @@ export const XFADE: Record<number, number> = Object.fromEntries(DIRECTED_SHOTS.m
 export const FLASHES: { f: number; dur: number; tint?: string }[] = [];
 export const KICKS: [number, number][] = [];
 export const IMPACT_FRAMES: ImpactFrameCue[] = [];
+// Meaningful nonverbal actions or reveals that land between shot transitions.
+export const VISUAL_BEATS: { f: number; name: string }[] = [];
 export const SPEEDLINES: SpeedlineCue[] = [];
 export const KITE_BOLTS: KiteBoltCue[] = [];
 export const SLASH_CUTS: SlashScreenCutCue[] = [];
