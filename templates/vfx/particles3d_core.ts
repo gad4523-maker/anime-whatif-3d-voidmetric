@@ -1,34 +1,46 @@
-// Voidmetric v5.0 Deterministic `three.quarks` Shuriken GPU Particle & Stretched-Spark Engine (MIT)
-// Zero hardcoded VFX presets — build any sparks, embers, sakura petals, rain splashes, aura streaks, or impact bursts
-// purely from numeric emitter parameters, wrapped with Mulberry32 deterministic seeding so Remotion's parallel
-// workers (`--concurrency=4`) produce 100% pixel-identical particles on arbitrary non-sequential frame jumps!
+// Voidmetric v5.2 Deterministic `three.quarks` Shuriken GPU Particle, Procedural Flipbook & Trail Engine (MIT)
+// Zero hardcoded VFX presets — build sparks, elongated blade clash needles, petals, multi-frame cel smoke/fire
+// flipbooks (`FrameOverLife` + `uTileCount/vTileCount`), bouncing debris (`ApplyCollision`), or wispy ribbons
+// purely from numeric parameters, wrapped with Mulberry32 deterministic seeding (`--concurrency=4` safe!).
 import * as THREE from "three";
 import {
+  ApplyCollision,
   ApplyForce,
   BatchedRenderer,
+  Bezier,
   CircleEmitter,
   ColorOverLife,
   ColorRange,
   ConeEmitter,
   ConstantValue,
   DonutEmitter,
+  FrameOverLife,
   Gradient,
   IntervalValue,
   Noise,
   OrbitOverLife,
   ParticleSystem,
+  PiecewiseBezier,
   PointEmitter,
   RenderMode,
   RotationOverLife,
   SizeOverLife,
   SphereEmitter,
-  PiecewiseBezier,
-  Bezier,
   Vector3 as QVec3,
   Vector4 as QVec4,
+  WidthOverLength,
 } from "three.quarks";
 import { NOINK } from "../bridge/ink";
 import { getGlowSpriteTex } from "./vfx3d";
+
+export type QuarksSpriteStyle =
+  | "glow"
+  | "star"
+  | "toon"
+  | "spark_needle"
+  | "petal"
+  | "cel_smoke_flipbook"
+  | "cel_fire_flipbook";
 
 export type QuarksEmitterConfig = {
   shape?: "cone" | "sphere" | "donut" | "point" | "circle";
@@ -42,23 +54,34 @@ export type QuarksEmitterConfig = {
   position?: [number, number, number];
   /** Local emitter Euler rotation in radians. */
   rotation?: [number, number, number];
-  /** Quarks render mode: `"billboard"`, `"stretched"` (speed sparks), `"trail"` (curving ribbon trails), `"mesh"` (3D shards), `"horizontal"`, `"vertical"`. */
+  /** Quarks render mode: `"billboard"`, `"stretched"`, `"trail"`, `"mesh"`, `"horizontal"`, `"vertical"`. */
   renderMode?: "billboard" | "stretched" | "trail" | "mesh" | "horizontal" | "vertical";
   /** Speed stretch factor when `renderMode === "stretched"` (default `0.32`). */
   speedFactor?: number;
   /** Trail ribbon length when `renderMode === "trail"` (default `12`). */
   trailLength?: number;
-  /** Optional 3D BufferGeometry when `renderMode === "mesh"` (e.g. Octahedron/Tetrahedron glass/stone shard). */
+  /** Automatically taper trail ribbon width from head to tail (`WidthOverLength`, default `true` on trail mode). */
+  taperTrail?: boolean;
+  /** Optional 3D BufferGeometry when `renderMode === "mesh"` (e.g. Octahedron/Yutapon cube shard). */
   instancingGeometry?: THREE.BufferGeometry;
-  /** Built-in sprite generator: `"glow"` (soft aura), `"star"` (4-point anime sparkle!), or `"toon"` (hard ink-rimmed cel puff!). */
-  spriteStyle?: "glow" | "star" | "toon";
-  /** Dark outline color when `spriteStyle === "toon"` (default `#0d0718`). */
+  /**
+   * Built-in procedural sprite or 4x4 animated flipbook atlas:
+   * `"glow"` | `"star"` | `"toon"` | `"spark_needle"` | `"petal"` | `"cel_smoke_flipbook"` | `"cel_fire_flipbook"`.
+   */
+  spriteStyle?: QuarksSpriteStyle;
+  /** Optional custom atlas grid `[cols, rows]` when supplying your own sprite-sheet `texture`. */
+  atlasGrid?: [number, number];
+  /** Blend between flipbook frames smoothly over lifetime (`blendTiles`, default `false` for crisp cel hold). */
+  blendTiles?: boolean;
+  /** Dark ink color for `"toon"`, `"cel_smoke_flipbook"`, or `"cel_fire_flipbook"` (default `#0e081a`). */
   toonInkColor?: THREE.ColorRepresentation;
-  /** Primary & secondary particle colors `[r,g,b,a]` or hex strings. */
+  /** Primary & secondary particle colors. */
   colorA?: THREE.ColorRepresentation;
   colorB?: THREE.ColorRepresentation;
-  /** Fade-out tail color (alpha 0 at end of life). */
+  /** Fade-out tail / ink tint color at end of life. */
   colorEnd?: THREE.ColorRepresentation;
+  /** HDR emission multiplier for additive bloom sparks/fire (`default 1.0`, try `1.6..2.4` for sharp bloom!). */
+  hdrBoost?: number;
   /** Particle lifetime `[min, max]` seconds (default `[0.45, 0.95]`). */
   lifeRange?: [number, number];
   /** Initial speed `[min, max]` m/s (default `[2.0, 5.5]`). */
@@ -73,11 +96,17 @@ export type QuarksEmitterConfig = {
   turbulence?: { freq?: number; power?: number };
   /** Continuous particles emitted per second (default `45`; set `0` for pure burst). */
   rate?: number;
-  /** Optional one-shot burst count at emitter `t = 0` (e.g. `40` impact sparks on hit frame!). */
+  /** Optional one-shot burst count at emitter `t = 0`. */
   burstCount?: number;
+  /** Optional timed multi-burst schedule in local emitter seconds (`[{ time: 0.4, count: 36 }, ...]`). */
+  bursts?: Array<{ time: number; count: number; interval?: number }>;
   /** Gravity / force vector `[fx, fy, fz]` (default `[0, -4.5, 0]`). */
   force?: [number, number, number];
-  /** Additive HDR bloom blending (default `true`; set `false` for dust/chalk/smoke). */
+  /** Optional floor bounce plane Y (`ApplyCollision`) so sparks/chunks ricochet physically off `floorY`! */
+  floorBounceY?: number;
+  /** Bounce restitution `[0..1]` when `floorBounceY` is set (default `0.45`). */
+  bounce?: number;
+  /** Additive HDR bloom blending (default `true`; auto `false` for `"toon"` & `"cel_smoke_flipbook"`). */
   additive?: boolean;
   /** Loop continuously (default `true`; set `false` for one-shot impact bursts). */
   looping?: boolean;
@@ -85,7 +114,7 @@ export type QuarksEmitterConfig = {
   duration?: number;
   /** World-space trails so moving emitters leave curving ribbons (default `true`). */
   worldSpace?: boolean;
-  /** Custom sprite texture (defaults to radial glow sprite tinted with `colorA`). */
+  /** Custom sprite texture or flipbook atlas (overrides `spriteStyle`). */
   texture?: THREE.Texture;
 };
 
@@ -112,7 +141,6 @@ export function getAnimeStarTex(color: THREE.ColorRepresentation = "#ffffff"): T
   const cx = 128, cy = 128;
   const rgb = `${Math.round(c.r * 255)},${Math.round(c.g * 255)},${Math.round(c.b * 255)}`;
 
-  // Soft outer halo
   const halo = ctx.createRadialGradient(cx, cy, 2, cx, cy, 78);
   halo.addColorStop(0.0, "rgba(255,255,255,0.95)");
   halo.addColorStop(0.22, `rgba(${rgb},0.65)`);
@@ -120,7 +148,6 @@ export function getAnimeStarTex(color: THREE.ColorRepresentation = "#ffffff"): T
   ctx.fillStyle = halo;
   ctx.fillRect(0, 0, 256, 256);
 
-  // Razor 4-point diamond flare
   const drawSpike = (rx: number, ry: number, fill: string) => {
     ctx.fillStyle = fill;
     ctx.beginPath();
@@ -161,14 +188,12 @@ export function getToonCellTex(
     [124, 84, 48],
     [122, 166, 44],
   ];
-  // Outer dark ink silhouette
   ctx.fillStyle = `#${ink.getHexString()}`;
   for (const [x, y, r] of lobes) {
     ctx.beginPath();
     ctx.arc(x, y, r + 9, 0, Math.PI * 2);
     ctx.fill();
   }
-  // Inner solid shaded fill + bright top-left cel lobe
   const sh = c.clone().multiplyScalar(0.76);
   ctx.fillStyle = `#${sh.getHexString()}`;
   for (const [x, y, r] of lobes) {
@@ -188,6 +213,226 @@ export function getToonCellTex(
   return t;
 }
 
+/** Razor-sharp anime impact spark needle texture (`getSparkNeedleTex`) — far crisper than round dots on blade clashes! */
+export function getSparkNeedleTex(color: THREE.ColorRepresentation = "#ffd866"): THREE.CanvasTexture {
+  const c = new THREE.Color(color);
+  const key = `needle:${c.getHexString()}`;
+  const cached = _customSpriteCache.get(key);
+  if (cached) return cached;
+  const cv = document.createElement("canvas");
+  cv.width = 64;
+  cv.height = 256;
+  const ctx = cv.getContext("2d")!;
+  const rgb = `${Math.round(c.r * 255)},${Math.round(c.g * 255)},${Math.round(c.b * 255)}`;
+
+  const grad = ctx.createRadialGradient(32, 128, 2, 32, 128, 124);
+  grad.addColorStop(0.0, "#ffffff");
+  grad.addColorStop(0.28, `rgba(${rgb}, 0.92)`);
+  grad.addColorStop(1.0, `rgba(${rgb}, 0.0)`);
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(32, 4);
+  ctx.quadraticCurveTo(54, 128, 32, 252);
+  ctx.quadraticCurveTo(10, 128, 32, 4);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.moveTo(32, 36);
+  ctx.quadraticCurveTo(40, 128, 32, 220);
+  ctx.quadraticCurveTo(24, 128, 32, 36);
+  ctx.closePath();
+  ctx.fill();
+
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  _customSpriteCache.set(key, t);
+  return t;
+}
+
+/** Asymmetric notched blossom / petal / energy feather sprite (`getPetalSpriteTex`)! */
+export function getPetalSpriteTex(color: THREE.ColorRepresentation = "#ffb8df"): THREE.CanvasTexture {
+  const c = new THREE.Color(color);
+  const key = `petal:${c.getHexString()}`;
+  const cached = _customSpriteCache.get(key);
+  if (cached) return cached;
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 128;
+  const ctx = cv.getContext("2d")!;
+  const g = ctx.createLinearGradient(28, 16, 100, 114);
+  g.addColorStop(0, "#ffffff");
+  g.addColorStop(0.45, `#${c.getHexString()}`);
+  g.addColorStop(1, `#${c.clone().multiplyScalar(0.68).getHexString()}`);
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(64, 118);
+  ctx.bezierCurveTo(18, 92, 16, 36, 46, 14);
+  ctx.lineTo(64, 28);
+  ctx.lineTo(82, 14);
+  ctx.bezierCurveTo(112, 36, 110, 92, 64, 118);
+  ctx.closePath();
+  ctx.fill();
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  _customSpriteCache.set(key, t);
+  return t;
+}
+
+/**
+ * Procedural 512x512 4x4 Animated Cel Smoke Curl Flipbook (`getCelSmokeFlipbookTex`):
+ * Animated frame-by-frame morphing ink-outlined smoke puffs across cells `0..15` (`FrameOverLife`)!
+ */
+export function getCelSmokeFlipbookTex(
+  color: THREE.ColorRepresentation = "#e8eaf6",
+  inkColor: THREE.ColorRepresentation = "#120a1f"
+): THREE.CanvasTexture {
+  const c = new THREE.Color(color);
+  const ink = new THREE.Color(inkColor);
+  const key = `smoke_fb:${c.getHexString()}:${ink.getHexString()}`;
+  const cached = _customSpriteCache.get(key);
+  if (cached) return cached;
+
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 512;
+  const ctx = cv.getContext("2d")!;
+  const cell = 128;
+  const shCol = c.clone().multiplyScalar(0.72);
+  const litHex = `#${c.getHexString()}`;
+  const shHex = `#${shCol.getHexString()}`;
+  const inkHex = `#${ink.getHexString()}`;
+
+  for (let idx = 0; idx < 16; idx++) {
+    const col = idx % 4;
+    const row = Math.floor(idx / 4);
+    const ox = col * cell + cell * 0.5;
+    const oy = row * cell + cell * 0.5;
+    const p = idx / 15;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(col * cell, row * cell, cell, cell);
+    ctx.clip();
+
+    // Organic expansion -> curl break -> dissolving smoke rings!
+    const spread = 10 + p * 26;
+    const lobeScale = p < 0.25 ? 0.55 + (p / 0.25) * 0.45 : Math.max(0.18, 1.0 - (p - 0.25) * 0.85);
+    const lobes: [number, number, number][] = [];
+    for (let k = 0; k < 5; k++) {
+      const a = k * 1.2566 + p * 1.3;
+      const rDist = spread * (0.55 + 0.35 * Math.sin(k * 2.1 + p * 3.0));
+      const lr = (16 + 7 * Math.cos(k * 1.7)) * lobeScale;
+      lobes.push([ox + Math.cos(a) * rDist, oy + Math.sin(a) * rDist - p * 8, lr]);
+    }
+    if (p < 0.55) lobes.push([ox, oy, 24 * lobeScale]);
+
+    // Ink outline
+    ctx.fillStyle = inkHex;
+    for (const [lx, ly, lr] of lobes) {
+      ctx.beginPath();
+      ctx.arc(lx, ly, lr + 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Shadow body
+    ctx.fillStyle = shHex;
+    for (const [lx, ly, lr] of lobes) {
+      ctx.beginPath();
+      ctx.arc(lx, ly, lr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Highlight cel cap
+    ctx.fillStyle = litHex;
+    for (const [lx, ly, lr] of lobes) {
+      ctx.beginPath();
+      ctx.arc(lx - 2.4, ly - 3.2, lr * 0.82, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Center erode cutout during tail frames 7..15 for authentic hollow dissipating anime puff!
+    if (p > 0.42) {
+      ctx.globalCompositeOperation = "destination-out";
+      const er = (p - 0.42) * 44;
+      ctx.beginPath();
+      ctx.arc(ox + 2, oy + 2, er, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalCompositeOperation = "source-over";
+    }
+    ctx.restore();
+  }
+
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  _customSpriteCache.set(key, t);
+  return t;
+}
+
+/**
+ * Procedural 512x512 4x4 Animated Cel Flame Tongue Flipbook (`getCelFireFlipbookTex`):
+ * Sharp whipped flame licks morphing cleanly across cells `0..15` (`FrameOverLife`)!
+ */
+export function getCelFireFlipbookTex(
+  coreColor: THREE.ColorRepresentation = "#fff6cf",
+  outerColor: THREE.ColorRepresentation = "#ff5e1f",
+  inkColor: THREE.ColorRepresentation = "#170614"
+): THREE.CanvasTexture {
+  const core = new THREE.Color(coreColor);
+  const outer = new THREE.Color(outerColor);
+  const ink = new THREE.Color(inkColor);
+  const key = `fire_fb:${core.getHexString()}:${outer.getHexString()}:${ink.getHexString()}`;
+  const cached = _customSpriteCache.get(key);
+  if (cached) return cached;
+
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 512;
+  const ctx = cv.getContext("2d")!;
+  const cell = 128;
+
+  for (let idx = 0; idx < 16; idx++) {
+    const col = idx % 4;
+    const row = Math.floor(idx / 4);
+    const ox = col * cell + cell * 0.5;
+    const oy = row * cell + cell * 0.64;
+    const p = idx / 15;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(col * cell, row * cell, cell, cell);
+    ctx.clip();
+
+    const h = (76 - p * 28) * (p < 0.2 ? 0.5 + (p / 0.2) * 0.5 : 1.0);
+    const w = (28 - p * 14) * (p < 0.2 ? 0.6 + (p / 0.2) * 0.4 : 1.0);
+    const sway = Math.sin(p * 8.0) * 11;
+
+    const drawTongue = (scale: number, oxS: number, oyS: number, fill: string) => {
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      ctx.moveTo(ox + oxS, oy + 14 * scale + oyS);
+      ctx.bezierCurveTo(ox - w * 1.45 * scale + oxS, oy - h * 0.25 * scale + oyS, ox - w * 0.5 * scale + sway * 0.5 + oxS, oy - h * 0.72 * scale + oyS, ox + sway + oxS, oy - h * scale + oyS);
+      ctx.bezierCurveTo(ox + w * 0.85 * scale + sway * 0.6 + oxS, oy - h * 0.55 * scale + oyS, ox + w * 1.35 * scale + oxS, oy - h * 0.12 * scale + oyS, ox + oxS, oy + 14 * scale + oyS);
+      ctx.closePath();
+      ctx.fill();
+    };
+
+    if (p < 0.92) {
+      drawTongue(1.16, 0, 0, `#${ink.getHexString()}`);
+      drawTongue(1.0, 0, 0, `#${outer.getHexString()}`);
+      drawTongue(0.62, 0, 3, `#${core.getHexString()}`);
+    }
+    if (p > 0.35) {
+      ctx.fillStyle = `#${core.getHexString()}`;
+      ctx.beginPath();
+      ctx.arc(ox + sway * 0.8, oy - h * 1.06 - (p - 0.35) * 26, Math.max(1.5, 6 * (1 - p)), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  _customSpriteCache.set(key, t);
+  return t;
+}
+
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
@@ -199,9 +444,9 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-function toQVec4(c: THREE.ColorRepresentation, alpha = 1): QVec4 {
+function toQVec4(c: THREE.ColorRepresentation, alpha = 1, boost = 1.0): QVec4 {
   const col = new THREE.Color(c);
-  return new QVec4(col.r, col.g, col.b, alpha);
+  return new QVec4(col.r * boost, col.g * boost, col.b * boost, alpha);
 }
 
 function buildEmitterShape(cfg: QuarksEmitterConfig) {
@@ -223,7 +468,9 @@ function buildEmitterShape(cfg: QuarksEmitterConfig) {
 
 /**
  * Create a 100% deterministic Remotion-safe `three.quarks` GPU particle rig on layer `NOINK`.
- * `startFrame` defines frame 0 of emission; `prewarmFrames` lets ambient particles already fill the screen at `startFrame`.
+ * Supports procedural 4x4 animated `FrameOverLife` cel smoke/fire flipbooks, razor `spark_needle` clashes,
+ * multi-time impact bursts (`bursts`), floor bounce collisions (`floorBounceY`), tapered trails (`WidthOverLength`),
+ * and HDR bloom (`hdrBoost`)!
  */
 export function createDeterministicQuarksRig(
   configs: QuarksEmitterConfig[],
@@ -248,23 +495,38 @@ export function createDeterministicQuarksRig(
     const colA = new THREE.Color(cfg.colorA ?? "#38d8ff");
     const colB = new THREE.Color(cfg.colorB ?? "#ffffff");
     const colEnd = new THREE.Color(cfg.colorEnd ?? colA);
+    const style = cfg.spriteStyle ?? "glow";
+    const isFlipbook = style === "cel_smoke_flipbook" || style === "cel_fire_flipbook" || Boolean(cfg.atlasGrid);
+    const [uTiles, vTiles] = cfg.atlasGrid ?? (style === "cel_smoke_flipbook" || style === "cel_fire_flipbook" ? [4, 4] : [1, 1]);
+    const totalTiles = Math.max(1, uTiles * vTiles);
+
     const tex =
       cfg.texture ??
-      (cfg.spriteStyle === "star"
+      (style === "star"
         ? getAnimeStarTex(colA)
-        : cfg.spriteStyle === "toon"
+        : style === "toon"
           ? getToonCellTex(colA, cfg.toonInkColor ?? "#120a1f")
-          : getGlowSpriteTex(colA));
+          : style === "spark_needle"
+            ? getSparkNeedleTex(colA)
+            : style === "petal"
+              ? getPetalSpriteTex(colA)
+              : style === "cel_smoke_flipbook"
+                ? getCelSmokeFlipbookTex(colA, cfg.toonInkColor ?? "#120a1f")
+                : style === "cel_fire_flipbook"
+                  ? getCelFireFlipbookTex(colB, colA, cfg.toonInkColor ?? "#170614")
+                  : getGlowSpriteTex(colA));
+
+    const useNormalBlend = cfg.additive === false || style === "toon" || style === "cel_smoke_flipbook";
+    const hdr = useNormalBlend ? 1.0 : cfg.hdrBoost ?? 1.0;
+
     const mat = new THREE.MeshBasicMaterial({
       map: cfg.renderMode === "mesh" && !cfg.texture ? null : tex,
       color: cfg.renderMode === "mesh" ? colA : 0xffffff,
       transparent: true,
       depthWrite: cfg.renderMode === "mesh",
-      blending:
-        cfg.additive === false || cfg.spriteStyle === "toon"
-          ? THREE.NormalBlending
-          : THREE.AdditiveBlending,
+      blending: useNormalBlend ? THREE.NormalBlending : THREE.AdditiveBlending,
       side: THREE.DoubleSide,
+      toneMapped: hdr <= 1.01,
     });
     materials.push(mat);
 
@@ -279,22 +541,49 @@ export function createDeterministicQuarksRig(
         : new QVec3(0, -1, 0);
 
     const behaviors: any[] = [
-      new SizeOverLife(new PiecewiseBezier([[new Bezier(1.0, 0.95, 0.55, 0.05), 0]])),
+      new SizeOverLife(
+        isFlipbook
+          ? new PiecewiseBezier([[new Bezier(0.65, 1.05, 1.15, 0.92), 0]])
+          : new PiecewiseBezier([[new Bezier(1.0, 0.95, 0.55, 0.05), 0]])
+      ),
       new ColorOverLife(
         new Gradient(
           [
-            [new QVec3(colA.r, colA.g, colA.b), 0],
-            [new QVec3(colEnd.r, colEnd.g, colEnd.b), 1],
+            [new QVec3(colA.r * hdr, colA.g * hdr, colA.b * hdr), 0],
+            [new QVec3(colEnd.r * hdr, colEnd.g * hdr, colEnd.b * hdr), 1],
           ],
           [
             [1, 0],
-            [0, 1],
+            [isFlipbook ? 0.92 : 0, 1],
           ]
         )
       ),
     ];
+
+    if (isFlipbook && totalTiles > 1) {
+      const m = totalTiles - 1;
+      behaviors.push(new FrameOverLife(new PiecewiseBezier([[new Bezier(0, m * 0.35, m * 0.72, m), 0]])));
+    }
     if (forceMag > 1e-5) {
       behaviors.push(new ApplyForce(forceDir, new ConstantValue(forceMag)));
+    }
+    if (cfg.floorBounceY !== undefined) {
+      const fy = cfg.floorBounceY;
+      behaviors.push(
+        new ApplyCollision(
+          {
+            resolve(pos, normal) {
+              if (pos.y < fy) {
+                pos.y = fy;
+                normal.set(0, 1, 0);
+                return true;
+              }
+              return false;
+            },
+          },
+          cfg.bounce ?? 0.45
+        )
+      );
     }
     if (cfg.spinRange) {
       behaviors.push(new RotationOverLife(new IntervalValue(cfg.spinRange[0], cfg.spinRange[1])));
@@ -309,6 +598,9 @@ export function createDeterministicQuarksRig(
           new ConstantValue(cfg.turbulence.power ?? 1.4)
         )
       );
+    }
+    if (cfg.renderMode === "trail" && cfg.taperTrail !== false) {
+      behaviors.push(new WidthOverLength(new PiecewiseBezier([[new Bezier(1.0, 0.78, 0.34, 0.02), 0]])));
     }
 
     const rMode =
@@ -335,18 +627,33 @@ export function createDeterministicQuarksRig(
             }
           : undefined;
 
+    const burstsList = [
+      ...(cfg.burstCount
+        ? [{ time: 0, count: new ConstantValue(cfg.burstCount), cycle: 1, interval: 0.01, probability: 1 }]
+        : []),
+      ...(cfg.bursts ?? []).map((b) => ({
+        time: Math.max(0, b.time),
+        count: new ConstantValue(b.count),
+        cycle: 1,
+        interval: b.interval ?? 0.01,
+        probability: 1,
+      })),
+    ];
+
     const ps = new ParticleSystem({
       duration: cfg.duration ?? 3.0,
       looping: cfg.looping ?? true,
       startLife: new IntervalValue(lMin, lMax),
       startSpeed: new IntervalValue(spMin, spMax),
       startSize: new IntervalValue(szMin, szMax),
-      startColor: new ColorRange(toQVec4(colA, 1.0), toQVec4(colB, 1.0)),
+      startColor: new ColorRange(toQVec4(colA, 1.0, hdr), toQVec4(colB, 1.0, hdr)),
       worldSpace: cfg.worldSpace ?? true,
       emissionOverTime: new ConstantValue(cfg.rate ?? 45),
-      emissionBursts: cfg.burstCount
-        ? [{ time: 0, count: new ConstantValue(cfg.burstCount), cycle: 1, interval: 0.01, probability: 1 }]
-        : [],
+      emissionBursts: burstsList,
+      uTileCount: uTiles,
+      vTileCount: vTiles,
+      startTileIndex: new ConstantValue(0),
+      blendTiles: cfg.blendTiles ?? false,
       shape: buildEmitterShape(cfg),
       material: mat,
       instancingGeometry: cfg.instancingGeometry,
@@ -397,13 +704,11 @@ export function createDeterministicQuarksRig(
       if (targetStep === curStep) return;
 
       if (targetStep < curStep || curStep < 0) {
-        // Deterministic reset + replay from step 0 using exact Mulberry32 seed!
         rng = mulberry32(seed);
         for (const ps of systems) ps.restart();
         curStep = -1;
       }
       const stepsToRun = targetStep - curStep;
-      // Cap crazy jump length while guaranteeing full accuracy for 60s shorts (<= 2400 frames)
       for (let i = 0; i < stepsToRun; i++) {
         stepOnce(dt);
       }

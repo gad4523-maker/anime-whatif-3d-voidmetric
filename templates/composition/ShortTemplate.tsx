@@ -24,6 +24,7 @@ import {
   HIT_STOPS,
   IMPACT_FRAMES,
   KITE_BOLTS,
+  SLASH_CUTS,
   SPEEDLINES,
   TOTAL,
   USE_CHROMAO,
@@ -184,7 +185,7 @@ export const EpisodeShort: React.FC<{ frameOverride?: number; hideSubtitles?: bo
       {layersAt(f).map((l, i) => (
         <ShotView key={i ? "over" : "base"} id={l.id} alpha={l.alpha} frame={f} filter={imp.filter} />
       ))}
-      <SakugaOverlay frame={f} impacts={IMPACT_FRAMES} speedlines={SPEEDLINES} kiteBolts={KITE_BOLTS} flash={fl} />
+      <SakugaOverlay frame={f} impacts={IMPACT_FRAMES} speedlines={SPEEDLINES} kiteBolts={KITE_BOLTS} slashCuts={SLASH_CUTS} flash={fl} />
       {!hideSubtitles && <SubtitlesOverlay frameOverride={f} />}
     </AbsoluteFill>
   );

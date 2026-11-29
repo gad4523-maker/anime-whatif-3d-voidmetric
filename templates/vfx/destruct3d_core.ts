@@ -1,15 +1,62 @@
-// Voidmetric v4.3 Deterministic 3D Anime Destruction, Voronoi Shatter, Sword Plane Slicing & CSG Primitives!
+// Voidmetric v5.2 Deterministic 3D Anime Destruction, Voronoi Shatter, Multi-Plane Cleave & Rapier3D Physics!
 // Powered by `@dgreenheck/three-pinata` (MIT), `three-bvh-csg` (MIT), and `@dimforge/rapier3d-compat` (Apache 2.0).
 // 100% deterministic under Remotion parallel workers (`--concurrency=4`): pre-fractures once in `useMemo`
-// with seeded Voronoi cells and evaluates piece trajectories purely from frame `f`!
+// with seeded Voronoi cells / cleave cuts, optional cel inverted-hull ink outlines, and collision impact events!
 import * as THREE from "three";
 import { DestructibleMesh, FractureOptions, SliceOptions } from "@dgreenheck/three-pinata";
 import { ADDITION, Brush, Evaluator, INTERSECTION, SUBTRACTION } from "three-bvh-csg";
 import RAPIER from "@dimforge/rapier3d-compat";
+import { NOINK } from "../bridge/ink";
+import { getHullMat } from "./rig3d_core";
 
 function hashDet(seed: number, k: number): number {
   const s = Math.sin(seed * 127.1 + k * 311.7) * 43758.5453123;
   return s - Math.floor(s);
+}
+
+/** Weld close vertex positions for crack-free cel inverted-hull ink outlines on fractured stone/crystal/glass shards! */
+function attachShardInkHull(mesh: THREE.Mesh, outlineWidth?: number, outlineColor = "#11091b") {
+  if (!outlineWidth || outlineWidth <= 0) return;
+  mesh.layers.set(NOINK);
+  const src = mesh.geometry;
+  const hullGeo = src.clone();
+  const pos = hullGeo.attributes.position as THREE.BufferAttribute;
+  const count = pos.count;
+  const map = new Map<string, number[]>();
+  for (let i = 0; i < count; i++) {
+    const k = `${Math.round(pos.getX(i) * 1500)},${Math.round(pos.getY(i) * 1500)},${Math.round(pos.getZ(i) * 1500)}`;
+    let arr = map.get(k);
+    if (!arr) {
+      arr = [];
+      map.set(k, arr);
+    }
+    arr.push(i);
+  }
+  hullGeo.computeVertexNormals();
+  const nrm = hullGeo.attributes.normal as THREE.BufferAttribute;
+  const outN = new Float32Array(count * 3);
+  const v = new THREE.Vector3();
+  for (const idxs of map.values()) {
+    v.set(0, 0, 0);
+    for (const i of idxs) {
+      v.x += nrm.getX(i);
+      v.y += nrm.getY(i);
+      v.z += nrm.getZ(i);
+    }
+    if (v.lengthSq() > 1e-8) v.normalize();
+    for (const i of idxs) {
+      outN[i * 3] = v.x;
+      outN[i * 3 + 1] = v.y;
+      outN[i * 3 + 2] = v.z;
+    }
+  }
+  hullGeo.setAttribute("normal", new THREE.BufferAttribute(outN, 3));
+  const hull = new THREE.Mesh(hullGeo, getHullMat(outlineWidth, outlineColor));
+  hull.name = `${mesh.name || "shard"}_ink`;
+  hull.layers.set(NOINK);
+  hull.castShadow = false;
+  hull.receiveShadow = false;
+  mesh.add(hull);
 }
 
 export type FracturePieceData = {
@@ -31,7 +78,7 @@ export type VoronoiFractureRig = {
 
 /**
  * Pre-fractures ANY bespoke 3D BufferGeometry (wall, pillar, boulder, table, glass, blade target) using seeded
- * 3D or 2.5D Voronoi tessellation (`@dgreenheck/three-pinata`) with automatic interior UV capping!
+ * 3D or 2.5D Voronoi tessellation (`@dgreenheck/three-pinata`) with automatic interior UV capping & optional cel ink outlines!
  */
 export function createVoronoiFracture(
   geometry: THREE.BufferGeometry,
@@ -48,6 +95,9 @@ export function createVoronoiFracture(
     gravity?: number;
     floorY?: number;
     seed?: number;
+    /** Optional cel inverted-hull ink width (`0.003..0.006`). Moves shards to `NOINK` for matching anime outlines! */
+    outline?: number;
+    outlineColor?: string;
   }
 ): VoronoiFractureRig {
   const seed = opts.seed ?? 42;
@@ -55,6 +105,7 @@ export function createVoronoiFracture(
   const intact = new THREE.Mesh(geometry, outerMat);
   intact.castShadow = true;
   intact.receiveShadow = true;
+  attachShardInkHull(intact, opts.outline, opts.outlineColor);
   group.add(intact);
 
   const src = new DestructibleMesh(geometry, outerMat, innerMat);
@@ -81,6 +132,7 @@ export function createVoronoiFracture(
     frag.castShadow = true;
     frag.receiveShadow = true;
     frag.visible = false;
+    attachShardInkHull(frag, opts.outline, opts.outlineColor);
     group.add(frag);
 
     const origin = frag.position.clone();
@@ -110,7 +162,6 @@ export function createVoronoiFracture(
       }
       intact.visible = false;
       const t = (f - opts.impactFrame) / fps;
-      // Exponential air drag integrated analytically -> 100% deterministic at any frame `f`!
       const drag = 0.55;
       const dtDrag = (1 - Math.exp(-drag * t)) / drag;
       for (const p of pieces) {
@@ -163,12 +214,15 @@ export function createPlaneSlice(
     delayFrames?: number;
     slideSpeed?: number;
     fallGravity?: number;
+    outline?: number;
+    outlineColor?: string;
   }
 ): PlaneSliceRig {
   const group = new THREE.Group();
   const intact = new THREE.Mesh(geometry, outerMat);
   intact.castShadow = true;
   intact.receiveShadow = true;
+  attachShardInkHull(intact, opts.outline, opts.outlineColor);
   group.add(intact);
 
   const nrm = new THREE.Vector3(...opts.sliceNormal).normalize();
@@ -185,10 +239,10 @@ export function createPlaneSlice(
     h.castShadow = true;
     h.receiveShadow = true;
     h.visible = false;
+    attachShardInkHull(h, opts.outline, opts.outlineColor);
     group.add(h);
   }
 
-  // Slide direction perpendicular to slice normal pointing slightly downward along the cut plane
   const slideDir = new THREE.Vector3(0, -1, 0).addScaledVector(nrm, -new THREE.Vector3(0, -1, 0).dot(nrm));
   if (slideDir.lengthSq() < 1e-4) slideDir.set(1, 0, 0);
   slideDir.normalize();
@@ -230,6 +284,130 @@ export function createPlaneSlice(
   };
 }
 
+export type MultiSliceRig = {
+  group: THREE.Group;
+  intact: THREE.Mesh;
+  pieces: THREE.Mesh[];
+  update: (f: number, fps?: number) => void;
+  dispose: () => void;
+};
+
+/**
+ * Multi-Plane Anime Cross-Hatch Cleave Slicer (`createMultiSliceRig`):
+ * Sequentially carves ANY manifold 3D prop/architecture along multiple intersecting slash planes
+ * (e.g. diagonal X + horizontal + oblique barrage), holds frozen razor tension for `delayFrames`,
+ * and slides/tumbles all carved pieces outward deterministically!
+ */
+export function createMultiSliceRig(
+  geometry: THREE.BufferGeometry,
+  outerMat: THREE.Material,
+  innerMat: THREE.Material,
+  opts: {
+    sliceFrame: number;
+    cuts: Array<{ normal: [number, number, number]; origin?: [number, number, number] }>;
+    delayFrames?: number;
+    scatterSpeed?: number;
+    gravity?: number;
+    floorY?: number;
+    seed?: number;
+    outline?: number;
+    outlineColor?: string;
+  }
+): MultiSliceRig {
+  const seed = opts.seed ?? 63;
+  const group = new THREE.Group();
+  const intact = new THREE.Mesh(geometry, outerMat);
+  intact.castShadow = true;
+  intact.receiveShadow = true;
+  attachShardInkHull(intact, opts.outline, opts.outlineColor);
+  group.add(intact);
+
+  let currentMeshes: DestructibleMesh[] = [new DestructibleMesh(geometry, outerMat, innerMat)];
+  for (const cut of opts.cuts) {
+    const nrm = new THREE.Vector3(...cut.normal).normalize();
+    const org = new THREE.Vector3(...(cut.origin ?? [0, 0, 0]));
+    const next: DestructibleMesh[] = [];
+    for (const m of currentMeshes) {
+      const halves = m.slice(nrm, org, new SliceOptions());
+      if (halves.length > 0) {
+        next.push(...halves);
+      } else {
+        next.push(m);
+      }
+    }
+    currentMeshes = next;
+  }
+
+  const piecesData: FracturePieceData[] = [];
+  const centroid = new THREE.Vector3();
+  currentMeshes.forEach((m, i) => {
+    m.geometry.computeBoundingBox();
+    m.geometry.boundingBox?.getCenter(centroid);
+    const origin = m.position.clone();
+    const outDir = origin.clone().add(centroid);
+    if (outDir.lengthSq() < 1e-4) outDir.set(hashDet(seed, i * 3) - 0.5, 0.3, hashDet(seed, i * 3 + 1) - 0.5);
+    outDir.normalize();
+    const spd = (opts.scatterSpeed ?? 2.4) * (0.45 + 0.75 * hashDet(seed, i * 5 + 2));
+    const vel = outDir.multiplyScalar(spd);
+    vel.y += 0.35 + hashDet(seed, i * 5 + 3) * 0.9;
+    const angVel = new THREE.Vector3(
+      (hashDet(seed, i * 5 + 4) - 0.5) * 3.8,
+      (hashDet(seed, i * 5 + 5) - 0.5) * 3.8,
+      (hashDet(seed, i * 5 + 6) - 0.5) * 3.8
+    );
+
+    m.castShadow = true;
+    m.receiveShadow = true;
+    m.visible = false;
+    attachShardInkHull(m, opts.outline, opts.outlineColor);
+    group.add(m);
+    piecesData.push({ mesh: m, origin, vel, angVel, baseRot: m.rotation.clone() });
+  });
+
+  const grav = opts.gravity ?? -9.5;
+  const floorY = opts.floorY ?? -100;
+
+  return {
+    group,
+    intact,
+    pieces: piecesData.map((p) => p.mesh),
+    update(f: number, fps = 30) {
+      if (f < opts.sliceFrame) {
+        intact.visible = true;
+        for (const p of piecesData) p.mesh.visible = false;
+        return;
+      }
+      intact.visible = false;
+      const delay = opts.delayFrames ?? 6;
+      const moveF = Math.max(0, f - opts.sliceFrame - delay);
+      const t = moveF / fps;
+      const gapCrack = Math.min(0.014, (f - opts.sliceFrame) * 0.0025);
+      for (let i = 0; i < piecesData.length; i++) {
+        const p = piecesData[i];
+        p.mesh.visible = true;
+        const crackDir = p.vel.clone().normalize();
+        const x = p.origin.x + crackDir.x * gapCrack + p.vel.x * t;
+        const z = p.origin.z + crackDir.z * gapCrack + p.vel.z * t;
+        let y = p.origin.y + crackDir.y * gapCrack + p.vel.y * t + 0.5 * grav * t * t;
+        let damp = 1.0;
+        if (y < floorY) {
+          y = floorY;
+          damp = 0.25;
+        }
+        p.mesh.position.set(x, y, z);
+        p.mesh.rotation.set(
+          p.baseRot.x + p.angVel.x * t * damp,
+          p.baseRot.y + p.angVel.y * t * damp,
+          p.baseRot.z + p.angVel.z * t * damp
+        );
+      }
+    },
+    dispose() {
+      for (const p of piecesData) p.mesh.geometry.dispose();
+    },
+  };
+}
+
 /** Robust `three-bvh-csg` Boolean Primitive (`subtract` | `union` | `intersect`) for carving craters, arches, & battle damage! */
 export function runMeshCSG(
   geoA: THREE.BufferGeometry,
@@ -259,11 +437,19 @@ export type StaticColliderBox = {
   friction?: number;
 };
 
+export type DestructionImpactEvent = {
+  frame: number;
+  pos: [number, number, number];
+  speed: number;
+};
+
 export type RapierDestructionRig = {
   group: THREE.Group;
   intact: THREE.Mesh;
   pieces: THREE.Mesh[];
   simFrames: number;
+  /** Deterministic floor-collision frames, positions & impact speeds for spawning synced dust/audio thuds! */
+  impactEvents: DestructionImpactEvent[];
   /** O(1) playback of pre-baked deterministic Rapier3D rigid-body rubble trajectories at exact frame `f`! */
   update: (f: number) => void;
   dispose: () => void;
@@ -278,10 +464,9 @@ function ensureRapierInit(): Promise<void> {
 }
 
 /**
- * Voidmetric v5.0 Bit-Deterministic Rust/WASM Rigid-Body Voronoi Destruction Baker (`@dimforge/rapier3d-compat`)!
- * Pre-fractures ANY 3D geometry via `@dgreenheck/three-pinata`, runs real 3D rigid-body collisions (shards colliding
- * against floor, walls, props, AND each other!) at fixed `dt = 1/fps` ONCE into compact `Float32Array` tracks,
- * then frees the WASM world so Remotion's parallel workers (`--concurrency=4`) play back identical rubble in O(1)!
+ * Voidmetric v5.2 Bit-Deterministic Rust/WASM Rigid-Body Voronoi Destruction Baker (`@dimforge/rapier3d-compat`)!
+ * Pre-fractures ANY 3D geometry via `@dgreenheck/three-pinata`, runs real 3D rigid-body collisions into `Float32Array` tracks,
+ * records deterministic `impactEvents` for dust puffs & SFX cues, and attaches optional cel ink outlines (`outline`)!
  */
 export async function bakeRapierDestruction(
   geometry: THREE.BufferGeometry,
@@ -306,6 +491,9 @@ export async function bakeRapierDestruction(
     seed?: number;
     /** World offset of the destructible mesh (default `[0,0,0]`) so colliders align cleanly in world space. */
     worldOffset?: [number, number, number];
+    /** Optional cel inverted-hull ink width (`0.003..0.006`) for anime-outlined rubble chunks. */
+    outline?: number;
+    outlineColor?: string;
   }
 ): Promise<RapierDestructionRig> {
   await ensureRapierInit();
@@ -319,6 +507,7 @@ export async function bakeRapierDestruction(
   const intact = new THREE.Mesh(geometry, outerMat);
   intact.castShadow = true;
   intact.receiveShadow = true;
+  attachShardInkHull(intact, opts.outline, opts.outlineColor);
   group.add(intact);
 
   const src = new DestructibleMesh(geometry, outerMat, innerMat);
@@ -339,7 +528,6 @@ export async function bakeRapierDestruction(
   const world = new RAPIER.World({ x: 0.0, y: opts.gravity ?? -14.5, z: 0.0 });
   world.timestep = 1 / fps;
 
-  // 1. Add floor plane + any user-specified static world colliders
   const floorY = opts.floorY ?? 0.0;
   const floorBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, floorY - 0.5, 0));
   world.createCollider(
@@ -360,7 +548,6 @@ export async function bakeRapierDestruction(
     );
   }
 
-  // 2. Create dynamic rigid bodies for every Voronoi shard with seeded outward + directional impulse
   const blastSpeed = opts.blastSpeed ?? 6.0;
   const blastDir = opts.blastDir ? new THREE.Vector3(...opts.blastDir).normalize() : new THREE.Vector3(0, 0.35, 1).normalize();
   const bodies: RAPIER.RigidBody[] = [];
@@ -372,6 +559,7 @@ export async function bakeRapierDestruction(
     frag.castShadow = true;
     frag.receiveShadow = true;
     frag.visible = false;
+    attachShardInkHull(frag, opts.outline, opts.outlineColor);
     group.add(frag);
     pieces.push(frag);
 
@@ -410,15 +598,18 @@ export async function bakeRapierDestruction(
     bodies.push(rb);
   });
 
-  // 3. Pre-bake deterministic simulation tracks `[simFrames x pieces]` then free WASM memory immediately!
   const nP = pieces.length;
   const posTrack = new Float32Array(simFrames * nP * 3);
   const quatTrack = new Float32Array(simFrames * nP * 4);
+  const prevVy = new Float32Array(nP);
+  const bounced = new Uint8Array(nP);
+  const impactEvents: DestructionImpactEvent[] = [];
 
   for (let s = 0; s < simFrames; s++) {
     for (let p = 0; p < nP; p++) {
       const tr = bodies[p].translation();
       const rt = bodies[p].rotation();
+      const lv = bodies[p].linvel();
       const pi = (s * nP + p) * 3;
       const qi = (s * nP + p) * 4;
       posTrack[pi] = tr.x;
@@ -428,6 +619,17 @@ export async function bakeRapierDestruction(
       quatTrack[qi + 1] = rt.y;
       quatTrack[qi + 2] = rt.z;
       quatTrack[qi + 3] = rt.w;
+
+      // Detect first sharp ground collision per shard for synced cel dust bursts & audio SFX!
+      if (!bounced[p] && s > 1 && prevVy[p] < -2.0 && lv.y > prevVy[p] + 1.8 && tr.y < floorY + 0.55) {
+        bounced[p] = 1;
+        impactEvents.push({
+          frame: opts.impactFrame + s,
+          pos: [tr.x + wOff.x, floorY + wOff.y, tr.z + wOff.z],
+          speed: Math.abs(prevVy[p]),
+        });
+      }
+      prevVy[p] = lv.y;
     }
     world.step();
   }
@@ -438,6 +640,7 @@ export async function bakeRapierDestruction(
     intact,
     pieces,
     simFrames,
+    impactEvents,
     update(f: number) {
       if (f < opts.impactFrame) {
         intact.visible = true;

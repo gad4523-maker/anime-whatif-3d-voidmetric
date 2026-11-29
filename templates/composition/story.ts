@@ -14,7 +14,7 @@ import {
   rolledCam,
   runCamKeys,
 } from "./cam3d_core";
-import { HitStopCue, ImpactFrameCue, KiteBoltCue, SpeedlineCue } from "./sakuga_fx";
+import { HitStopCue, ImpactFrameCue, KiteBoltCue, SlashScreenCutCue, SpeedlineCue } from "./sakuga_fx";
 
 export const FPS = 30;
 export const TOTAL = 390; // Set to exact voiceover frame count (`Math.ceil(dur_s * 30)`)
@@ -76,6 +76,7 @@ export const KICKS: [number, number][] = [[184, 1.2]];
 export const IMPACT_FRAMES: ImpactFrameCue[] = [];
 export const SPEEDLINES: SpeedlineCue[] = [];
 export const KITE_BOLTS: KiteBoltCue[] = [];
+export const SLASH_CUTS: SlashScreenCutCue[] = [];
 export const HIT_STOPS: HitStopCue[] = [];
 export const SHOCKWAVES: ShockwaveCue[] = [];
 export const USE_CHROMAO = false; // Set true to enable chromatic N8AO architectural & character contact shadows!

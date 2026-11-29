@@ -497,7 +497,7 @@ export type BranchingBoltRig = {
 
 /**
  * Pure 3D Jagged Anime Lightning / Reality-Crack Bolt Builder (`createBranchingBoltRig`):
- * Builds deterministic seeded multi-branch 3D jagged shards with bright white inner core
+ * Builds deterministic seeded multi-branch tapered kite-cross-section 3D shards with HDR bright inner core
  * and razor dark-inked colored outer silhouette on layer `NOINK`.
  */
 export function createBranchingBoltRig(opts: {
@@ -510,6 +510,7 @@ export function createBranchingBoltRig(opts: {
   colorCore?: THREE.ColorRepresentation;
   colorRim?: THREE.ColorRepresentation;
   inkColor?: THREE.ColorRepresentation;
+  hdrBoost?: number;
   seed?: number;
 }): BranchingBoltRig {
   const seed0 = opts.seed ?? 77;
@@ -525,6 +526,7 @@ export function createBranchingBoltRig(opts: {
   const jitter = opts.jitter ?? 0.24;
   const baseR = opts.radius ?? 0.032;
   const branchCount = Math.max(0, opts.branches ?? 3);
+  const hdrBoost = opts.hdrBoost ?? 2.2;
 
   const buildJaggedPts = (a: THREE.Vector3, b: THREE.Vector3, nSeg: number, jit: number): THREE.Vector3[] => {
     const dir = b.clone().sub(a);
@@ -546,9 +548,11 @@ export function createBranchingBoltRig(opts: {
 
   const group = new THREE.Group();
   const geos: THREE.BufferGeometry[] = [];
-  const coreMat = new THREE.MeshBasicMaterial({ color: opts.colorCore ?? "#ffffff", transparent: true, opacity: 1 });
-  const rimMat = new THREE.MeshBasicMaterial({ color: opts.colorRim ?? "#38d8ff", side: THREE.BackSide, transparent: true, opacity: 0.95 });
-  const inkMat = new THREE.MeshBasicMaterial({ color: opts.inkColor ?? "#0c0618", side: THREE.BackSide, transparent: true, opacity: 0.92 });
+  const coreCol = new THREE.Color(opts.colorCore ?? "#ffffff").multiplyScalar(hdrBoost);
+  const rimCol = new THREE.Color(opts.colorRim ?? "#38d8ff").multiplyScalar(Math.min(1.5, hdrBoost * 0.72));
+  const coreMat = new THREE.MeshBasicMaterial({ color: coreCol, transparent: true, opacity: 1, toneMapped: false });
+  const rimMat = new THREE.MeshBasicMaterial({ color: rimCol, side: THREE.BackSide, transparent: true, opacity: 0.95, toneMapped: false });
+  const inkMat = new THREE.MeshBasicMaterial({ color: opts.inkColor ?? "#0c0618", side: THREE.BackSide, transparent: true, opacity: 0.94 });
 
   const addChain = (pts: THREE.Vector3[], rad: number) => {
     for (let i = 0; i < pts.length - 1; i++) {
@@ -557,9 +561,13 @@ export function createBranchingBoltRig(opts: {
       const h = d.length();
       if (h < 1e-4) continue;
       const t = i / (pts.length - 1);
-      const rTop = rad * (1 - t * 0.72);
-      const rBot = rad * (1 - ((i + 1) / (pts.length - 1)) * 0.72);
-      const segG = new THREE.CylinderGeometry(rBot, rTop, h, 4, 1);
+      // Thick-thin-thick sakuga rhythm + endpoint needle taper!
+      const rhythm = i % 2 === 0 ? 1.15 : 0.72;
+      const rTop = rad * rhythm * (1 - t * 0.75);
+      const rBot = rad * rhythm * (1 - ((i + 1) / (pts.length - 1)) * 0.75);
+      // Anisotropic kite diamond cross-section (6-seg cylinder squashed along Z gives razor edges!)
+      const segG = new THREE.CylinderGeometry(rBot, rTop, h * 1.14, 6, 1);
+      segG.scale(1.35, 1.0, 0.55);
       geos.push(segG);
 
       const segGroup = new THREE.Group();
@@ -568,9 +576,9 @@ export function createBranchingBoltRig(opts: {
 
       const mCore = new THREE.Mesh(segG, coreMat);
       const mRim = new THREE.Mesh(segG, rimMat);
-      mRim.scale.set(1.65, 1.03, 1.65);
+      mRim.scale.set(1.55, 1.04, 1.55);
       const mInk = new THREE.Mesh(segG, inkMat);
-      mInk.scale.set(2.2, 1.05, 2.2);
+      mInk.scale.set(2.15, 1.07, 2.15);
       segGroup.add(mInk, mRim, mCore);
       segGroup.userData.t = t;
       group.add(segGroup);
@@ -599,7 +607,7 @@ export function createBranchingBoltRig(opts: {
       group.visible = p > 0.01 && op > 0.01;
       coreMat.opacity = op;
       rimMat.opacity = op * 0.95;
-      inkMat.opacity = op * 0.92;
+      inkMat.opacity = op * 0.94;
       for (const ch of group.children) {
         const t = Number(ch.userData.t ?? 0);
         ch.visible = t <= p;
@@ -616,16 +624,16 @@ export function createBranchingBoltRig(opts: {
 
 export type FlipbookVFXRig = {
   mesh: THREE.Mesh;
-  material: THREE.MeshBasicMaterial;
-  /** Deterministically set sprite sheet cell index from progress `p` in `[0..1]` (or raw integer frame). */
+  material: THREE.ShaderMaterial | THREE.MeshBasicMaterial;
+  /** Deterministically set sprite sheet cell index from progress `p` in `[0..1]`. */
   update: (progress: number, opacity?: number, cam?: THREE.Camera, loop?: boolean) => void;
   dispose: () => void;
 };
 
 /**
- * Pure Studio Blender/NPR Flipbook Sprite Sheet VFX Player (`createFlipbookVFX`):
- * Plays ANY `cols x rows` RGBA sprite sheet (e.g., Blender EEVEE Next `Shader to RGB` cel explosions,
- * Ichigo Cero plasma bursts, lightning sheets) deterministically inside Three.js on layer `NOINK`.
+ * Procedural / Atlas Flipbook Sprite Sheet VFX Player (`createFlipbookVFX`):
+ * Plays ANY `cols x rows` RGBA sprite sheet inside Three.js on layer `NOINK`, with optional HDR bloom boost
+ * and smooth sub-frame cross-fade interpolation (`smoothBlend`) for slow-motion / `applyHitStop` scenes!
  */
 export function createFlipbookVFX(
   texture: THREE.Texture,
@@ -638,6 +646,8 @@ export function createFlipbookVFX(
     billboard?: boolean;
     additive?: boolean;
     tint?: THREE.ColorRepresentation;
+    hdrBoost?: number;
+    smoothBlend?: boolean;
   } = {}
 ): FlipbookVFXRig {
   const cols = Math.max(1, opts.cols ?? 4);
@@ -645,28 +655,81 @@ export function createFlipbookVFX(
   const total = Math.max(1, opts.totalFrames ?? cols * rows);
   const w = (opts.size ?? 3.2) * (opts.aspect ?? 1.0);
   const h = opts.size ?? 3.2;
+  const hdrBoost = opts.hdrBoost ?? 1.0;
 
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.wrapS = THREE.ClampToEdgeWrapping;
   texture.wrapT = THREE.ClampToEdgeWrapping;
-  texture.repeat.set(1 / cols, 1 / rows);
 
   const geo = new THREE.PlaneGeometry(w, h);
-  const material = new THREE.MeshBasicMaterial({
-    map: texture,
-    color: opts.tint ?? "#ffffff",
-    transparent: true,
-    depthWrite: false,
-    alphaTest: 0.04,
-    blending: opts.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-    side: THREE.DoubleSide,
-  });
+  let material: THREE.ShaderMaterial | THREE.MeshBasicMaterial;
+
+  if (opts.smoothBlend) {
+    material = new THREE.ShaderMaterial({
+      uniforms: {
+        uMap: { value: texture },
+        uTint: { value: new THREE.Color(opts.tint ?? "#ffffff").multiplyScalar(hdrBoost) },
+        uOpacity: { value: 1.0 },
+        uOffsetA: { value: new THREE.Vector2(0, (rows - 1) / rows) },
+        uOffsetB: { value: new THREE.Vector2(0, (rows - 1) / rows) },
+        uScale: { value: new THREE.Vector2(1 / cols, 1 / rows) },
+        uMix: { value: 0.0 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D uMap;
+        uniform vec3 uTint;
+        uniform float uOpacity;
+        uniform vec2 uOffsetA;
+        uniform vec2 uOffsetB;
+        uniform vec2 uScale;
+        uniform float uMix;
+        varying vec2 vUv;
+        void main() {
+          vec4 a = texture2D(uMap, vUv * uScale + uOffsetA);
+          vec4 b = texture2D(uMap, vUv * uScale + uOffsetB);
+          vec4 c = mix(a, b, uMix);
+          if (c.a < 0.03) discard;
+          gl_FragColor = vec4(c.rgb * uTint, c.a * uOpacity);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: opts.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+  } else {
+    texture.repeat.set(1 / cols, 1 / rows);
+    material = new THREE.MeshBasicMaterial({
+      map: texture,
+      color: new THREE.Color(opts.tint ?? "#ffffff").multiplyScalar(hdrBoost),
+      transparent: true,
+      depthWrite: false,
+      alphaTest: 0.04,
+      blending: opts.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+      side: THREE.DoubleSide,
+      toneMapped: hdrBoost <= 1.01,
+    });
+  }
 
   const mesh = new THREE.Mesh(geo, material);
   mesh.frustumCulled = false;
   setNoInkTree(mesh);
+
+  const cellOffset = (idx: number): [number, number] => {
+    const c = idx % cols;
+    const r = Math.floor(idx / cols);
+    return [c / cols, (rows - 1 - r) / rows];
+  };
 
   return {
     mesh,
@@ -677,12 +740,24 @@ export function createFlipbookVFX(
         mesh.visible = false;
         return;
       }
-      const idx = Math.min(total - 1, Math.max(0, Math.floor(p * total)));
-      const c = idx % cols;
-      const r = Math.floor(idx / cols);
-      // Top-left cell (r=0) maps to Three.js UV bottom-up `v = (rows - 1 - r) / rows`!
-      texture.offset.set(c / cols, (rows - 1 - r) / rows);
-      material.opacity = THREE.MathUtils.clamp(opacity, 0, 1);
+      const fIdx = p * total;
+      const idxA = Math.min(total - 1, Math.max(0, Math.floor(fIdx)));
+      const idxB = loop ? (idxA + 1) % total : Math.min(total - 1, idxA + 1);
+      const op = THREE.MathUtils.clamp(opacity, 0, 1);
+
+      if (opts.smoothBlend && material instanceof THREE.ShaderMaterial) {
+        const [ax, ay] = cellOffset(idxA);
+        const [bx, by] = cellOffset(idxB);
+        material.uniforms.uOffsetA.value.set(ax, ay);
+        material.uniforms.uOffsetB.value.set(bx, by);
+        material.uniforms.uMix.value = fIdx - Math.floor(fIdx);
+        material.uniforms.uOpacity.value = op;
+      } else {
+        const [ax, ay] = cellOffset(idxA);
+        texture.offset.set(ax, ay);
+        (material as THREE.MeshBasicMaterial).opacity = op;
+      }
+
       mesh.visible = true;
       if ((opts.billboard ?? true) && cam) {
         mesh.quaternion.copy(cam.quaternion);
@@ -691,6 +766,567 @@ export function createFlipbookVFX(
     dispose() {
       geo.dispose();
       material.dispose();
+    },
+  };
+}
+
+// =========================================================================
+// ENGINE 1 TOP-0.1% PROCEDURAL 3D GLSL VFX RIGS (ZERO BLENDER REQUIRED!)
+// Vertex-Displaced Cel Fireballs, Energy Beams + Helical Coils, Barrier Shells, Ground Cracks
+// =========================================================================
+
+export type VertexExplosionRig = {
+  mesh: THREE.Mesh;
+  material: THREE.ShaderMaterial;
+  /** Drive normalized explosion life `progress` in `[0..1]` (`0.0..0.22` burst expand, `0.22..0.7` churn, `0.7..1.0` noise erosion dissolve). */
+  update: (progress: number, time?: number, opacity?: number, scale?: number) => void;
+  dispose: () => void;
+};
+
+/**
+ * Pure 3D Vertex-Displaced Billowing Cel Explosion & Smoke Plume (`createVertexExplosionRig`):
+ * Deforms a high-detail icosphere dynamically in GLSL with 3D FBM displacement and shades it with
+ * razor-crisp anime color ramp bands, white-hot inner fissure crevices, dark ink Fresnel contour,
+ * and choppy noise erosion dissolution — 100% pure code, camera-angle invariant!
+ */
+export function createVertexExplosionRig(opts: {
+  radius?: number;
+  detail?: number;
+  displaceAmp?: number;
+  noiseScale?: number;
+  riseSpeed?: number;
+  colorCore?: THREE.ColorRepresentation;
+  colorMid?: THREE.ColorRepresentation;
+  colorOuter?: THREE.ColorRepresentation;
+  inkColor?: THREE.ColorRepresentation;
+  hdrBoost?: number;
+} = {}): VertexExplosionRig {
+  const baseR = opts.radius ?? 1.0;
+  const segsU = Math.max(24, (opts.detail ?? 4) * 12);
+  const segsV = Math.max(18, (opts.detail ?? 4) * 9);
+  const geo = new THREE.SphereGeometry(baseR, segsU, segsV);
+  const hdr = opts.hdrBoost ?? 1.48;
+
+  const vert = /* glsl */ `
+    uniform float uTime;
+    uniform float uProgress;
+    uniform float uDispAmp;
+    uniform float uNoiseScale;
+    uniform float uRiseSpeed;
+    varying vec3 vNormal;
+    varying vec3 vViewDir;
+    varying vec3 vWorldPos;
+    varying float vDisp;
+    varying vec3 vLocalPos;
+    ${NOISE_GLSL}
+    float evalPuff(vec3 dir) {
+      vec3 sp = dir * uNoiseScale + vec3(0.0, -uTime * uRiseSpeed, uTime * 0.45);
+      float n1 = fbm3(sp);
+      float n2 = vnoise(sp * 2.25 + vec3(7.3, -uTime * uRiseSpeed * 1.4, 3.1));
+      return pow(clamp(n1 * 0.72 + n2 * 0.28, 0.0, 1.0), 1.25);
+    }
+    void main() {
+      vec3 dir = normalize(position);
+      float env = 0.45 + 0.85 * sin(clamp(uProgress, 0.0, 1.0) * 1.5708);
+      float puff = evalPuff(dir);
+      float disp = (puff - 0.30) * uDispAmp * env;
+      vec3 displaced = position + dir * disp;
+
+      // Finite-difference displaced surface normal so cauliflower lobes self-shade with razor anime cel bands!
+      vec3 tA = normalize(abs(dir.y) < 0.9 ? cross(dir, vec3(0.0, 1.0, 0.0)) : cross(dir, vec3(1.0, 0.0, 0.0)));
+      vec3 tB = cross(dir, tA);
+      float eps = 0.06;
+      vec3 pA = normalize(dir + tA * eps) * (${baseR.toFixed(4)} + (evalPuff(normalize(dir + tA * eps)) - 0.30) * uDispAmp * env);
+      vec3 pB = normalize(dir + tB * eps) * (${baseR.toFixed(4)} + (evalPuff(normalize(dir + tB * eps)) - 0.30) * uDispAmp * env);
+      vec3 pN = normalize(cross(pA - displaced, pB - displaced));
+      if (dot(pN, dir) < 0.0) pN = -pN;
+
+      vDisp = puff;
+      vLocalPos = displaced;
+      vec4 wp = modelMatrix * vec4(displaced, 1.0);
+      vWorldPos = wp.xyz;
+      vNormal = normalize(mat3(modelMatrix) * normalize(mix(dir, pN, 0.82)));
+      vViewDir = normalize(cameraPosition - wp.xyz);
+      gl_Position = projectionMatrix * viewMatrix * wp;
+    }
+  `;
+
+  const frag = /* glsl */ `
+    uniform float uTime;
+    uniform float uIntensity;
+    uniform float uProgress;
+    uniform vec3 uColorCore;
+    uniform vec3 uColorMid;
+    uniform vec3 uColorOuter;
+    uniform vec3 uInkColor;
+    uniform float uHdrBoost;
+    varying vec3 vNormal;
+    varying vec3 vViewDir;
+    varying vec3 vWorldPos;
+    varying float vDisp;
+    varying vec3 vLocalPos;
+    ${NOISE_GLSL}
+    void main() {
+      vec3 N = normalize(vNormal);
+      vec3 V = normalize(vViewDir);
+      vec3 L = normalize(vec3(0.45, 0.82, 0.35));
+
+      float ndv = clamp(abs(dot(N, V)), 0.0, 1.0);
+      float ndl = dot(N, L) * 0.5 + 0.5;
+      float finNoise = fbm3(vLocalPos * 3.8 + vec3(0.0, -uTime * 1.4, uTime * 0.5));
+
+      // Dissolve threshold sweeps across plume during tail frames -> churning cel smoke rings!
+      float dissolve = smoothstep(0.36, 0.98, uProgress);
+      float cut = (vDisp * 0.65 + finNoise * 0.45) - dissolve * 0.92;
+      float alphaMask = smoothstep(0.02, 0.045, cut);
+      if (alphaMask < 0.04) discard;
+
+      // Balanced 3-band anime fire/smoke cel ramp (keeps rich orange/plum shadows instead of blowing solid white!)
+      float heat = clamp(ndl * 0.54 + vDisp * 0.42 + (1.0 - uProgress) * 0.14 - dissolve * 0.55, 0.0, 1.05);
+      // Crisp cel outer silhouette ink + subtle internal lobe crevice ink lines!
+      float fresInk = smoothstep(0.30, 0.21, ndv);
+      float lobeCrease = smoothstep(0.055, 0.015, abs(vDisp - 0.36)) * 0.68;
+      float erodInk = smoothstep(0.10, 0.04, cut) * smoothstep(0.02, 0.05, cut);
+      float inkMask = clamp(max(fresInk, max(erodInk, lobeCrease)), 0.0, 1.0);
+
+      vec3 col = uColorOuter;
+      col = mix(col, uColorMid, smoothstep(0.42, 0.45, heat));
+      col = mix(col, uColorCore * uHdrBoost, smoothstep(0.74, 0.77, heat));
+      col = mix(col, uInkColor, inkMask);
+
+      gl_FragColor = vec4(col, alphaMask * uIntensity);
+    }
+  `;
+
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uIntensity: { value: 1 },
+      uProgress: { value: 0.25 },
+      uDispAmp: { value: opts.displaceAmp ?? 0.46 },
+      uNoiseScale: { value: opts.noiseScale ?? 2.3 },
+      uRiseSpeed: { value: opts.riseSpeed ?? 1.6 },
+      uColorCore: { value: new THREE.Color(opts.colorCore ?? "#fff6d6") },
+      uColorMid: { value: new THREE.Color(opts.colorMid ?? "#ff6e24") },
+      uColorOuter: { value: new THREE.Color(opts.colorOuter ?? "#4a1b38") },
+      uInkColor: { value: new THREE.Color(opts.inkColor ?? "#0f0718") },
+      uHdrBoost: { value: hdr },
+    },
+    vertexShader: vert,
+    fragmentShader: frag,
+    transparent: true,
+    depthWrite: true,
+    side: THREE.FrontSide,
+    toneMapped: false,
+  });
+
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.frustumCulled = false;
+  setNoInkTree(mesh);
+
+  return {
+    mesh,
+    material,
+    update(progress: number, time = 0, opacity = 1.0, scale = 1.0) {
+      const p = THREE.MathUtils.clamp(progress, 0, 1);
+      if (p <= 0.002 || p >= 0.998 || opacity <= 0.01) {
+        mesh.visible = false;
+        return;
+      }
+      // Snappy sakuga expansion curve: fast punch-out over first 18%, sustained churn afterward!
+      const expCurve = p < 0.18 ? Math.sin((p / 0.18) * (Math.PI * 0.5)) : 1.0 + (p - 0.18) * 0.42;
+      mesh.scale.setScalar(scale * expCurve);
+      material.uniforms.uProgress.value = p;
+      material.uniforms.uTime.value = time;
+      material.uniforms.uIntensity.value = opacity;
+      mesh.visible = true;
+    },
+    dispose() {
+      geo.dispose();
+      material.dispose();
+    },
+  };
+}
+
+export type EnergyBeamRig = {
+  group: THREE.Group;
+  coreMesh: THREE.Mesh;
+  sheathMesh: THREE.Mesh;
+  muzzleRing: THREE.Mesh;
+  /** Drive beam extension `lengthProgress` in `[0..1]`, `intensity` in `[0..1]`, and scrolling `time` in seconds. Beam fires along `+Z`. */
+  update: (lengthProgress: number, intensity?: number, time?: number) => void;
+  dispose: () => void;
+};
+
+/**
+ * Pure 3D Anime Beam / Laser / Energy Cannon Rig (`createEnergyBeamRig`):
+ * Combines a blinding white-hot HDR core cylinder, scrolling FBM cel-eroded outer plasma sheath,
+ * dual opposite-wound helical orbiting ribbons, and an expanding muzzle shock torus firing along `+Z`!
+ */
+export function createEnergyBeamRig(opts: {
+  length?: number;
+  radius?: number;
+  colorCore?: THREE.ColorRepresentation;
+  colorMid?: THREE.ColorRepresentation;
+  colorOuter?: THREE.ColorRepresentation;
+  inkColor?: THREE.ColorRepresentation;
+  hdrBoost?: number;
+} = {}): EnergyBeamRig {
+  const maxLen = opts.length ?? 14.0;
+  const baseR = opts.radius ?? 0.42;
+  const hdr = opts.hdrBoost ?? 1.75;
+
+  const group = new THREE.Group();
+  const geos: THREE.BufferGeometry[] = [];
+  const mats: THREE.Material[] = [];
+
+  // 1. Inner HDR Core Cylinder (centered along +Z from 0 -> maxLen)
+  const coreGeo = new THREE.CylinderGeometry(baseR * 0.38, baseR * 0.30, maxLen, 16, 1, true);
+  coreGeo.rotateX(Math.PI * 0.5);
+  coreGeo.translate(0, 0, maxLen * 0.5);
+  geos.push(coreGeo);
+  const coreMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(opts.colorCore ?? "#ffffff").multiplyScalar(hdr),
+    transparent: true,
+    opacity: 1,
+    toneMapped: false,
+    side: THREE.DoubleSide,
+  });
+  mats.push(coreMat);
+  const coreMesh = new THREE.Mesh(coreGeo, coreMat);
+
+  // 2. Outer Scrolling Cel-Eroded Plasma Sheath (saturated chroma + ink edges framing the hot white core!)
+  const sheathGeo = new THREE.CylinderGeometry(baseR * 1.12, baseR * 0.72, maxLen, 24, 8, true);
+  sheathGeo.rotateX(Math.PI * 0.5);
+  sheathGeo.translate(0, 0, maxLen * 0.5);
+  geos.push(sheathGeo);
+  const sheathMat = createCustomVFXMat({
+    colorA: opts.colorMid ?? "#22b8ff",
+    colorB: opts.colorOuter ?? "#12308a",
+    additive: false,
+    doubleSide: true,
+    extraUniforms: {
+      uInkColor: { value: new THREE.Color(opts.inkColor ?? "#0b0618") },
+      uCoreTint: { value: new THREE.Color(opts.colorCore ?? "#ffffff") },
+    },
+    fragmentBody: /* glsl */ `
+      // Rapid directional energy streaks rushing along beam length (vUv.y)
+      float streak = fbm3(vec3(vUv.x * 8.0, vUv.y * 10.0 - uTime * 9.5, uTime * 2.0));
+      float ndv = abs(dot(normalize(vNormal), normalize(vViewDir)));
+      float energy = streak * 0.68 + ndv * 0.38;
+      float alpha = smoothstep(0.28, 0.34, energy) * smoothstep(0.0, 0.08, vUv.y) * smoothstep(1.0, 0.90, vUv.y);
+      if (alpha < 0.04) discard;
+      float rimInk = smoothstep(0.39, 0.28, energy);
+      float hot = smoothstep(0.76, 0.82, energy);
+      vec3 col = mix(uColorB, uColorA, smoothstep(0.45, 0.50, energy));
+      col = mix(col, uCoreTint * 1.25, hot);
+      col = mix(col, uInkColor, rimInk * 0.88);
+      gl_FragColor = vec4(col, alpha * uIntensity * 0.88);
+    `,
+  });
+  mats.push(sheathMat);
+  const sheathMesh = new THREE.Mesh(sheathGeo, sheathMat);
+
+  // 3. Dual Helical Orbiting Energy Ribbons
+  const spiralMats: THREE.ShaderMaterial[] = [];
+  const spiralGroup = new THREE.Group();
+  for (let s = 0; s < 2; s++) {
+    const pts: THREE.Vector3[] = [];
+    const nPts = 44;
+    for (let i = 0; i <= nPts; i++) {
+      const t = i / nPts;
+      const ang = t * Math.PI * 10 + s * Math.PI;
+      const rr = baseR * (0.95 + 0.42 * Math.sin(t * Math.PI));
+      pts.push(new THREE.Vector3(Math.cos(ang) * rr, Math.sin(ang) * rr, t * maxLen));
+    }
+    const tubeGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 48, baseR * 0.13, 6, false);
+    geos.push(tubeGeo);
+    const sMat = createToonVFXMat({
+      colorCore: opts.colorCore ?? "#ffffff",
+      colorMid: opts.colorMid ?? "#42dcff",
+      colorOuter: opts.colorOuter ?? "#143898",
+      inkColor: opts.inkColor ?? "#0b0618",
+      scrollSpeed: [3.2, 0.5],
+      noiseScale: 5.5,
+    });
+    sMat.uniforms.uProgress.value = 0.5;
+    mats.push(sMat);
+    spiralMats.push(sMat);
+    spiralGroup.add(new THREE.Mesh(tubeGeo, sMat));
+  }
+
+  // 4. Muzzle Shock Torus Flare
+  const ringGeo = new THREE.TorusGeometry(baseR * 1.45, baseR * 0.16, 10, 32);
+  geos.push(ringGeo);
+  const ringMat = createToonVFXMat({
+    colorCore: opts.colorCore ?? "#ffffff",
+    colorMid: opts.colorMid ?? "#5eeaff",
+    colorOuter: opts.colorOuter ?? "#1c54d4",
+    inkColor: opts.inkColor ?? "#0b0618",
+  });
+  ringMat.uniforms.uProgress.value = 0.5;
+  mats.push(ringMat);
+  const muzzleRing = new THREE.Mesh(ringGeo, ringMat);
+  muzzleRing.position.z = 0.15;
+
+  group.add(sheathMesh, coreMesh, spiralGroup, muzzleRing);
+  setNoInkTree(group);
+
+  return {
+    group,
+    coreMesh,
+    sheathMesh,
+    muzzleRing,
+    update(lengthProgress: number, intensity = 1.0, time = 0) {
+      const lp = THREE.MathUtils.clamp(lengthProgress, 0, 1);
+      const inten = THREE.MathUtils.clamp(intensity, 0, 1);
+      if (lp <= 0.005 || inten <= 0.01) {
+        group.visible = false;
+        return;
+      }
+      group.visible = true;
+      const pulse = 1.0 + 0.10 * Math.sin(time * 28.0);
+      coreMesh.scale.set(pulse * inten, pulse * inten, lp);
+      sheathMesh.scale.set(pulse * (0.85 + 0.25 * inten), pulse * (0.85 + 0.25 * inten), lp);
+      spiralGroup.scale.set(pulse, pulse, lp);
+      spiralGroup.rotation.z = time * 8.5;
+
+      coreMat.opacity = inten;
+      sheathMat.uniforms.uTime.value = time;
+      sheathMat.uniforms.uIntensity.value = inten;
+      for (const sm of spiralMats) {
+        sm.uniforms.uTime.value = time;
+        sm.uniforms.uIntensity.value = inten;
+        sm.uniforms.uProgress.value = 0.5;
+      }
+      muzzleRing.scale.setScalar((0.75 + 0.45 * pulse) * inten);
+      ringMat.uniforms.uTime.value = time;
+      ringMat.uniforms.uIntensity.value = inten;
+      ringMat.uniforms.uProgress.value = 0.5;
+    },
+    dispose() {
+      for (const g of geos) g.dispose();
+      for (const m of mats) m.dispose();
+    },
+  };
+}
+
+export type EnergyShellMesh = {
+  mesh: THREE.Mesh;
+  material: THREE.ShaderMaterial;
+  update: (time: number, opacity?: number, pulseScale?: number) => void;
+  dispose: () => void;
+};
+
+/**
+ * Pure 3D Stylized Energy Barrier / Domain Dome / Aura Shell (`createEnergyShellMesh`):
+ * Sheer translucent interior so characters stay 100% readable inside, with crisp scrolling cel energy veins,
+ * luminous Fresnel silhouette rim, ink outline edge, and floor intersection feather!
+ */
+export function createEnergyShellMesh(opts: {
+  shape?: "sphere" | "dome" | "cylinder";
+  radius?: number;
+  height?: number;
+  colorCore?: THREE.ColorRepresentation;
+  colorMid?: THREE.ColorRepresentation;
+  inkColor?: THREE.ColorRepresentation;
+  floorY?: number;
+  floorFeather?: number;
+  hdrBoost?: number;
+} = {}): EnergyShellMesh {
+  const r = opts.radius ?? 1.8;
+  const shape = opts.shape ?? "dome";
+  const h = opts.height ?? r * 2.2;
+  const geo =
+    shape === "sphere"
+      ? new THREE.SphereGeometry(r, 32, 24)
+      : shape === "cylinder"
+        ? new THREE.CylinderGeometry(r, r * 1.06, h, 36, 12, true)
+        : new THREE.SphereGeometry(r, 36, 20, 0, Math.PI * 2, 0, Math.PI * 0.52);
+
+  const hdr = opts.hdrBoost ?? 1.45;
+  const mat = createCustomVFXMat({
+    colorA: opts.colorMid ?? "#2e96ff",
+    colorB: opts.colorCore ?? "#ccf6ff",
+    additive: false,
+    doubleSide: false,
+    extraUniforms: {
+      uInkColor: { value: new THREE.Color(opts.inkColor ?? "#0d061c") },
+      uFloorY: { value: opts.floorY ?? -99.0 },
+      uFeather: { value: opts.floorFeather ?? 0.25 },
+      uHdr: { value: hdr },
+    },
+    fragmentBody: /* glsl */ `
+      vec3 N = normalize(vNormal);
+      vec3 V = normalize(vViewDir);
+      float ndv = abs(dot(N, V));
+      float fres = pow(1.0 - ndv, 2.2);
+
+      float nA = fbm3(vWorldPos * 1.8 + vec3(0.0, -uTime * 1.25, uTime * 0.5));
+      float nB = vnoise(vWorldPos * 4.4 + vec3(uTime * 0.9, uTime * 1.1, -uTime * 0.8));
+      // Narrow bright cel contour veins + crisp sheer shell fill
+      float contour = smoothstep(0.06, 0.02, abs(nA - 0.54)) * 0.85 + smoothstep(0.68, 0.72, nB) * 0.45;
+      float floorMask = uFloorY > -90.0 ? smoothstep(uFloorY, uFloorY + uFeather, vWorldPos.y) : 1.0;
+
+      float rimCore = smoothstep(0.45, 0.62, fres);
+      float outerInk = smoothstep(0.76, 0.88, fres);
+
+      vec3 col = mix(uColorA, uColorB * uHdr, clamp(contour * 0.8 + rimCore, 0.0, 1.0));
+      col = mix(col, uInkColor, outerInk * 0.92);
+      float alpha = clamp(0.07 + 0.36 * contour + 0.78 * fres, 0.0, 0.92) * floorMask * uIntensity;
+      if (alpha < 0.02) discard;
+      gl_FragColor = vec4(col, alpha);
+    `,
+  });
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  setNoInkTree(mesh);
+
+  return {
+    mesh,
+    material: mat,
+    update(time: number, opacity = 1.0, pulseScale = 1.0) {
+      mesh.visible = opacity > 0.01;
+      mesh.scale.setScalar(pulseScale);
+      mat.uniforms.uTime.value = time;
+      mat.uniforms.uIntensity.value = opacity;
+    },
+    dispose() {
+      geo.dispose();
+      mat.dispose();
+    },
+  };
+}
+
+export type ShockwaveDecalRig = {
+  group: THREE.Group;
+  crackMesh: THREE.Mesh;
+  ringMesh: THREE.Mesh;
+  /** Drive ground crater fissure reveal & expanding dust/energy shockwave (`progress` in `[0..1]`). */
+  update: (progress: number, opacity?: number, time?: number) => void;
+  dispose: () => void;
+};
+
+/**
+ * Pure Procedural Ground Impact Fracture Crack Decal + Expanding Cel Shock Ring (`createShockwaveDecalRig`):
+ * Combines a deterministic Canvas2D radial jagged fissure/scorch map with a toon-eroded ground ring on layer `NOINK`!
+ */
+export function createShockwaveDecalRig(opts: {
+  radius?: number;
+  ringRadius?: number;
+  crackColor?: THREE.ColorRepresentation;
+  scorchColor?: THREE.ColorRepresentation;
+  ringCoreColor?: THREE.ColorRepresentation;
+  ringOuterColor?: THREE.ColorRepresentation;
+  seed?: number;
+} = {}): ShockwaveDecalRig {
+  const crackR = opts.radius ?? 2.6;
+  const ringR = opts.ringRadius ?? crackR * 1.45;
+  const seed = opts.seed ?? 91;
+
+  const hDet = (i: number, k: number) => {
+    const s = Math.sin(seed * 93.1 + i * 17.7 + k * 51.3) * 43758.5453;
+    return s - Math.floor(s);
+  };
+
+  // Paint crisp radial ground crack & scorch starburst decal
+  const crackCol = new THREE.Color(opts.crackColor ?? "#0b0714");
+  const scorchCol = new THREE.Color(opts.scorchColor ?? "#261c33");
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 512;
+  const ctx = cv.getContext("2d")!;
+  const cx = 256, cy = 256;
+
+  const scorch = ctx.createRadialGradient(cx, cy, 8, cx, cy, 210);
+  scorch.addColorStop(0.0, `rgba(${Math.round(scorchCol.r * 255)},${Math.round(scorchCol.g * 255)},${Math.round(scorchCol.b * 255)},0.82)`);
+  scorch.addColorStop(0.45, `rgba(${Math.round(scorchCol.r * 255)},${Math.round(scorchCol.g * 255)},${Math.round(scorchCol.b * 255)},0.38)`);
+  scorch.addColorStop(1.0, "rgba(0,0,0,0)");
+  ctx.fillStyle = scorch;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Jagged radial ground fissures + secondary cross-fractures
+  const rayCount = 16;
+  ctx.strokeStyle = `#${crackCol.getHexString()}`;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "miter";
+  for (let i = 0; i < rayCount; i++) {
+    let ang = (i / rayCount) * Math.PI * 2 + (hDet(i, 1) - 0.5) * 0.25;
+    let r = 14 + hDet(i, 2) * 16;
+    const maxR = 135 + hDet(i, 3) * 105;
+    ctx.lineWidth = 4.5 + hDet(i, 4) * 3.5;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(ang) * r, cy + Math.sin(ang) * r);
+    const steps = 6;
+    for (let s = 1; s <= steps; s++) {
+      r += (maxR - 20) / steps;
+      ang += (hDet(i * 11 + s, 5) - 0.5) * 0.26;
+      ctx.lineWidth = Math.max(1.2, (1 - s / steps) * 5.2);
+      ctx.lineTo(cx + Math.cos(ang) * r, cy + Math.sin(ang) * r);
+    }
+    ctx.stroke();
+  }
+
+  const crackTex = new THREE.CanvasTexture(cv);
+  crackTex.colorSpace = THREE.SRGBColorSpace;
+
+  const group = new THREE.Group();
+  const crackGeo = new THREE.PlaneGeometry(crackR * 2, crackR * 2);
+  crackGeo.rotateX(-Math.PI * 0.5);
+  const crackMat = new THREE.MeshBasicMaterial({
+    map: crackTex,
+    transparent: true,
+    depthWrite: false,
+    opacity: 1,
+  });
+  const crackMesh = new THREE.Mesh(crackGeo, crackMat);
+  crackMesh.position.y = 0.014;
+
+  // Expanding toon dust/energy shock torus ring
+  const ringGeo = new THREE.RingGeometry(0.45, 1.0, 48, 2);
+  ringGeo.rotateX(-Math.PI * 0.5);
+  const ringMat = createToonVFXMat({
+    colorCore: opts.ringCoreColor ?? "#fff4df",
+    colorMid: opts.ringOuterColor ?? "#b6a8d0",
+    colorOuter: opts.scorchColor ?? "#3a2e52",
+    inkColor: opts.crackColor ?? "#0b0714",
+    noiseScale: 5.5,
+  });
+  const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+  ringMesh.position.y = 0.025;
+
+  group.add(crackMesh, ringMesh);
+  setNoInkTree(group);
+
+  return {
+    group,
+    crackMesh,
+    ringMesh,
+    update(progress: number, opacity = 1.0, time = 0) {
+      const p = THREE.MathUtils.clamp(progress, 0, 1);
+      if (p <= 0.002 || opacity <= 0.01) {
+        group.visible = false;
+        return;
+      }
+      group.visible = true;
+      // Cracks snap open over first 12% and linger on floor cleanly
+      const crackScale = Math.min(1.0, p / 0.12);
+      crackMesh.scale.setScalar(0.35 + 0.65 * crackScale);
+      crackMat.opacity = opacity * (1 - THREE.MathUtils.smoothstep(p, 0.78, 1.0));
+
+      // Ring expands exponentially and dissolves cleanly
+      const ringExpand = 0.18 + Math.pow(p, 0.55) * ringR;
+      ringMesh.scale.setScalar(ringExpand);
+      ringMat.uniforms.uProgress.value = THREE.MathUtils.clamp(p * 0.85 + 0.15, 0, 1);
+      ringMat.uniforms.uIntensity.value = opacity * (1 - THREE.MathUtils.smoothstep(p, 0.65, 1.0));
+      ringMat.uniforms.uTime.value = time;
+    },
+    dispose() {
+      crackGeo.dispose();
+      crackMat.dispose();
+      crackTex.dispose();
+      ringGeo.dispose();
+      ringMat.dispose();
     },
   };
 }
