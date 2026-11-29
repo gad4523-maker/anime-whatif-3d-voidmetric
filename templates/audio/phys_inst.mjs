@@ -143,8 +143,6 @@ export function renderParametricScore(cfg, durS) {
 
   const tHook = Math.min(durS * 0.24, Number(acts.hook_end_s ?? durS * 0.16));
   const tEsc = Math.min(durS * 0.66, Number(acts.escalation_end_s ?? durS * 0.50));
-  const tSilA = Number(acts.twist_silence_start_s ?? tEsc);
-  const tSilB = Number(acts.twist_silence_end_s ?? Math.min(durS - 4.0, tSilA + 2.0));
   const tClimax = Math.min(durS - 2.0, Number(acts.climax_end_s ?? durS * 0.86));
 
   const step = (60 / bpm) / 2; // eighth note
@@ -194,15 +192,15 @@ export function renderParametricScore(cfg, durS) {
   }
 
   // Act 3: Post-twist deep tension bowed ensemble + accelerating taiko/bass pulse
-  if (tClimax - tSilB > 0.5) {
+  if (tClimax - tEsc > 0.5) {
     out.addStereo(
-      bowedEnsemble(rng, [deg(loNotes, 0), deg(loNotes, 4), deg(hiNotes, 0), deg(hiNotes, 2)], tClimax - tSilB, { cutoff: cutoff * 0.58, voices: 4 }),
-      { at: tSilB, g: 0.38 }
+      bowedEnsemble(rng, [deg(loNotes, 0), deg(loNotes, 4), deg(hiNotes, 0), deg(hiNotes, 2)], tClimax - tEsc, { cutoff: cutoff * 0.58, voices: 4 }),
+      { at: tEsc, g: 0.38 }
     );
-    for (let t = tSilB + 0.06, k = 0; t < tClimax; t += step, k++) {
+    for (let t = tEsc + 0.06, k = 0; t < tClimax; t += step, k++) {
       const f = deg(loNotes, k % 4 === 0 ? 0 : 4);
       out.addMono(pluckString(rng, f, 0.26, { damp: 0.99, bright: 640, drive: 1.8 }), { at: t, g: k % 2 === 0 ? 0.24 : 0.13 });
-      if (useDrums && t > (tSilB + tClimax) * 0.42 && k % 2 === 0) {
+      if (useDrums && t > (tEsc + tClimax) * 0.42 && k % 2 === 0) {
         out.addMono(modalKick(rng, { taiko: true, dur: 0.32 }), { at: t, g: 0.34 });
       }
     }
@@ -212,20 +210,5 @@ export function renderParametricScore(cfg, durS) {
   const rem = Math.max(0.5, durS - tClimax);
   out.addStereo(bowedEnsemble(rng, [deg(loNotes, 0), deg(hiNotes, 4)], rem, { cutoff: 760, voices: 3 }), { at: tClimax, g: 0.24 });
 
-  // Clean micro-silence cut across the mid-video twist question (when configured)
-  const aCut = Math.max(0, Math.round(tSilA * SR));
-  const bCut = Math.min(n, Math.round(tSilB * SR));
-  const fadeN = ns(0.04);
-  if (bCut > aCut + fadeN * 2) {
-    for (let i = Math.max(0, aCut - fadeN); i < aCut; i++) {
-      const g = 1 - (i - Math.max(0, aCut - fadeN)) / fadeN;
-      out.l[i] *= g; out.r[i] *= g;
-    }
-    for (let i = aCut; i < bCut; i++) { out.l[i] = 0; out.r[i] = 0; }
-    for (let i = bCut; i < Math.min(n, bCut + fadeN); i++) {
-      const g = (i - bCut) / fadeN;
-      out.l[i] *= g; out.r[i] *= g;
-    }
-  }
   return out;
 }

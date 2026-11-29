@@ -56,6 +56,11 @@ Use `E01`-style IDs. Write the governing canon rule, the added real-world assump
 ## 6. Adversarial Lore Audit
 
 - **Auditor and date:** [Independent pass]
+- **Independent reviewer and date:** [Second reviewer]
 - **Status:** PENDING
 - **Counterevidence checked:** [Conflicting continuity, exceptions, translation ambiguity, outlier feat, spoiler cutoff]
 - **Line-by-line findings:** [Corrections, source disagreements, and claim IDs rechecked]
+
+| Claim ID | Primary evidence reopened | Counterevidence and spoiler finding | Verdict |
+|---|---|---|---|
+| [C01] | [Exact locator checked in the assigned continuity] | [What the source does and does not establish, plus spoiler decision] | PENDING |

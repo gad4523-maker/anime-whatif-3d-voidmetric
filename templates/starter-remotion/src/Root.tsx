@@ -37,6 +37,7 @@ export const RemotionRoot: React.FC = () => {
       <Composition
         id="EpisodeShort1080"
         component={EpisodeShort}
+        calculateMetadata={({ props }) => ({ props: { ...props, episodeSlug: "{{EPISODE_SLUG}}" } })}
         durationInFrames={EPISODE_FRAMES}
         fps={30}
         width={1080}
@@ -45,6 +46,7 @@ export const RemotionRoot: React.FC = () => {
       <Composition
         id="EpisodeShort2K"
         component={EpisodeShort}
+        calculateMetadata={({ props }) => ({ props: { ...props, episodeSlug: "{{EPISODE_SLUG}}" } })}
         durationInFrames={EPISODE_FRAMES}
         fps={30}
         width={1440}

@@ -3,17 +3,14 @@
 import * as THREE from "three";
 import { NOINK } from "../bridge/ink";
 import { blobMaterial } from "../bridge/cardshade";
-import { AnimeRig3D } from "./rig3d_core";
+import { AnimeRig3D, makeCanvasTex } from "./rig3d_core";
 import { buildMCRig3D } from "./rig3d_mc";
 import { buildGuestRig3D } from "./rig3d_guest";
 import { EPISODE_POWER_COLOR } from "./story";
 
 const CARD_GEO = new THREE.PlaneGeometry(1, 1);
 
-const contactBlobTex = (() => {
-  const c = document.createElement("canvas");
-  c.width = c.height = 128;
-  const g = c.getContext("2d")!;
+const contactBlobTex = makeCanvasTex(128, 128, (g) => {
   g.fillStyle = "#ffffff";
   g.fillRect(0, 0, 128, 128);
   const gr = g.createRadialGradient(64, 64, 8, 64, 64, 58);
@@ -22,12 +19,9 @@ const contactBlobTex = (() => {
   gr.addColorStop(1, "rgba(255, 255, 255, 0.0)");
   g.fillStyle = gr;
   g.fillRect(0, 0, 128, 128);
-  const t = new THREE.CanvasTexture(c);
-  t.generateMipmaps = false;
-  t.minFilter = THREE.LinearFilter;
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-})();
+});
+contactBlobTex.generateMipmaps = false;
+contactBlobTex.minFilter = THREE.LinearFilter;
 
 function makeActorBlob(parent: THREE.Object3D): THREE.Mesh {
   const m = new THREE.Mesh(CARD_GEO, blobMaterial(contactBlobTex));

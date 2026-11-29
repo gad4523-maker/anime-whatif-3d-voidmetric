@@ -2,15 +2,16 @@
 // Voidmetric v4.1 Zero-Dependency Node.js Studio Re-Recording Mixer & Physical Audio Engine
 // Usage: node audio_studio.mjs [--cues audio_cues.json] [--events events.json] [--out mix.wav]
 // Features:
-//   - Keeps narrator `voice/voice.wav` 100% untouched while carving a 1.9-3.0 kHz clarity pocket out of music & SFX
+//   - Conditions a copy of the narrator and carves a 1.9–3.0 kHz clarity pocket out of music and SFX
 //   - Synthesizes bespoke physical SFX (`phys_sfx.mjs`) + custom uploaded WAV SFX (`sfx_files`)
 //   - Places SFX acoustically inside each scene via parametric synthetic Room IR convolution (`createSpaceIR`)
 //   - Auto-ingests picture-locked events from `events.json` (extracted from `story.ts` via `whatif_cli.py extract-events`)
 //   - Bark-band perceptual stand-out check lifts masked hits so key impacts never vanish under music
 //   - Pre-impact silence / draw-down ramps (`rises`) + <170 Hz punch ducking + transient-preserving de-harshing
-//   - Bus glue compression + lookahead true-peak limiter + iterative ITU-R BS.1770-4 LUFS master (-14.5 LUFS, <= -1.1 dBTP)
+//   - Bus glue, lookahead limiting and BS.1770-4 mastering with WAV headroom for AAC
 import fs from "node:fs";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import {
   SR, ns, clamp, smooth01, dbToLin, linToDb, StereoBuf, mixInto,
@@ -123,20 +124,19 @@ function applyGainEnvelope(buf, iA, iB, fadeOutN, fadeInN, floorLin) {
   }
 }
 
-function applyTwistSilences(music, sfxBed, silences) {
-  if (!silences.length) return;
+function applyTwistSilences(music, sfxBeds, silences) {
   for (const s of silences) {
     const iA = Math.max(0, Math.round(s.start_s * SR));
-    // Release right before end_s so climax hits at end_s land cleanly with full force
-    const iB = Math.min(music.n, Math.round((s.end_s - 0.012) * SR));
-    if (iB <= iA) continue;
+    const end = Math.min(music.n, Math.round(s.end_s * SR));
+    if (end <= iA) continue;
     const fOut = Math.max(48, Math.round(s.fade_out_s * SR));
-    const fIn = Math.max(32, Math.round(s.fade_in_s * SR));
+    const fIn = Math.min(end - iA, Math.max(32, Math.round(s.fade_in_s * SR)));
+    const iB = end - fIn;
     const floorM = s.depth_db <= -65 ? 0 : dbToLin(s.depth_db);
     applyGainEnvelope(music, iA, iB, fOut, fIn, floorM);
-    if (sfxBed && s.duck_sfx_db < -0.5) {
+    if (s.duck_sfx_db < -0.5) {
       const floorS = dbToLin(s.duck_sfx_db);
-      applyGainEnvelope(sfxBed, iA, iB, fOut, Math.max(24, Math.round(0.015 * SR)), floorS);
+      for (const bed of sfxBeds) applyGainEnvelope(bed, iA, iB, fOut, fIn, floorS);
     }
   }
 }
@@ -324,7 +324,14 @@ function buildSpeechDuckCurve(words, n) {
 
 function main() {
   const cfg = fs.existsSync(CUES_JSON) ? JSON.parse(fs.readFileSync(CUES_JSON, "utf-8")) : {};
-  const words = fs.existsSync(WORDS_JSON) ? (JSON.parse(fs.readFileSync(WORDS_JSON, "utf-8")).words ?? []) : [];
+  const aligned = fs.existsSync(WORDS_JSON) ? JSON.parse(fs.readFileSync(WORDS_JSON, "utf-8")) : [];
+  const words = (Array.isArray(aligned) ? aligned : aligned.words ?? []).map((word) => ({
+    start: Number(word.start ?? word.s), end: Number(word.end ?? word.e),
+  }));
+  if (words.some(({ start, end }, i) => !Number.isFinite(start) || !Number.isFinite(end)
+      || start < 0 || end < start || (i > 0 && start < words[i - 1].start))) {
+    throw new Error("Aligned words contain invalid or unordered timing");
+  }
   const picEvents = fs.existsSync(EVENTS_JSON) ? (JSON.parse(fs.readFileSync(EVENTS_JSON, "utf-8")).events ?? []) : [];
   const fps = Number(cfg.fps ?? 30);
 
@@ -340,14 +347,21 @@ function main() {
   const voice = new StereoBuf(n);
   if (rawVoice) voice.addStereo(rawVoice, { at: 0, g: 1.0 });
   const voiceUntouched = cfg.voice_untouched === true || cfg.voice_conditioning === false;
+  let voiceCrestGr = 0;
   if (hasVoice && !voiceUntouched) {
     const vc = typeof cfg.voice_conditioning === "object" && cfg.voice_conditioning ? cfg.voice_conditioning : {};
     conditionVoice(voice, {
       hpfHz: Number(vc.hpfHz ?? 68),
       deEssDb: Number(vc.deEssDb ?? 2.4),
-      softKneeDb: Number(vc.softKneeDb ?? -4.0),
-      ceilDb: Number(vc.ceilDb ?? -2.2),
+      softKneeDb: Number(vc.softKneeDb ?? -9.0),
+      ceilDb: Number(vc.ceilDb ?? -5.5),
     });
+    const loudness = measureLUFS(voice);
+    if (loudness > -65) {
+      const crestDb = Number(vc.crestDb ?? 12.25);
+      if (!Number.isFinite(crestDb) || crestDb <= 0) throw new Error("voice_conditioning.crestDb must be positive");
+      voiceCrestGr = -lookaheadLimit(voice, { ceilDb: loudness + crestDb, lookSec: 0.004, relSec: 0.025 });
+    }
   }
 
   // 1. Music stem: custom WAV (with boundary smoothing) if supplied, else procedural physical-instrument score!
@@ -515,12 +529,13 @@ function main() {
     applyImpactDucks(sfxAmb, heroDucks, 1.15, true);
     applyImpactDucks(sfxHits, heroDucks, 0.8, false);
   }
+  // 4. Active-block SFX Leveling, Dual-Band Voice Clarity Carving, Twist Silence & Pre-Impact Rises
+  const silences = collectSilences(cfg.acts ?? {}, durS);
+  applyTwistSilences(music, [sfxAmb, sfxHits], silences);
   const sfx = new StereoBuf(n);
   sfx.addStereo(sfxAmb);
   sfx.addStereo(sfxHits);
   sfx.addStereo(sfxHero);
-
-  // 4. Active-block SFX Leveling, Dual-Band Voice Clarity Carving, Twist Silence & Pre-Impact Rises
   const sActLufs = measureActiveLUFS(sfx, -44);
   if (sActLufs > -60) {
     const sfxOffset = Number(cfg.sfx_offset_db ?? -8.0);
@@ -542,10 +557,6 @@ function main() {
   applyImpactDucks(music, ducks, 1.0, true);
   applyPreImpactRises(music, sfx, rises, fps);
 
-  // Explicit twist silence drops enforced identically on AI `music_wav` AND procedural score!
-  const silences = collectSilences(cfg.acts ?? {}, durS);
-  applyTwistSilences(music, sfx, silences);
-
   // 5. Master Bus Sum, Subsonic HPF, Glue Compression & Iterative BS.1770-4 LUFS Mastering
   const master = new StereoBuf(n);
   master.addStereo(voice);
@@ -555,7 +566,7 @@ function main() {
   hp(master.r, 26);
 
   const targetLufs = Number(cfg.target_lufs ?? -14.5);
-  const ceilDb = Number(cfg.true_peak_db ?? -1.1);
+  const ceilDb = Math.min(-1.55, Number(cfg.true_peak_db ?? -1.55));
   const preLufs = measureLUFS(master);
   const preGain = preLufs > -65 ? dbToLin(targetLufs - preLufs) : 1.0;
   master.gain(preGain);
@@ -591,6 +602,14 @@ function main() {
 
   const finalLufs = measureLUFS(master);
   const finalTp = measureTruePeakDb(master);
+  fs.writeFileSync(path.join(path.dirname(OUT_MIX), "mastering.json"), JSON.stringify({
+    schema_version: 1, lufs: finalLufs, true_peak_estimate_dbtp: finalTp,
+    mix_sha256: createHash("sha256").update(fs.readFileSync(OUT_MIX)).digest("hex"),
+    voice_sha256: hasVoice ? createHash("sha256").update(fs.readFileSync(VOICE_WAV)).digest("hex") : null,
+    words_sha256: fs.existsSync(WORDS_JSON) ? createHash("sha256").update(fs.readFileSync(WORDS_JSON)).digest("hex") : null,
+    limiter_peak_gr_db: -limWorst, glue_peak_gr_db: glueGr, voice_crest_peak_gr_db: voiceCrestGr,
+    duration_s: durS, has_voice: hasVoice,
+  }, null, 2) + "\n");
   const finalMusicLufs = measureLUFS(music.clone().gain(stemScale));
   const finalSfxAct = measureActiveLUFS(sfx.clone().gain(stemScale), -44);
   const finalVoiceLufs = hasVoice ? measureLUFS(voice.clone().gain(stemScale)) : -70;

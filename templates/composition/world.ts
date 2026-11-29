@@ -11,6 +11,7 @@ import * as story from "./story";
 import type { LightBlend } from "./lights";
 import { EpisodeCast } from "./cast";
 import { ANIME_LIGHT } from "./rig3d_core";
+import { readPlaybackState, readSceneFraming, type ReadSceneAsset, type SceneFraming } from "./scene_framing";
 
 const rad = (d: number) => (d * Math.PI) / 180;
 
@@ -146,7 +147,7 @@ export class EpisodeWorld {
   }
 
   update(shotId: number, f: number, cam: THREE.PerspectiveCamera, scene: THREE.Scene, presentationFrame = f) {
-    const C = camAt(shotId, f);
+    const C = camAt(shotId, f, presentationFrame);
     cam.position.set(...C.pos);
     cam.up.set(0, 1, 0);
     const look = new THREE.Vector3(...C.look);
@@ -164,4 +165,22 @@ export class EpisodeWorld {
     this.root.updateMatrixWorld(true);
     return look;
   }
+
+  framingBindings(_shotId: number, _f: number): SceneFraming {
+    // Bind visible render meshes and posed eye/contact nodes for each shot here.
+    return {targets: [], occluders: []};
+  }
+}
+
+export async function createSceneFramingSampler(aspect: number, _readAsset?: ReadSceneAsset) {
+  const camera = new THREE.PerspectiveCamera(40, aspect, 0.12, 1200);
+  const scene = new THREE.Scene();
+  // Load the same scene assets and share the pose/update implementation used by EpisodeShort.
+  const world = new EpisodeWorld();
+  scene.add(world.root);
+  return (id: number, actingFrame: number, presentationFrame: number, verifyPlayback = false) => {
+    world.update(id, actingFrame, camera, scene, presentationFrame);
+    const framing = readSceneFraming(camera, world.framingBindings(id, presentationFrame));
+    return verifyPlayback ? { ...framing, state: readPlaybackState(world.root) } : framing;
+  };
 }

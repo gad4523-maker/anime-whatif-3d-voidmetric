@@ -120,12 +120,12 @@ function whipAt(id: number, f: number): [number, number] {
   const a = active(f - 0.25) ? f - 0.25 : f;
   const b = active(f + 0.25) ? f + 0.25 : f;
   const from = animationAt(a), to = animationAt(b);
-  if (from === to || controls.cameraCutBetween?.(id, from, to)) return [0, 0];
+  if (a === b || controls.cameraCutBetween?.(id, from, to)) return [0, 0];
   // A one-sided sample keeps a 15 Hz impulse or a hard cut from smearing a different shot.
-  return computeWhipVelUV(camAt(id, from), camAt(id, to), 9 / 16, b - a);
+  return computeWhipVelUV(camAt(id, from, a), camAt(id, to, b), 9 / 16, b - a);
 }
 
-const Inner: React.FC<{ id: number; frame: number }> = ({ id, frame: f }) => {
+const Inner: React.FC<{ id: number; frame: number; msaa: number; preEffects: boolean }> = ({ id, frame: f, msaa, preEffects }) => {
   const { camera, scene } = useThree();
   const world = useMemo(() => new EpisodeWorld(), []);
 
@@ -191,7 +191,7 @@ const Inner: React.FC<{ id: number; frame: number }> = ({ id, frame: f }) => {
     fx.kuwahara.strength = kuw.strength;
     fx.kuwahara.radius = kuw.radius;
     fx.optics.seed = f;
-    fx.optics.setShockwave(shockwaveAt(f));
+    fx.optics.setShockwave(preEffects ? null : shockwaveAt(f));
   });
 
   const passes = useMemo(
@@ -214,12 +214,13 @@ const Inner: React.FC<{ id: number; frame: number }> = ({ id, frame: f }) => {
   return (
     <>
       <primitive object={world.root} dispose={null} />
-      <EffectComposer multisampling={EFFECT_MSAA}>{passes}</EffectComposer>
+      <EffectComposer multisampling={msaa} frameBufferType={THREE.HalfFloatType}>{passes}</EffectComposer>
     </>
   );
 };
 
-const ShotView: React.FC<{ id: number; alpha: number; frame: number; filter: string }> = ({ id, alpha, frame, filter }) => {
+const ShotView: React.FC<{ id: number; alpha: number; frame: number; filter: string; msaa: number; preEffects: boolean }> =
+  ({ id, alpha, frame, filter, msaa, preEffects }) => {
   const { width, height } = useVideoConfig();
   return (
     <AbsoluteFill style={{ opacity: alpha, filter }}>
@@ -230,15 +231,21 @@ const ShotView: React.FC<{ id: number; alpha: number; frame: number; filter: str
         gl={{ antialias: false, stencil: false, powerPreference: "high-performance", toneMappingExposure: 1.0 }}
         camera={{ fov: 40, near: 0.12, far: 1200 }}
       >
-        <Inner id={id} frame={frame} />
+        <Inner id={id} frame={frame} msaa={msaa} preEffects={preEffects} />
       </ThreeCanvas>
     </AbsoluteFill>
   );
 };
 
-export const EpisodeShort: React.FC<{ frameOverride?: number; hideSubtitles?: boolean }> = ({
+export type EpisodeShortProps = {
+  frameOverride?: number; hideSubtitles?: boolean; msaa?: number; episodeSlug?: string; preEffects?: boolean;
+};
+
+export const EpisodeShort: React.FC<EpisodeShortProps> = ({
   frameOverride,
   hideSubtitles = false,
+  msaa = EFFECT_MSAA,
+  preEffects = false,
 }) => {
   const curF = useCurrentFrame();
   const f = frameOverride ?? curF;
@@ -247,9 +254,10 @@ export const EpisodeShort: React.FC<{ frameOverride?: number; hideSubtitles?: bo
   return (
     <AbsoluteFill style={{ background: "#0b0618" }}>
       {layersAt(f).filter((l) => l.alpha > 0).map((l, i) => (
-        <ShotView key={i ? "over" : "base"} id={l.id} alpha={l.alpha} frame={f} filter={imp.filter} />
+        <ShotView key={i ? "over" : "base"} id={l.id} alpha={l.alpha} frame={f}
+          filter={preEffects ? "none" : imp.filter} msaa={Math.max(2, Math.floor(msaa))} preEffects={preEffects} />
       ))}
-      <SakugaOverlay frame={f} impacts={IMPACT_FRAMES} speedlines={SPEEDLINES} kiteBolts={KITE_BOLTS} slashCuts={SLASH_CUTS} flash={fl} />
+      {!preEffects && <SakugaOverlay frame={f} impacts={IMPACT_FRAMES} speedlines={SPEEDLINES} kiteBolts={KITE_BOLTS} slashCuts={SLASH_CUTS} flash={fl} />}
       {!hideSubtitles && <SubtitlesOverlay frameOverride={f} />}
     </AbsoluteFill>
   );

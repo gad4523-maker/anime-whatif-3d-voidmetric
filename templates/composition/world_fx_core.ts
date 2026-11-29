@@ -348,7 +348,7 @@ export function createShinkaiCloudDeck(opts: {
         vec2 q = (vUv - 0.5) * 7.5 + vec2(uTime * 0.025, uTime * 0.012);
         float d = fbm(q);
         float dSun = fbm(q + normalize(uSunDir.xz + vec2(1e-4)) * 0.24);
-        float edgeFade = smoothstep(0.5, 0.14, length(vUv - 0.5));
+        float edgeFade = 1.0 - smoothstep(0.14, 0.5, length(vUv - 0.5));
         float alpha = smoothstep(1.0 - uCoverage, 1.0 - uCoverage + 0.14, d) * edgeFade;
         if (alpha < 0.01) discard;
         // Directional 3-tone cumulus shading (bright crown, crisp mid transition, cool lavender underside!)

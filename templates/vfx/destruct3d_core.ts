@@ -530,27 +530,30 @@ export async function bakeRapierDestruction(
 
   const floorY = opts.floorY ?? 0.0;
   const floorBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, floorY - 0.5, 0));
-  world.createCollider(
+  const floor = world.createCollider(
     RAPIER.ColliderDesc.cuboid(100, 0.5, 100)
       .setRestitution(opts.restitution ?? 0.36)
       .setFriction(opts.friction ?? 0.68),
     floorBody
   );
+  const staticHandles = new Set([floor.handle]);
   for (const c of opts.colliders ?? []) {
     const rb = world.createRigidBody(
       RAPIER.RigidBodyDesc.fixed().setTranslation(c.center[0] - wOff.x, c.center[1] - wOff.y, c.center[2] - wOff.z)
     );
-    world.createCollider(
+    const collider = world.createCollider(
       RAPIER.ColliderDesc.cuboid(c.halfExtents[0], c.halfExtents[1], c.halfExtents[2])
         .setRestitution(c.restitution ?? 0.35)
         .setFriction(c.friction ?? 0.65),
       rb
     );
+    staticHandles.add(collider.handle);
   }
 
   const blastSpeed = opts.blastSpeed ?? 6.0;
   const blastDir = opts.blastDir ? new THREE.Vector3(...opts.blastDir).normalize() : new THREE.Vector3(0, 0.35, 1).normalize();
   const bodies: RAPIER.RigidBody[] = [];
+  const shardByCollider = new Map<number, number>();
   const pieces: THREE.Mesh[] = [];
   const box = new THREE.Box3();
   const half = new THREE.Vector3();
@@ -594,16 +597,18 @@ export async function bakeRapierDestruction(
       (verts && verts.length >= 12 ? RAPIER.ColliderDesc.convexHull(verts) : null) ??
       RAPIER.ColliderDesc.cuboid(hx, hy, hz);
     colDesc.setRestitution(opts.restitution ?? 0.34).setFriction(opts.friction ?? 0.68).setDensity(2.2);
-    world.createCollider(colDesc, rb);
+    const collider = world.createCollider(colDesc.setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS), rb);
+    shardByCollider.set(collider.handle, bodies.length);
     bodies.push(rb);
   });
 
   const nP = pieces.length;
   const posTrack = new Float32Array(simFrames * nP * 3);
   const quatTrack = new Float32Array(simFrames * nP * 4);
-  const prevVy = new Float32Array(nP);
+  const preContactSpeed = new Float32Array(nP);
   const bounced = new Uint8Array(nP);
   const impactEvents: DestructionImpactEvent[] = [];
+  const queue = new RAPIER.EventQueue(true);
 
   for (let s = 0; s < simFrames; s++) {
     for (let p = 0; p < nP; p++) {
@@ -620,19 +625,29 @@ export async function bakeRapierDestruction(
       quatTrack[qi + 2] = rt.z;
       quatTrack[qi + 3] = rt.w;
 
-      // Detect first sharp ground collision per shard for synced cel dust bursts & audio SFX!
-      if (!bounced[p] && s > 1 && prevVy[p] < -2.0 && lv.y > prevVy[p] + 1.8 && tr.y < floorY + 0.55) {
-        bounced[p] = 1;
-        impactEvents.push({
-          frame: opts.impactFrame + s,
-          pos: [tr.x + wOff.x, floorY + wOff.y, tr.z + wOff.z],
-          speed: Math.abs(prevVy[p]),
-        });
-      }
-      prevVy[p] = lv.y;
+      preContactSpeed[p] = Math.hypot(lv.x, lv.y, lv.z);
     }
-    world.step();
+    if (s + 1 === simFrames) break;
+    world.step(queue);
+    const contacts: {index: number; collider: number}[] = [];
+    queue.drainCollisionEvents((a, b, started) => {
+      if (!started) return;
+      const collider = staticHandles.has(a) ? a : staticHandles.has(b) ? b : null;
+      if (collider === null) return;
+      const index = shardByCollider.get(collider === a ? b : a);
+      if (index !== undefined) contacts.push({index, collider});
+    });
+    contacts.sort((a, b) => a.index - b.index || a.collider - b.collider);
+    for (const {index, collider} of contacts) {
+      if (bounced[index] || preContactSpeed[index] < 2) continue;
+      const p = bodies[index].translation();
+      bounced[index] = 1;
+      impactEvents.push({frame: opts.impactFrame + s + 1,
+        pos: [p.x + wOff.x, (collider === floor.handle ? floorY : p.y) + wOff.y, p.z + wOff.z],
+        speed: preContactSpeed[index]});
+    }
   }
+  queue.free();
   world.free();
 
   return {

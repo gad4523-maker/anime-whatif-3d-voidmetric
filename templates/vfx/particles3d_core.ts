@@ -17,7 +17,6 @@ import {
   FrameOverLife,
   Gradient,
   IntervalValue,
-  Noise,
   OrbitOverLife,
   ParticleSystem,
   PiecewiseBezier,
@@ -29,6 +28,8 @@ import {
   Vector3 as QVec3,
   Vector4 as QVec4,
   WidthOverLength,
+  type Behavior,
+  type Particle,
 } from "three.quarks";
 import { NOINK } from "../bridge/ink";
 import { getGlowSpriteTex } from "./vfx3d";
@@ -92,7 +93,7 @@ export type QuarksEmitterConfig = {
   spinRange?: [number, number];
   /** Swirl/vortex orbit speed around Y axis rad/s (`OrbitOverLife`). */
   orbitSpeed?: number;
-  /** Curl turbulence `{ freq, power }` (`Noise` behavior). */
+  /** Seeded particle-local turbulence `{ freq, power }`. */
   turbulence?: { freq?: number; power?: number };
   /** Continuous particles emitted per second (default `45`; set `0` for pure burst). */
   rate?: number;
@@ -124,10 +125,33 @@ export type DeterministicQuarksRig = {
   systems: ParticleSystem[];
   /** Deterministically step or seek the entire GPU particle rig to exact frame `f` (100% `--concurrency=4` safe!). */
   setFrame: (f: number, fps?: number) => void;
+  bakeThrough: (lastFrame: number, fps?: number) => void;
   dispose: () => void;
 };
 
 const _customSpriteCache = new Map<string, THREE.CanvasTexture>();
+
+function seededTurbulence(freq: number, power: number): Behavior {
+  const offsets = new WeakMap<Particle, {phase: number; last: QVec3}>();
+  return {
+    type: "VoidmetricTurbulence",
+    initialize(p) { offsets.set(p, {phase: Math.random() * Math.PI * 2, last: new QVec3()}); },
+    update(p) {
+      const state = offsets.get(p);
+      if (!state) return;
+      const t = p.age * freq * Math.PI * 2;
+      const a = state.phase;
+      const sample = (phase: number) => (Math.sin(t + phase) * 0.6 + Math.sin(t * 1.71 + phase * 1.3) * 0.4) * power;
+      p.position.sub(state.last);
+      state.last.set(sample(a), sample(a + 2.1), sample(a + 4.2));
+      p.position.add(state.last);
+    },
+    frameUpdate() {},
+    reset() {},
+    clone: () => seededTurbulence(freq, power),
+    toJSON: () => ({type: "VoidmetricTurbulence", freq, power}),
+  };
+}
 
 /** Crisp 4-point needle anime star sparkle / blade glint texture (`getAnimeStarTex`). */
 export function getAnimeStarTex(color: THREE.ColorRepresentation = "#ffffff"): THREE.CanvasTexture {
@@ -474,7 +498,8 @@ function buildEmitterShape(cfg: QuarksEmitterConfig) {
  */
 export function createDeterministicQuarksRig(
   configs: QuarksEmitterConfig[],
-  opts: { startFrame?: number; prewarmFrames?: number; seed?: number } = {}
+  opts: { startFrame?: number; prewarmFrames?: number; seed?: number;
+    emittersAt?: (frame: number, root: THREE.Group, emitters: readonly THREE.Object3D[]) => void } = {}
 ): DeterministicQuarksRig {
   const startFrame = opts.startFrame ?? 0;
   const prewarmFrames = opts.prewarmFrames ?? 0;
@@ -592,12 +617,7 @@ export function createDeterministicQuarksRig(
       behaviors.push(new OrbitOverLife(new ConstantValue(cfg.orbitSpeed)));
     }
     if (cfg.turbulence) {
-      behaviors.push(
-        new Noise(
-          new ConstantValue(cfg.turbulence.freq ?? 1.2),
-          new ConstantValue(cfg.turbulence.power ?? 1.4)
-        )
-      );
+      behaviors.push(seededTurbulence(cfg.turbulence.freq ?? 1.2, cfg.turbulence.power ?? 1.4));
     }
     if (cfg.renderMode === "trail" && cfg.taperTrail !== false) {
       behaviors.push(new WidthOverLength(new PiecewiseBezier([[new Bezier(1.0, 0.78, 0.34, 0.02), 0]])));
@@ -673,9 +693,20 @@ export function createDeterministicQuarksRig(
   }
 
   let curStep = -1;
+  let currentFps = 0;
   let rng = mulberry32(seed);
+  const emitters = systems.map((ps) => ps.emitter);
+  type BufferFrame = {ranges: [number, number]; instances?: number;
+    values: [string, THREE.TypedArray][]; index?: THREE.TypedArray};
+  let baked: BufferFrame[][] | null = null;
 
-  const stepOnce = (dt: number) => {
+  const applyEmitters = (step: number) => {
+    opts.emittersAt?.(startFrame + step - prewarmFrames, root, emitters);
+    root.updateWorldMatrix(true, true);
+  };
+
+  const stepOnce = (dt: number, step: number) => {
+    applyEmitters(step);
     const origRand = Math.random;
     Math.random = rng;
     try {
@@ -689,6 +720,47 @@ export function createDeterministicQuarksRig(
     }
   };
 
+  function reset(fps: number) {
+    rng = mulberry32(seed);
+    for (const ps of systems) ps.restart();
+    curStep = -1;
+    currentFps = fps;
+  }
+
+  function captureBuffers(): BufferFrame[] {
+    return batchRenderer.batches.map(({geometry}) => {
+      const instanced = geometry as THREE.InstancedBufferGeometry;
+      const instances = instanced.isInstancedBufferGeometry ? instanced.instanceCount : undefined;
+      const count = geometry.drawRange.count;
+      const index = instances === undefined && geometry.index ? geometry.index.array.slice(0, count) : undefined;
+      let vertexCount = 0;
+      if (index) for (const i of index) vertexCount = Math.max(vertexCount, i + 1);
+      return {ranges: [geometry.drawRange.start, count], instances, index,
+        values: Object.entries(geometry.attributes).flatMap(([name, attribute]) => {
+          if (!(attribute instanceof THREE.BufferAttribute)) return [];
+          const active = attribute instanceof THREE.InstancedBufferAttribute ? instances : instances === undefined ? vertexCount : undefined;
+          return active === undefined ? [] : [[name, attribute.array.slice(0, active * attribute.itemSize)]];
+        })};
+    });
+  }
+
+  function replay(frame: BufferFrame[]) {
+    frame.forEach(({ranges, instances, index, values}, i) => {
+      const {geometry} = batchRenderer.batches[i];
+      geometry.setDrawRange(...ranges);
+      if (instances !== undefined) (geometry as THREE.InstancedBufferGeometry).instanceCount = instances;
+      if (index && geometry.index) {
+        geometry.index.array.set(index);
+        geometry.index.needsUpdate = true;
+      }
+      for (const [name, array] of values) {
+        const attribute = geometry.getAttribute(name) as THREE.BufferAttribute;
+        attribute.array.set(array);
+        attribute.needsUpdate = true;
+      }
+    });
+  }
+
   return {
     root,
     batchRenderer,
@@ -700,19 +772,34 @@ export function createDeterministicQuarksRig(
         return;
       }
       root.visible = true;
-      const dt = 1 / fps;
+      if (baked) {
+        if (fps !== currentFps || targetStep >= baked.length) throw new RangeError("Particle frame is outside the baked timeline");
+        applyEmitters(targetStep);
+        replay(baked[targetStep]);
+        return;
+      }
+      if (!root.parent) return;
+      if (targetStep < curStep || fps !== currentFps) reset(fps);
       if (targetStep === curStep) return;
-
-      if (targetStep < curStep || curStep < 0) {
-        rng = mulberry32(seed);
-        for (const ps of systems) ps.restart();
-        curStep = -1;
-      }
-      const stepsToRun = targetStep - curStep;
-      for (let i = 0; i < stepsToRun; i++) {
-        stepOnce(dt);
-      }
+      for (let i = curStep + 1; i <= targetStep; i++) stepOnce(1 / fps, i);
       curStep = targetStep;
+    },
+    bakeThrough(lastFrame, fps = 30) {
+      const last = lastFrame - startFrame + prewarmFrames;
+      if (!Number.isInteger(last) || last < 0 || !Number.isFinite(fps) || fps <= 0) throw new RangeError("Invalid particle bake range or FPS");
+      const scratch = root.parent ? null : new THREE.Scene();
+      scratch?.add(root);
+      try {
+        reset(fps);
+        const frames: BufferFrame[][] = [];
+        for (let i = 0; i <= last; i++) {
+          stepOnce(1 / fps, i);
+          frames.push(captureBuffers());
+        }
+        baked = frames;
+      } finally {
+        scratch?.remove(root);
+      }
     },
     dispose() {
       for (const ps of systems) ps.dispose();

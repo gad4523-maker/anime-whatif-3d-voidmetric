@@ -35,7 +35,7 @@ os.makedirs(out, exist_ok=True)
 run = lambda *a: subprocess.run(a, capture_output=True, text=True)
 R = []
 
-pr = json.loads(run("ffprobe", "-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,r_frame_rate,nb_frames,sample_rate,channels:format=duration", "-of", "json", vid).stdout)
+pr = json.loads(run("ffprobe", "-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,r_frame_rate,nb_frames,sample_rate,channels,color_space,color_transfer,color_primaries:format=duration", "-of", "json", vid).stdout)
 v = next(s for s in pr["streams"] if s["codec_type"] == "video")
 au = [s for s in pr["streams"] if s["codec_type"] == "audio"]
 audio_desc = ", ".join(f"{s['codec_name']} {s['sample_rate']} Hz {s['channels']}ch" for s in au) if au else "NONE"
@@ -49,7 +49,7 @@ if au:
     R.append("SILENCES " + ("; ".join(l.split("] ")[-1] for l in e.splitlines() if "silence_" in l) or "none"))
 
 W, H = 180, 320
-raw = subprocess.run(["ffmpeg", "-v", "error", "-i", vid, "-vf", f"scale={W}:{H}:flags=area", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
+raw = subprocess.run(["ffmpeg", "-xerror", "-v", "error", "-i", vid, "-map", "0:v:0", "-vf", f"scale={W}:{H}:flags=area", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE, check=True).stdout
 F = np.frombuffer(raw, np.uint8).reshape(-1, H, W, 3)
 n = len(F)
 f32 = F.astype(np.float32) / 255
@@ -62,7 +62,8 @@ diff = np.abs(np.diff(F.astype(np.int16), axis=0)).mean(axis=(1, 2, 3))
 med = np.array([np.median(diff[max(0, i - 8):i + 9]) for i in range(len(diff))])
 pops = [i + 1 for i in range(len(diff)) if diff[i] > 3 * med[i] + 1.0 and (i + 1) not in planned]
 black = [i for i in range(n) if stats["mean"][i] < 0.04]
-white = [i for i in range(n) if stats["mean"][i] > 0.93 and i not in planned]
+all_white = [i for i in range(n) if stats["mean"][i] > 0.93]
+white = [i for i in all_white if i not in planned]
 frozen, run_start = [], None
 for i in range(len(diff)):
     if diff[i] < 0.02:
@@ -76,6 +77,14 @@ if run_start is not None and len(diff) - run_start >= 12:
 R.append(f"FRAMES {n}; black {black[:20]}; unplanned white {white[:20]}; frozen spans >=12f {frozen[:20]}")
 R.append(f"POPS (unplanned frame-diff spikes > 3x local median): {pops[:40]}")
 R.append(f"MOTION mean diff {diff.mean():.2f}; frames with diff<0.3 (held): {int((diff < 0.3).sum())} ({(diff < 0.3).mean() * 100:.0f}%)")
+with open(os.path.join(out, "frame-measurements.json"), "w", encoding="utf-8") as report:
+    json.dump({
+        "width": int(v["width"]), "height": int(v["height"]), "fps": v["r_frame_rate"],
+        "audio_tracks": len(au), "audio_codec": au[0]["codec_name"] if au else None,
+        "duration_s": float(pr["format"]["duration"]), "frames": n, "black": black, "white": all_white,
+        "color": {key: v.get(f"color_{key}") for key in ("space", "transfer", "primaries")},
+        "frozen": frozen, "held_pct": float((diff < 0.3).mean() * 100) if diff.size else 0,
+    }, report, allow_nan=False)
 
 R.append("\nPER SHOT  (luma mean / std / p2 / p98 / saturation mean, medians over the shot)")
 for s in shots or [{"id": 0, "a": 0, "b": n}]:

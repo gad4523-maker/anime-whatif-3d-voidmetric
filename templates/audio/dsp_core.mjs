@@ -661,7 +661,7 @@ export function measureActiveLUFS(stereo, floorLufs = -44) {
 }
 
 // Non-destructive transparent voice hygiene (subsonic plosive HPF + gentle sibilance tame + crest soft-knee)
-export function conditionVoice(stereo, { hpfHz = 68, deEssDb = 2.4, softKneeDb = -4.0, ceilDb = -2.2 } = {}) {
+export function conditionVoice(stereo, { hpfHz = 68, deEssDb = 2.4, softKneeDb = -9.0, ceilDb = -5.5 } = {}) {
   const n = stereo.n;
   if (hpfHz > 20) {
     hp(stereo.l, hpfHz, 0.707);
@@ -673,9 +673,8 @@ export function conditionVoice(stereo, { hpfHz = 68, deEssDb = 2.4, softKneeDb =
     const kf = 1 - Math.exp(-1 / (0.002 * SR));
     const kr = 1 - Math.exp(-1 / (0.045 * SR));
     const maxCut = 1 - dbToLin(-deEssDb);
-    let es = 0, em = 0;
     for (const ch of [stereo.l, stereo.r]) {
-      let zs1 = 0, zs2 = 0, zm1 = 0, zm2 = 0;
+      let es = 0, em = 0, zs1 = 0, zs2 = 0, zm1 = 0, zm2 = 0;
       for (let i = 0; i < n; i++) {
         const v = ch[i];
         const sib = b0 * v + zs1; zs1 = b1 * v - a1 * sib + zs2; zs2 = b2 * v - a2 * sib;
@@ -704,21 +703,30 @@ export function conditionVoice(stereo, { hpfHz = 68, deEssDb = 2.4, softKneeDb =
   return stereo;
 }
 
-// 4x Catmull-Rom cubic true-peak envelope per sample (dBTP safe)
+// 4x windowed-sinc estimate for the limiter. The encoded deliverable is metered separately.
+const PEAK_RADIUS = 8;
+const sinc = (x) => x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x);
+const PEAK_PHASES = [0.25, 0.5, 0.75].map((fraction) => {
+  const taps = Array.from({ length: 2 * PEAK_RADIUS }, (_, i) => {
+    const x = i - PEAK_RADIUS + 1 - fraction;
+    return sinc(x) * sinc(x / PEAK_RADIUS);
+  });
+  const total = taps.reduce((a, b) => a + b, 0);
+  return taps.map((v) => v / total);
+});
+
 export function truePeakEnvelope(x) {
   const n = x.length;
   const env = new Float32Array(n);
   for (let i = 0; i < n; i++) {
-    const x0 = x[i > 0 ? i - 1 : 0];
-    const x1 = x[i];
-    const x2 = x[i + 1 < n ? i + 1 : n - 1];
-    const x3 = x[i + 2 < n ? i + 2 : n - 1];
-    let pk = Math.abs(x1);
-    for (const t of [0.25, 0.5, 0.75]) {
-      const t2 = t * t, t3 = t2 * t;
-      const v = 0.5 * (2 * x1 + (-x0 + x2) * t + (2 * x0 - 5 * x1 + 4 * x2 - x3) * t2 + (-x0 + 3 * x1 - 3 * x2 + x3) * t3);
-      const av = Math.abs(v);
-      if (av > pk) pk = av;
+    let pk = Math.abs(x[i]);
+    const start = i - PEAK_RADIUS + 1;
+    const first = Math.max(0, -start);
+    const last = Math.min(2 * PEAK_RADIUS, n - start);
+    for (const taps of PEAK_PHASES) {
+      let v = 0;
+      for (let k = first; k < last; k++) v += x[start + k] * taps[k];
+      pk = Math.max(pk, Math.abs(v));
     }
     env[i] = pk;
   }

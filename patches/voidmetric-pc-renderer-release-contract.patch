@@ -1,0 +1,531 @@
+--- a/server.py
++++ b/server.py
+@@ -7,7 +7,7 @@
+   1. 2K GPU Render Studio:
+      - Drag & drop any `package-pc` / `workspace-remotion` `.zip` downloaded from Gemini Tasks.
+      - Reuses local `F:\burgess\remotion-shorts\node_modules` via instant Windows directory junction (0s install!).
+-     - Upgrades `EFFECT_MSAA` (2 -> 4 on GPU), renders native 2K/1080p via `--gl=angle`, muxes `mix.wav`,
++     - Evaluates the sealed Remotion composition, passes MSAA through input props, and muxes the mastered audio.
+        renders `EpisodeThumb`, runs `short_qa.py`, and supports 1-click Node.js Physical Audio Studio re-mastering.
+   2. Local RTX GPU Asset Forge (`TripoSG` + `PartCrafter` + `UniRig` + `Blender 4.5 LTS` + `VRoid Studio`):
+      - Drop any 2D anime reference image (`.png`/`.jpg`/`.webp`) or 3D mesh (`.glb`/`.fbx`/`.obj`/`.vrm`).
+@@ -16,12 +16,13 @@
+   3. VRM & Mixamo Motion Studio (`@pixiv/three-vrm` + `@pixiv/three-vrm-animation` + `Blender 4.5 LTS`):
+      - Local VRM Vault + Mixamo `.fbx`/`.bvh` -> `.vrma` auto-converter + live expression director.
+   4. Local AI Audio Studio (`Kokoro-82M` + `F5-TTS v1` + `MOSS-SoundEffect-v2.0` + `ACE-Step 1.5 Turbo`):
+-     - 100% commercial-safe (MIT / Apache 2.0) local RTX 4060 Voiceover, 5s Voice Cloning, 48 kHz AI SFX, & 48 kHz Stereo BGM!
++     - Local narration, sound effects and music, with stock F5-TTS limited to noncommercial research.
+      - 1-click inject into Episode Bundles (`voice.wav` + `stable-ts` alignment, `music.wav`, `sfx/*.wav`) & auto re-master!
+ """
+ from __future__ import annotations
+ 
+ import ctypes
++import hashlib
+ import json
+ import mimetypes
+ import os
+@@ -226,7 +227,7 @@
+ 
+     return {
+         "kokoro": {"label": "Kokoro-82M", "license": "Apache 2.0", "role": "Studio Narrator TTS", "status": _st(kokoro_ok, kokoro_dir)},
+-        "f5tts": {"label": "F5-TTS v1 Base", "license": "MIT", "role": "5s Voice Cloner", "status": _st(f5_ok, f5_dir)},
++        "f5tts": {"label": "F5-TTS v1 Base", "license": "CC-BY-NC-4.0", "role": "Research-only voice cloning", "status": _st(f5_ok, f5_dir)},
+         "moss-sfx": {"label": "MOSS-SoundEffect-v2.0", "license": "Apache 2.0", "role": "48 kHz AI SFX", "status": _st(moss_ok, moss_dir)},
+         "acestep": {"label": "ACE-Step 1.5 Turbo", "license": "MIT", "role": "48 kHz Stereo BGM", "status": _st(ace_ok, ace_dir)},
+     }
+@@ -356,48 +357,32 @@
+     if ws_root is None:
+         raise ValueError("Could not find a valid Remotion workspace (missing package.json + src/) inside zip!")
+ 
+-    videos_dir = ws_root / "src" / "videos"
+-    slug = ""
+-    if videos_dir.exists():
+-        cands = [d.name for d in sorted(videos_dir.iterdir()) if d.is_dir() and d.name != "bridge"]
+-        if cands:
+-            slug = cands[0]
+-    if not slug:
+-        root_tsx = ws_root / "src" / "Root.tsx"
+-        if root_tsx.exists():
+-            m = re.search(r'from\s+["\']\.\/videos\/([^/"\']+)\/', root_tsx.read_text(encoding="utf-8", errors="ignore"))
+-            if m:
+-                slug = m.group(1)
+-    if not slug:
+-        raise ValueError("Could not detect episode slug under src/videos/<slug>/")
+-
+-    compositions: list[str] = []
+-    root_tsx = ws_root / "src" / "Root.tsx"
+-    if root_tsx.exists():
+-        compositions = re.findall(r'id=["\']([^"\']+)["\']', root_tsx.read_text(encoding="utf-8", errors="ignore"))
+-    if not compositions:
+-        compositions = ["EpisodeShort2K", "EpisodeShort1080"]
+-
+-    total_frames = 0
+-    story_ts = ws_root / "src" / "videos" / slug / "story.ts"
+-    if story_ts.exists():
+-        m = re.search(r"export\s+const\s+TOTAL\s*=\s*(\d+)", story_ts.read_text(encoding="utf-8", errors="ignore"))
+-        if m:
+-            total_frames = int(m.group(1))
+-
+-    audio_path = ws_root / "projects" / slug / "audio" / "mix.wav"
+-    if not audio_path.exists():
+-        found_mix = [p for p in ws_root.rglob("mix.wav") if "node_modules" not in p.parts]
+-        audio_path = found_mix[0] if found_mix else audio_path
++    root_text = (ws_root / "src" / "Root.tsx").read_text(encoding="utf-8-sig")
++    manifest_path = ws_root / "episode.json"
++    manifest = None
++    if manifest_path.is_file():
++        result = subprocess.run([sys.executable, str(PACK_WHATIF_CLI), "validate-episode",
++                                 "--remotion-root", str(ws_root)], capture_output=True, text=True, encoding="utf-8")
++        if result.returncode:
++            raise ValueError(f"Invalid sealed bundle: {result.stderr.strip()}")
++        manifest = json.loads(result.stdout)
++        slug = manifest["slug"]
++        compositions = list(dict.fromkeys(manifest["compositions"].values()))
++        total_frames = manifest["frames"]
++        audio_path = ws_root / manifest["files"]["mix"]
++    else:
++        # Use the registered episode entry. Ambiguous legacy workspaces need a sealed manifest.
++        episodes = set(re.findall(r"""from\s+["']\./videos/([^/"']+)/EpisodeShort(?:\.tsx)?["']""", root_text))
++        if len(episodes) != 1:
++            raise ValueError("Legacy preview needs an unambiguous EpisodeShort import in Root.tsx")
++        slug = episodes.pop()
++        compositions = list(dict.fromkeys(re.findall(r"""id=["']([^"']+)["']""", root_text)))
++        total_frames = 0  # The renderer evaluates the actual timeline when preview starts.
++        audio_path = ws_root / "projects" / slug / "audio" / "mix.wav"
+ 
+     audio_studio_mjs = ws_root / "projects" / slug / "audio" / "audio_studio.mjs"
+ 
+-    ep_tsx = ws_root / "src" / "videos" / slug / "EpisodeShort.tsx"
+-    msaa_val = None
+-    if ep_tsx.exists():
+-        m = re.search(r"EFFECT_MSAA\s*=\s*(\d+)", ep_tsx.read_text(encoding="utf-8", errors="ignore"))
+-        if m:
+-            msaa_val = int(m.group(1))
++    msaa_val = manifest["render"]["msaa"] if manifest else None
+ 
+     qa_script = ws_root / "short_qa.py"
+     if not qa_script.exists() and PACK_SHORT_QA.exists():
+@@ -405,17 +390,15 @@
+ 
+     words_json = ws_root / "projects" / slug / "voice" / "words.json"
+     shots_candidates = [
++        ws_root / "projects" / slug / "out" / "shots.json",
+         ws_root / "projects" / slug / "shots.json",
+-        ws_root / "projects" / slug / "out" / "shots.json",
+     ]
+-    shots_json = next((p for p in shots_candidates if p.exists()), None)
+-    if shots_json is None:
+-        found_shots = [p for p in ws_root.rglob("shots.json") if "node_modules" not in p.parts]
+-        shots_json = found_shots[0] if found_shots else (ws_root / "projects" / slug / "out" / "shots.json")
++    shots_json = ws_root / manifest["files"]["shots"] if manifest else next((p for p in shots_candidates if p.is_file()), None)
+ 
+     return {
+         "ws_root": str(ws_root),
+         "slug": slug,
++        "manifest": manifest,
+         "compositions": compositions,
+         "total_frames": total_frames,
+         "has_audio": audio_path.exists(),
+@@ -425,7 +408,7 @@
+         "msaa_detected": msaa_val,
+         "qa_script": str(qa_script) if qa_script.exists() else "",
+         "has_words_json": words_json.exists(),
+-        "shots_json": str(shots_json) if shots_json.exists() else "",
++        "shots_json": str(shots_json) if shots_json and shots_json.is_file() else "",
+     }
+ 
+ 
+@@ -435,7 +418,7 @@
+     with zipfile.ZipFile(zip_path, "r") as zf:
+         for member in zf.infolist():
+             target = (dst_dir / member.filename).resolve()
+-            if not str(target).startswith(str(base)):
++            if not target.is_relative_to(base):
+                 raise ValueError(f"Unsafe zip entry blocked: {member.filename}")
+             if "node_modules" in Path(member.filename).parts:
+                 continue
+@@ -525,10 +508,11 @@
+     out_dir = JOBS_DIR / job_id / "output"
+     out_dir.mkdir(parents=True, exist_ok=True)
+ 
+-    composition = cfg.get("composition") or ("EpisodeShort2K" if "EpisodeShort2K" in meta["compositions"] else meta["compositions"][0])
++    manifest = meta.get("manifest")
++    composition = cfg.get("composition") or (manifest["compositions"]["master"] if manifest else None)
+     gl_mode = cfg.get("gl", "angle")
+     concurrency = int(cfg.get("concurrency", 4 if gl_mode == "angle" else 1))
+-    crf = int(cfg.get("crf", 16 if "2K" in composition else 17))
++    crf = int(cfg.get("crf", 16 if "2K" in (composition or "2K") else 17))
+     target_msaa = int(cfg.get("msaa", 4 if gl_mode == "angle" else 2))
+     mux_audio = bool(cfg.get("mux_audio", True)) and bool(meta.get("has_audio"))
+     render_thumb = bool(cfg.get("render_thumb", True)) and ("EpisodeThumb" in meta["compositions"])
+@@ -552,13 +536,24 @@
+             job["qa_summary"] = None
+         _save_job(job)
+ 
+-        ep_tsx = ws_root / "src" / "videos" / slug / "EpisodeShort.tsx"
+-        if ep_tsx.exists():
+-            txt = ep_tsx.read_text(encoding="utf-8")
+-            patched = re.sub(r"(const\s+EFFECT_MSAA\s*=\s*)\d+", rf"\g<1>{target_msaa}", txt)
+-            if patched != txt:
+-                ep_tsx.write_text(patched, encoding="utf-8")
+-                _log(job, f"Set EFFECT_MSAA = {target_msaa} in EpisodeShort.tsx")
++        receipt_path = out_dir / "render-receipt.json"
++        qa_report_path = out_dir / "qa-report.json"
++        for stale in (receipt_path, qa_report_path):
++            stale.unlink(missing_ok=True)
++        job["release_ready"] = False
++        job["qa_status"] = "INCOMPLETE"
++        if any((ws_root / "projects" / slug / marker).exists() for marker in (".narration-update", ".narration-backup")):
++            raise ValueError("Narration update or recovery is in progress")
++        if manifest:
++            current = _detect_workspace(ws_root).get("manifest")
++            if current != manifest:
++                raise ValueError("Episode inputs changed after upload. Reseal the candidate before rendering.")
++        frames = None
++        if frame_range:
++            pair = re.fullmatch(r"(\d+)(?:-(\d+))?", frame_range)
++            if not pair:
++                raise ValueError("Frame range must be a single frame or an inclusive start-end pair")
++            frames = [int(pair[1]), int(pair[2] or pair[1])]
+ 
+         created_junction = _create_node_modules_junction(ws_root, job)
+         remotion_bin = ws_root / "node_modules" / ".bin" / "remotion.cmd"
+@@ -570,19 +565,22 @@
+         env["TMP"] = str(REMOTION_TMP)
+         env["REMOTION_TMP"] = str(REMOTION_TMP)
+ 
+-        raw_mp4 = out_dir / f"{slug}_{composition}_raw.mp4"
+-        final_mp4 = out_dir / f"{slug}_{'2K' if '2K' in composition else '1080p'}_FINAL.mp4"
+-        cmd = [
+-            str(remotion_bin), "render", "src/index.ts", composition, str(raw_mp4),
+-            f"--gl={gl_mode}", f"--concurrency={concurrency}", f"--crf={crf}",
+-            "--pixel-format=yuv420p", "--codec=h264", "--log=info",
+-        ]
+-        if frame_range:
+-            cmd.append(f"--frames={frame_range}")
+-
+-        _log(job, f"Starting render: {composition} | --gl={gl_mode} | --concurrency={concurrency} | CRF {crf} | MSAA {target_msaa}")
++        release_candidate = bool(manifest and composition == manifest["compositions"]["master"]
++                                 and not frames and run_qa and mux_audio)
++        raw_mp4 = out_dir / f"{slug}_video_only.mp4"
++        final_mp4 = out_dir / f"{slug}_{'candidate' if release_candidate else 'preview'}.mp4"
++        proof_dir = out_dir / "pre-effects"
++        render_config = out_dir / "render-config.json"
++        render_config.write_text(json.dumps({
++            "root": str(ws_root), "manifest": manifest, "composition": composition,
++            "gl": gl_mode, "concurrency": concurrency, "crf": crf, "msaa": target_msaa,
++            "frames": frames, "output": str(raw_mp4), "receipt": str(receipt_path),
++            "proofDir": str(proof_dir) if release_candidate else None,
++        }), encoding="utf-8")
++        cmd = ["node", str(PACK_WHATIF_CLI.with_name("render_episode.cjs")), str(render_config)]
++        _log(job, f"Starting render: {composition or 'registered master'} | {gl_mode} | {concurrency} workers | CRF {crf}")
+         with JOBS_LOCK:
+-            job["stage"] = f"Bundling & rendering {composition} on PC ({gl_mode})..."
++            job["stage"] = "Evaluating and rendering the registered Remotion composition..."
+ 
+         render_t0 = [0.0]
+ 
+@@ -620,8 +618,12 @@
+         rc = _stream_cmd(cmd, ws_root, env, job, on_line=parse_progress)
+         if rc == -999:
+             raise InterruptedError("Render cancelled by user.")
+-        if rc != 0 or not raw_mp4.exists():
++        if rc != 0 or not raw_mp4.exists() or not receipt_path.is_file():
+             raise RuntimeError(f"Remotion render failed (exit code {rc}). Check logs above.")
++
++        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
++        with JOBS_LOCK:
++            job["total_render_frames"] = frames[1] - frames[0] + 1 if frames else receipt["frames"]
+ 
+         with JOBS_LOCK:
+             job["status"] = "muxing"
+@@ -629,8 +631,9 @@
+             job["progress"] = 91
+         if mux_audio and meta.get("audio_path") and Path(meta["audio_path"]).exists():
+             _log(job, f"Muxing audio: {meta['audio_path']} -> {final_mp4.name}")
++            seek = ["-ss", f"{frames[0] / receipt['fps']:.9f}"] if frames else []
+             mux_cmd = [
+-                "ffmpeg", "-y", "-i", str(raw_mp4), "-i", meta["audio_path"],
++                "ffmpeg", "-nostdin", "-xerror", "-y", "-i", str(raw_mp4), *seek, "-i", meta["audio_path"],
+                 "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
+                 "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", "-shortest", str(final_mp4),
+             ]
+@@ -670,41 +673,67 @@
+             else:
+                 _log(job, "Thumbnail render skipped/failed (non-fatal).")
+ 
+-        if run_qa and meta.get("qa_script") and job_id not in CANCEL_FLAGS:
++        with final_mp4.open("rb") as output:
++            receipt["video_sha256"] = hashlib.file_digest(output, "sha256").hexdigest()
++        receipt_path.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
++
++        verdict = "INCOMPLETE"
++        if release_candidate:
+             with JOBS_LOCK:
+                 job["status"] = "qa"
+-                job["stage"] = "Running Master QA & generating contact sheets..."
++                job["stage"] = "Verifying the encoded candidate against the sealed episode..."
+                 job["progress"] = 97
+             qa_dir = out_dir / "qa"
+-            uv_bin = shutil.which("uv")
+-            qa_cmd = (
+-                [uv_bin, "run", "--with", "numpy", "--with", "pillow", "python", meta["qa_script"], str(final_mp4), str(qa_dir)]
+-                if uv_bin
+-                else [sys.executable, meta["qa_script"], str(final_mp4), str(qa_dir)]
+-            )
+-            if meta.get("shots_json") and Path(meta["shots_json"]).exists():
+-                qa_cmd.append(meta["shots_json"])
+-            r_qa = subprocess.run(qa_cmd, capture_output=True, text=True)
+-            if r_qa.returncode == 0:
+-                rep = (qa_dir / "report.md").read_text(encoding="utf-8", errors="ignore") if (qa_dir / "report.md").exists() else r_qa.stdout
+-                sheets = sorted([p.name for p in qa_dir.glob("sheet_*.jpg")])
+-                with JOBS_LOCK:
+-                    job["qa_summary"] = rep.strip()
+-                    if sheets:
+-                        job["outputs"]["qa_sheet"] = f"qa/{sheets[0]}"
+-                        job["outputs"]["qa_sheets"] = [f"qa/{s}" for s in sheets]
+-                _log(job, "Master QA audit complete!")
++            audit = subprocess.run([
++                sys.executable, str(PACK_WHATIF_CLI), "qa-audit", "--video", str(final_mp4),
++                "--shots-json", meta["shots_json"], "--qa-dir", str(qa_dir),
++                "--profile", manifest["profile"], "--manifest", str(ws_root / "episode.json"),
++                "--render-receipt", str(receipt_path), "--pre-effects", str(proof_dir),
++                "--output", str(qa_report_path),
++            ], capture_output=True, text=True, encoding="utf-8", errors="replace")
++            if qa_report_path.is_file():
++                report = json.loads(qa_report_path.read_text(encoding="utf-8-sig"))
++                verdict = report.get("status", "INCOMPLETE")
++                if verdict == "PASS" and (audit.returncode or report.get("fingerprint") != manifest["fingerprint"]
++                                           or report.get("video_sha256") != receipt["video_sha256"]):
++                    verdict = "INCOMPLETE"
+             else:
+-                _log(job, f"QA audit warning (non-fatal): {r_qa.stderr.strip()[-300:]}")
++                _log(job, f"QA failed to produce a verdict: {audit.stderr[-400:]}")
++            sheets = sorted(p.name for p in qa_dir.glob("sheet_*.jpg"))
++            if sheets:
++                job["outputs"]["qa_sheet"] = f"qa/{sheets[0]}"
++                job["outputs"]["qa_sheets"] = [f"qa/{name}" for name in sheets]
++        if not qa_report_path.is_file():
++            qa_report_path.write_text(json.dumps({
++                "schema_version": 1, "status": "INCOMPLETE", "fingerprint": receipt["fingerprint"],
++                "video_sha256": receipt["video_sha256"], "measurements": {},
++                "missing_evidence": ["Full sealed master QA was not completed"],
++            }, indent=2), encoding="utf-8")
++        job["outputs"]["qa_report"] = qa_report_path.name
++        job["qa_status"] = verdict
++        registry = os.environ.get("VOIDMETRIC_BENCHMARK_APPROVALS")
++        job["release_ready"] = False
++        if verdict == "PASS":
++            if registry:
++                approval = subprocess.run([sys.executable, str(PACK_WHATIF_CLI), "check-benchmarks",
++                                           "--registry", registry], capture_output=True, text=True, encoding="utf-8", errors="replace")
++                job["release_ready"] = approval.returncode == 0
++                if approval.returncode:
++                    _log(job, "Release approval: " + approval.stderr.strip()[-400:])
++            else:
++                _log(job, "Technical QA passed. Release stays on hold until both benchmarks have approved reviews.")
++        job["qa_summary"] = qa_report_path.read_text(encoding="utf-8-sig")
+ 
+         elapsed_total = round(time.time() - t_start, 1)
+         with JOBS_LOCK:
+             job["status"] = "done"
+-            job["stage"] = f"Complete in {elapsed_total}s ({size_mb} MB)"
++            job["stage"] = f"QA {verdict} · {elapsed_total}s · {size_mb} MB"
++            if job["release_ready"]:
++                job["stage"] = f"Release-ready · {elapsed_total}s · {size_mb} MB"
+             job["progress"] = 100
+             job["elapsed_s"] = elapsed_total
+             job["eta_s"] = 0
+-        _log(job, f"ALL DONE in {elapsed_total}s!")
++        _log(job, f"Render complete in {elapsed_total}s. QA {verdict}.")
+         _save_job(job)
+ 
+     except InterruptedError as exc:
+@@ -1150,10 +1179,9 @@
+     if not script_md.exists():
+         return "", "", {}
+     raw = script_md.read_text(encoding="utf-8", errors="ignore")
+-    voice_txt = ""
+-    mv = re.search(r"##\s*Voiceover\s*Script[^\n]*\n+```[^\n]*\n([\s\S]*?)\n```", raw, re.I)
+-    if mv:
+-        voice_txt = re.sub(r"\s+", " ", mv.group(1)).strip()
++    narration = subprocess.run([sys.executable, str(PACK_WHATIF_CLI), "read-narration",
++                                "--script-md", str(script_md)], capture_output=True, text=True, encoding="utf-8")
++    voice_txt = json.loads(narration.stdout)["text"] if narration.returncode == 0 else ""
+ 
+     bgm_prompt = ""
+     mb = re.search(r"###\s*B\.[^\n]*\n([\s\S]*?)(?:\n---|\n##|\Z)", raw, re.I)
+@@ -1191,7 +1219,7 @@
+     voice_wav = proj_dir / "voice" / "voice.wav"
+     words_json = proj_dir / "voice" / "words.json"
+     vs = cfg.get("voice_spec") or {}
+-    voice_text = str(vs.get("text") or fb_voice or "").strip()
++    voice_text = fb_voice
+ 
+     music_rel = str(cfg.get("music_wav") or "music.wav")
+     music_wav = Path(music_rel) if Path(music_rel).is_absolute() else (audio_dir / music_rel)
+@@ -1277,21 +1305,22 @@
+         include_voice = bool(cfg.get("include_voice", False))
+         include_bgm = bool(cfg.get("include_bgm", True))
+         include_sfx = bool(cfg.get("include_sfx", True))
+-        align_voice = bool(cfg.get("align_voice", True))
+         remaster = bool(cfg.get("remaster_audio", True))
+ 
+         items: list[dict[str, Any]] = []
+         voice_dst = proj_dir / "voice" / "voice.wav"
+         vp = plan["voice_plan"]
+         v_text = str(cfg.get("voice_text") or vp["text"] or "").strip()
+-        if include_voice and v_text:
++        if include_voice and v_text and not (skip_existing and voice_dst.is_file()):
++            if str(cfg.get("voice_engine") or vp["engine"] or "kokoro") != "kokoro":
++                raise ValueError("Commercial narrator generation supports Kokoro or a rights-cleared recording.")
+             items.append({
+                 "label": "Narrator Voice",
+                 "engine": str(cfg.get("voice_engine") or vp["engine"] or "kokoro"),
+                 "text": v_text,
+                 "voice": str(cfg.get("kokoro_voice") or vp["voice"] or "am_michael"),
+                 "speed": float(cfg.get("voice_speed") or vp["speed"] or 1.08),
+-                "output": str(voice_dst),
++                "output": str(adir / "staged-narration.wav"),
+                 "skip_existing": skip_existing,
+             })
+ 
+@@ -1386,27 +1415,25 @@
+         if rc != 0:
+             raise RuntimeError(f"Batch audio forge failed (exit {rc}). Check console log above.")
+ 
+-        if include_voice and align_voice and voice_dst.exists() and PACK_WHATIF_CLI.exists():
++        staged_voice = adir / "staged-narration.wav"
++        if staged_voice.is_file():
+             with JOBS_LOCK:
+                 job["stage"] = "Aligning words.json via stable-ts..."
+                 job["progress"] = 89
+             al_cmd = [
+-                sys.executable, str(PACK_WHATIF_CLI), "align-voice",
+-                "--input", str(voice_dst), "--wav-out", str(voice_dst),
+-                "--words-out", str(proj_dir / "voice" / "words.json"), "--fps", "30",
++                sys.executable, str(PACK_WHATIF_CLI), "replace-narration",
++                "--remotion-root", str(ws_root), "--slug", slug, "--input", str(staged_voice),
+             ]
+-            if (proj_dir / "SCRIPT.md").exists():
+-                al_cmd += ["--script-text", str(proj_dir / "SCRIPT.md")]
+             r_al = subprocess.run(al_cmd, capture_output=True, text=True)
+             if r_al.returncode == 0:
+-                _log(job, "[align-voice] Re-aligned words.json cleanly.")
++                _log(job, "Promoted validated narration, alignment, karaoke and mix.")
+                 with JOBS_LOCK:
+                     rjob["meta"]["has_words_json"] = True
+             else:
+                 raise RuntimeError(f"Voice alignment failed: {(r_al.stderr or r_al.stdout)[-300:]}")
+ 
+         preview_wav = voice_dst if voice_dst.exists() else None
+-        if remaster:
++        if remaster and not staged_voice.is_file():
+             studio_mjs = Path(rjob.get("meta", {}).get("audio_studio_path") or "")
+             if not studio_mjs.is_file():
+                 raise RuntimeError("Mastering requested, but episode audio_studio.mjs is missing.")
+@@ -2338,14 +2365,13 @@
+             if role not in {"voice", "music", "sfx"}:
+                 self._send_json({"error": "Unknown audio injection role."}, 400)
+                 return
+-            align_voice = bool(body.get("align_voice", False))
+             remaster = bool(body.get("remaster_audio", False))
+             rjob = JOBS.get(rjid)
+             if not ajob or not rjob:
+                 self._send_json({"error": "Select a finished audio track and a Render Studio episode bundle first."}, 404)
+                 return
+             wav_p = Path(ajob.get("outputs", {}).get("wav_path") or "")
+-            if not wav_p.exists():
++            if not wav_p.is_file():
+                 self._send_json({"error": "Audio WAV output not ready yet."}, 400)
+                 return
+             ws_root = Path(rjob["meta"]["ws_root"])
+@@ -2368,29 +2394,26 @@
+                     return
+             notes: list[str] = []
+             if role == "voice":
++                if ajob.get("engine") == "f5tts" or ajob.get("config", {}).get("engine") == "f5tts":
++                    self._send_json({"error": "The stock F5-TTS checkpoint is restricted to noncommercial research."}, 400)
++                    return
++                if rjob.get("status") in ("rendering", "muxing", "qa"):
++                    self._send_json({"error": "Wait for the running render before changing its inputs."}, 409)
++                    return
+                 dst = ws_root / "projects" / slug / "voice" / "voice.wav"
+-                dst.parent.mkdir(parents=True, exist_ok=True)
+-                shutil.copy2(wav_p, dst)
+-                notes.append(f"Copied -> projects/{slug}/voice/voice.wav")
+-                if align_voice:
+-                    if not PACK_WHATIF_CLI.exists():
+-                        self._send_json({"error": "Voice alignment requested but whatif_cli.py is missing."}, 500)
+-                        return
+-                    al_cmd = [
+-                        sys.executable, str(PACK_WHATIF_CLI), "align-voice",
+-                        "--input", str(dst), "--wav-out", str(dst),
+-                        "--words-out", str(dst.parent / "words.json"), "--fps", "30",
+-                    ]
+-                    script_path = ws_root / "projects" / slug / "SCRIPT.md"
+-                    if script_path.is_file():
+-                        al_cmd.extend(["--script-text", str(script_path)])
+-                    r_al = subprocess.run(al_cmd, capture_output=True, text=True)
+-                    if r_al.returncode != 0:
+-                        self._send_json({"error": f"Voice was copied but alignment failed: {(r_al.stderr or r_al.stdout)[-240:].strip()}"}, 500)
+-                        return
+-                    notes.append("Re-aligned words.json via stable-ts!")
+-                    with JOBS_LOCK:
+-                        rjob["meta"]["has_words_json"] = True
++                result = subprocess.run([
++                    sys.executable, str(PACK_WHATIF_CLI), "replace-narration",
++                    "--remotion-root", str(ws_root), "--slug", slug, "--input", str(wav_p),
++                ], capture_output=True, text=True, encoding="utf-8", errors="replace")
++                if result.returncode:
++                    self._send_json({"error": (result.stderr or result.stdout)[-720:].strip()}, 409)
++                    return
++                remaster = False
++                with JOBS_LOCK:
++                    rjob["meta"]["has_words_json"] = True
++                    rjob["meta"]["has_audio"] = True
++                    rjob["meta"]["audio_path"] = str(ep_audio / "mix.wav")
++                notes.append("Promoted narration, aligned words, karaoke and mastered mix together.")
+             elif role == "music":
+                 dst = ws_root / "projects" / slug / "audio" / "music.wav"
+                 dst.parent.mkdir(parents=True, exist_ok=True)
+--- a/static/index.html
++++ b/static/index.html
+@@ -619,7 +619,7 @@
+         <h2>F5-TTS Voice Reference Vault</h2>
+         <div class="dropzone" id="voiceRefDropzone" style="padding:16px 12px;margin-bottom:10px;">
+           <div class="drop-title" style="font-size:13px;">&#129516; Drop 3–10s voice clip (<code>.wav</code>/<code>.mp3</code>)</div>
+-          <div class="drop-sub" style="font-size:11px;">Zero-shot narrator voice cloning via F5-TTS v1 (MIT)</div>
++          <div class="drop-sub" style="font-size:11px;">Research-only voice cloning via F5-TTS v1 (CC BY-NC 4.0)</div>
+           <input type="file" id="voiceRefInput" accept=".wav,.mp3,.flac,.m4a,.ogg" class="hidden" />
+         </div>
+         <div class="job-list" id="voiceRefList" style="max-height:190px;"></div>
+@@ -672,7 +672,7 @@
+           </button>
+           <button class="engine-card" data-engine="f5tts">
+             <div class="job-top"><span class="job-slug">&#129516; F5-TTS v1 Base</span><span class="badge b-ready" id="st_f5tts">CHECKING</span></div>
+-            <div class="job-meta">MIT &bull; 5-Second Zero-Shot Voice Cloner (4–6 GB VRAM)</div>
++            <div class="job-meta">CC BY-NC 4.0 &bull; Noncommercial research</div>
+           </button>
+           <button class="engine-card" data-engine="moss-sfx">
+             <div class="job-top"><span class="job-slug">&#128165; MOSS-SFX v2.0</span><span class="badge b-ready" id="st_moss-sfx">CHECKING</span></div>
+@@ -952,14 +952,17 @@
+       $("btnRemasterAudio").classList.toggle("hidden", !m.has_audio_studio);
+ 
+       const badge = $("jobBadge");
+-      badge.textContent = (job.status || "ready").toUpperCase();
++      badge.textContent = job.status === "done"
++        ? (job.release_ready ? "RELEASE READY" : `QA ${job.qa_status || "INCOMPLETE"}`)
++        : (job.status || "ready").toUpperCase();
+       badge.className = `badge b-${job.status || "ready"}`;
+ 
+       if (populateControls) {
+         const sel = $("selComp");
+         sel.innerHTML = "";
+         const comps = m.compositions && m.compositions.length ? m.compositions : ["EpisodeShort2K", "EpisodeShort1080"];
+-        const ordered = [...comps].sort((a, b) => (a === "EpisodeShort2K" ? -1 : b === "EpisodeShort2K" ? 1 : a === "EpisodeShort1080" ? -1 : 0));
++        const master = m.manifest?.compositions?.master || "EpisodeShort2K";
++        const ordered = [...comps].sort((a, b) => Number(b === master) - Number(a === master));
+         for (const c of ordered) {
+           const opt = document.createElement("option");
+           opt.value = c;

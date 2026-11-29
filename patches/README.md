@@ -1,15 +1,13 @@
-# Voidmetric companion integration patch
+# Voidmetric PC Studio companion patches
 
-The current coding workspace permits edits only inside the anime-whatif-3d-voidmetric repository. The companion runtime at F:\burgess\voidmetric-pc-renderer is mounted for inspection but is outside the writable root.
+`voidmetric-pc-renderer-audio-fixes.patch` is the audited Step 0 baseline. `voidmetric-pc-renderer-release-contract.patch` builds on that baseline. It evaluates the actual Remotion composition, passes MSAA as input, seeks audio for preview trims, and reads the same QA verdict as the CLI. Tab 4 stages narration replacement through the shared CLI.
 
-The file `voidmetric-pc-renderer-audio-fixes.patch` was generated against the live companion server and Tab 4 interface. It was applied to an isolated copy with `git apply --ignore-whitespace`; the modified Python server compiled and Tab 4 JavaScript passed `node --check`.
-
-On the local Windows machine, run this reviewed one-step installer:
+Apply the patches on the Windows workstation with the adjacent `voidmetric-pc-renderer` directory:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File F:\burgess\anime-whatif-3d-voidmetric\scripts\Apply_Voidmetric_Fixes.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\Apply_Voidmetric_Fixes.ps1 -ApplyReleaseContract -SkipMirrors
 ```
 
-The installer first checks whether the patch is already applied, verifies that it fits the current companion files, creates timestamped backups, applies it, syntax-checks the patched files, and synchronizes the two local skill mirrors with hash verification.
+The installer checks each patch against the companion version, creates timestamped backups, and syntax-checks Python and Tab 4. Restore the matching timestamped pair of `server.py` and `static/index.html` from their backups to roll back.
 
-The companion patch makes voice alignment/mastering failures visible, schedules SFX injections at an explicit user-selected frame, passes the authored SCRIPT.md during standalone voice alignment, and stops labeling an unmastered stem as a completed mastered mix. A complete GPU-generated episode still needs an end-to-end listening and rendering pass before release.
+PC Studio can open legacy ZIPs as previews. A full candidate requires a sealed episode and the shared release audit. After both benchmarks have passing reports and approved reviews, set `VOIDMETRIC_BENCHMARK_APPROVALS` to the local approval registry. See [release qualification](../references/RELEASE_QUALIFICATION.md) for the required evidence and workflow milestones.

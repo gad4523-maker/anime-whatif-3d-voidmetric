@@ -144,10 +144,10 @@ export const OCCLUDERS: FramingTrack<FramingOccluder> = {};
 const CAMS: Partial<Record<number, CamKey[]>> = {};
 const FOCUS_POINTS: Partial<Record<number, (f: number) => V3>> = {};
 
-export const camAt = (id: number, f: number): CamState => {
+export const camAt = (id: number, f: number, presentationFrame = f): CamState => {
   const keys = CAMS[id];
   if (!keys?.length) throw new Error("Author camera keys for shot " + shotById.get(id)?.name);
-  return applyImpactKicks15Hz(runCamKeys(keys, f), f, KICKS);
+  return applyImpactKicks15Hz(runCamKeys(keys, f), presentationFrame, KICKS);
 };
 
 export const cameraCutBetween = (id: number, a: number, b: number) =>

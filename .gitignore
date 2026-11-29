@@ -4,6 +4,7 @@ __pycache__/
 *.pyc
 .venv/
 remotion-tmp/
+.remotion/
 puppeteer_dev_chrome_profile-*/
 remotion-webpack-bundle-*/
 

@@ -191,7 +191,9 @@ void main() {
   #endif
   vec4 wp = modelMatrix * vec4(transformed, 1.0);
   vWorldPos = wp.xyz;
-  vWorldNormal = normalize(mat3(modelMatrix) * objectNormal);
+  vec3 viewNormal = normalMatrix * objectNormal;
+  vWorldNormal = normalize(vec3(dot(viewMatrix[0].xyz, viewNormal),
+    dot(viewMatrix[1].xyz, viewNormal), dot(viewMatrix[2].xyz, viewNormal)));
   vObjRight = normalize(mat3(modelMatrix) * vec3(1.0, 0.0, 0.0));
   vObjUp = normalize(mat3(modelMatrix) * vec3(0.0, 1.0, 0.0));
   vObjFwd = normalize(mat3(modelMatrix) * vec3(0.0, 0.0, 1.0));
@@ -251,7 +253,7 @@ float evalAnalyticFaceSdf(vec2 uv) {
   float cheekCurve = 0.09 * exp(-pow((y - 0.44) / 0.16, 2.0));
   float noseRidge = -0.07 * exp(-pow((y - 0.36) / 0.09, 2.0)) * exp(-pow((x - 0.5) / 0.14, 2.0));
   float browCut = 0.06 * exp(-pow((y - 0.66) / 0.10, 2.0));
-  float chinTaper = -0.10 * smoothstep(0.24, 0.04, y);
+  float chinTaper = -0.10 * (1.0 - smoothstep(0.04, 0.24, y));
   return clamp(x + cheekCurve + noseRidge + browCut + chinTaper, 0.0, 1.0);
 }
 
@@ -301,7 +303,7 @@ void main() {
   // 1b) Warm Subsurface Scattering (SSS) Band along the Cel/SDF Terminator (Hoyoverse translucent anime skin!)
   if (uSssStrength > 0.002) {
     float termEdge = pow(clamp(4.0 * lit * (1.0 - lit), 0.0, 1.0), 0.72);
-    float wideTerm = smoothstep(uSssWidth, 0.0, abs(rawNdl - 0.02)) * (1.0 - uIsFace * 0.55);
+    float wideTerm = (1.0 - smoothstep(0.0, max(uSssWidth, 0.0001), abs(rawNdl - 0.02))) * (1.0 - uIsFace * 0.55);
     float sssBand = max(termEdge, wideTerm * 0.65) * smoothstep(-0.35, 0.15, rawNdl + uIsFace * 0.4);
     col += uSssColor * albedo * sssBand * uSssStrength * inkMask;
   }
@@ -1800,6 +1802,8 @@ export function applyXRayMode(root: THREE.Group, overlays: THREE.Group[], on: bo
 
 /** Utility: create crisp sRGB CanvasTexture with high anisotropy */
 export function makeCanvasTex(w: number, h: number, draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void): THREE.CanvasTexture {
+  // Node evaluates poses and meshes without uploading color textures.
+  if (typeof document === "undefined") return new THREE.CanvasTexture(null!);
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;

@@ -6,6 +6,7 @@
 //     morph targets, embedded delighted PNG albedo textures, AND Three.js shadows work 100% natively (placed on `NOINK`!).
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { readGLTF, type GltfSource } from "./gltf_source";
 import CustomShaderMaterial from "three-custom-shader-material/vanilla";
 import { NOINK } from "../bridge/ink";
 import { ANIME_LIGHT, getHullMat, makeAnimeMat } from "./rig3d_core";
@@ -100,7 +101,9 @@ function buildSkinnedAnimeCSM(srcMat: THREE.Material | undefined, opts: AnimeGLB
       void main() {
         vec4 wp = modelMatrix * vec4(csm_Position, 1.0);
         vVoidWorldP = wp.xyz;
-        vVoidWorldN = normalize(mat3(modelMatrix) * csm_Normal);
+        vec3 viewNormal = normalMatrix * csm_Normal;
+        vVoidWorldN = normalize(vec3(dot(viewMatrix[0].xyz, viewNormal),
+          dot(viewMatrix[1].xyz, viewNormal), dot(viewMatrix[2].xyz, viewNormal)));
       }
     `,
     fragmentShader: /* glsl */ `
@@ -256,9 +259,9 @@ export function applyAnimeCelToObject(
  * in the OUTER Remotion React component BEFORE mounting `<ThreeCanvas>` (only mount `<ThreeCanvas>` once assets
  * are non-null, then call `continueRender(handle)`), so frame 0 renders 100% populated on the very first draw pass!
  */
-export async function loadAnimeGLB(url: string, opts: AnimeGLBOpts = {}): Promise<LoadedAnimeGLB> {
+export async function loadAnimeGLB(source: GltfSource, opts: AnimeGLBOpts = {}): Promise<LoadedAnimeGLB> {
   const loader = new GLTFLoader();
-  const gltf = await loader.loadAsync(url);
+  const gltf = await readGLTF(loader, source);
   const root = new THREE.Group();
   const scene = gltf.scene;
   root.add(scene);

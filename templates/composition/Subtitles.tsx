@@ -6,11 +6,12 @@
 import React from "react";
 import { staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import { SUBTITLE_CHUNKS } from "./subtitles_data";
+import { CAPTION_LAYOUT as layout } from "./caption_layout";
 
 const FONT_CSS = `
 @font-face {
   font-family: 'VoidmetricBlack';
-  src: url('${staticFile("fonts/Montserrat-Black.ttf")}') format('truetype');
+  src: url('${staticFile(layout.font)}') format('truetype');
   font-weight: 900;
   font-style: normal;
   font-display: block;
@@ -34,11 +35,11 @@ export const SubtitlesOverlay: React.FC<{ frameOverride?: number }> = ({ frameOv
           position: "absolute",
           left: 0,
           right: 0,
-          bottom: `${Math.round(height * 0.145)}px`,
+          bottom: `${Math.round(height * layout.bottom)}px`,
           display: "flex",
           justifyContent: "center",
           alignItems: "center",
-          padding: `0 ${Math.round(54 * scale)}px`,
+          padding: `0 ${Math.round(layout.sidePadding * scale)}px`,
           pointerEvents: "none",
           zIndex: 50,
         }}
@@ -49,8 +50,8 @@ export const SubtitlesOverlay: React.FC<{ frameOverride?: number }> = ({ frameOv
             flexWrap: "wrap",
             justifyContent: "center",
             alignItems: "center",
-            gap: `${Math.round(10 * scale)}px ${Math.round(14 * scale)}px`,
-            maxWidth: `${Math.round(920 * scale)}px`,
+            gap: `${Math.round(layout.rowGap * scale)}px ${Math.round(layout.wordGap * scale)}px`,
+            maxWidth: `${Math.round(layout.maxWidth * scale)}px`,
           }}
         >
           {chunk.words.map((w, i) => {
@@ -75,7 +76,7 @@ export const SubtitlesOverlay: React.FC<{ frameOverride?: number }> = ({ frameOv
               else if (w.tone === "gold") color = "#ffea8a";
             }
 
-            const s1 = Math.max(2, Math.round(5 * scale));
+            const s1 = Math.max(2, Math.round(layout.outline * scale));
             const s2 = Math.max(2, Math.round(3 * scale));
             const dropY = Math.round(5 * scale);
             const textShadow = [
@@ -99,9 +100,9 @@ export const SubtitlesOverlay: React.FC<{ frameOverride?: number }> = ({ frameOv
                 style={{
                   fontFamily: "'VoidmetricBlack', 'Segoe UI Black', 'Arial Black', Impact, sans-serif",
                   fontWeight: 900,
-                  fontSize: `${Math.round(66 * scale)}px`,
-                  lineHeight: 1.08,
-                  letterSpacing: "0.02em",
+                  fontSize: `${Math.round(layout.fontSize * scale)}px`,
+                  lineHeight: layout.lineHeight,
+                  letterSpacing: `${layout.letterSpacing}em`,
                   textTransform: "uppercase",
                   color,
                   textShadow,

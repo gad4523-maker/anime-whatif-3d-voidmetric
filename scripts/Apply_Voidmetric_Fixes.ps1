@@ -1,7 +1,8 @@
-# Apply the reviewed companion audio patch and synchronize both skill mirrors.
+# Apply the reviewed companion patches and synchronize both skill mirrors.
 # Run on the Windows PC that contains the F:\burgess workspace.
 param(
-    [switch]$SkipMirrors
+    [switch]$SkipMirrors,
+    [switch]$ApplyReleaseContract
 )
 
 $ErrorActionPreference = 'Stop'
@@ -9,6 +10,7 @@ $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $burgess = Split-Path -Parent $repo
 $renderer = Join-Path $burgess 'voidmetric-pc-renderer'
 $patch = Join-Path $repo 'patches\voidmetric-pc-renderer-audio-fixes.patch'
+$releasePatch = Join-Path $repo 'patches\voidmetric-pc-renderer-release-contract.patch'
 $server = Join-Path $renderer 'server.py'
 $ui = Join-Path $renderer 'static\index.html'
 
@@ -16,22 +18,34 @@ foreach ($path in @($renderer, $patch, $server, $ui)) {
     if (-not (Test-Path -LiteralPath $path)) { throw "Missing required path: $path" }
 }
 
-# A reverse check makes this safe to rerun after the patch has been applied.
-& git -C $renderer apply --reverse --check --ignore-whitespace $patch 2>$null
-$alreadyApplied = $LASTEXITCODE -eq 0
-if ($alreadyApplied) {
-    Write-Host 'Companion renderer patch is already applied.'
-} else {
-    & git -C $renderer apply --check --ignore-whitespace $patch
+function Install-CompanionPatch([string]$Path, [string]$Label) {
+    & git -C $renderer apply --reverse --check --ignore-whitespace $Path 2>$null
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host "$Label is already applied."
+        return
+    }
+    & git -C $renderer apply --check --ignore-whitespace $Path
     if ($LASTEXITCODE -ne 0) {
         throw 'Companion files have changed since this patch was validated. Review conflicts before applying.'
     }
-    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
     Copy-Item -LiteralPath $server -Destination "$server.voidmetric-backup-$stamp" -ErrorAction Stop
     Copy-Item -LiteralPath $ui -Destination "$ui.voidmetric-backup-$stamp" -ErrorAction Stop
-    & git -C $renderer apply --ignore-whitespace $patch
+    & git -C $renderer apply --ignore-whitespace $Path
     if ($LASTEXITCODE -ne 0) { throw 'Companion patch application failed; original-file backups are available.' }
-    Write-Host 'Companion renderer audio patch applied successfully.'
+    Write-Host "$Label applied successfully."
+}
+
+$releaseApplied = $false
+if (Test-Path -LiteralPath $releasePatch) {
+    & git -C $renderer apply --reverse --check --ignore-whitespace $releasePatch 2>$null
+    $releaseApplied = $LASTEXITCODE -eq 0
+}
+if (-not $releaseApplied) {
+    Install-CompanionPatch $patch 'Companion audio fixes'
+}
+if ($ApplyReleaseContract) {
+    Install-CompanionPatch $releasePatch 'Companion release contract'
 }
 
 & python -m py_compile $server

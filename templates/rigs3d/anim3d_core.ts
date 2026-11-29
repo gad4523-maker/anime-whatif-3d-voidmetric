@@ -406,12 +406,13 @@ export function blendPoseSnapshots(a: PoseSnapshot, b: PoseSnapshot, u: number):
   const x = clamp01(u);
   const k = x * x * x * (x * (6 * x - 15) + 10);
   const rot = {} as Record<JointName, Vec3Tuple>;
+  const euler = new THREE.Euler();
+  const from = new THREE.Quaternion(), to = new THREE.Quaternion();
   for (const j of ALL_JOINTS) {
-    rot[j] = [
-      lerp(a.rot[j][0], b.rot[j][0], k),
-      lerp(a.rot[j][1], b.rot[j][1], k),
-      lerp(a.rot[j][2], b.rot[j][2], k),
-    ];
+    from.setFromEuler(euler.set(...a.rot[j]));
+    to.setFromEuler(euler.set(...b.rot[j]));
+    euler.setFromQuaternion(from.slerp(to, k));
+    rot[j] = [euler.x, euler.y, euler.z];
   }
   return {
     hipsY: lerp(a.hipsY, b.hipsY, k),
@@ -480,8 +481,9 @@ const _ikAT = new THREE.Vector3();
 const _ikAxis = new THREE.Vector3();
 const _ikPole = new THREE.Vector3();
 const _ikQ = new THREE.Quaternion();
-const _ikParentQ = new THREE.Quaternion();
-const _ikWorldQ = new THREE.Quaternion();
+const _ikParent = new THREE.Matrix4();
+const _ikInv = new THREE.Matrix4();
+const _ikLinear = new THREE.Matrix3();
 
 /**
  * Closed-form Analytical Two-Bone Inverse Kinematics Solver (`rootBone -> midBone -> endBone`).
@@ -503,15 +505,18 @@ export function applyTwoBoneIK(
   midBone.updateWorldMatrix(true, false);
   endBone.updateWorldMatrix(true, false);
 
-  rootBone.getWorldPosition(_ikA);
-  midBone.getWorldPosition(_ikB);
-  endBone.getWorldPosition(_ikC);
+  _ikParent.copy(rootBone.parent?.matrixWorld ?? _ikParent.identity());
+  if (Math.abs(_ikParent.determinant()) < 1e-12) return;
+  _ikInv.copy(_ikParent).invert();
+  rootBone.getWorldPosition(_ikA).applyMatrix4(_ikInv);
+  midBone.getWorldPosition(_ikB).applyMatrix4(_ikInv);
+  endBone.getWorldPosition(_ikC).applyMatrix4(_ikInv);
 
   const l1 = _ikA.distanceTo(_ikB);
   const l2 = _ikB.distanceTo(_ikC);
   if (l1 < 1e-4 || l2 < 1e-4) return;
 
-  _ikAT.subVectors(worldTarget, _ikA);
+  _ikAT.copy(worldTarget).applyMatrix4(_ikInv).sub(_ikA);
   const rawDist = _ikAT.length();
   const epsilon = Math.min(0.004, l1 * 0.25, l2 * 0.25);
   const minDist = Math.abs(l1 - l2) + epsilon;
@@ -528,7 +533,8 @@ export function applyTwoBoneIK(
   const angRoot = Math.acos(cosRoot);
 
   // Build bend plane orthogonal to dirAT aligned toward worldPoleDir
-  _ikPole.copy(worldPoleDir).addScaledVector(dirAT, -worldPoleDir.dot(dirAT));
+  _ikPole.copy(worldPoleDir).applyMatrix3(_ikLinear.setFromMatrix4(_ikInv));
+  _ikPole.addScaledVector(dirAT, -_ikPole.dot(dirAT));
   if (_ikPole.lengthSq() < 1e-6) {
     // The supplied pole can be parallel to the target. Choose an axis that
     // is guaranteed to provide an orthogonal bend direction.
@@ -537,44 +543,31 @@ export function applyTwoBoneIK(
   }
   _ikPole.normalize();
 
-  // Desired world mid-joint position & desired upper/lower bone vectors
+  // Solve the triangle in the root parent's unscaled metric.
   const desiredMid = _ikA
     .clone()
     .addScaledVector(dirAT, Math.cos(angRoot) * l1)
     .addScaledVector(_ikPole, Math.sin(angRoot) * l1);
   const desiredUpper = desiredMid.clone().sub(_ikA).normalize();
-  const desiredEnd = _ikA.clone().addScaledVector(dirAT, dist);
-  const desiredLower = desiredEnd.clone().sub(desiredMid).normalize();
+  const desiredEnd = _ikA.clone().addScaledVector(dirAT, dist).applyMatrix4(_ikParent);
 
-  // 1. Rotate rootBone in world space -> local space
+  const initialRoot = rootBone.quaternion.clone();
+  const initialMid = midBone.quaternion.clone();
   _ikAB.subVectors(_ikB, _ikA).normalize();
   _ikQ.setFromUnitVectors(_ikAB, desiredUpper);
-  rootBone.getWorldQuaternion(_ikWorldQ);
-  const newRootWorldQ = _ikQ.clone().multiply(_ikWorldQ);
-  if (rootBone.parent) {
-    rootBone.parent.getWorldQuaternion(_ikParentQ);
-    const localTargetQ = _ikParentQ.clone().invert().multiply(newRootWorldQ);
-    rootBone.quaternion.slerp(localTargetQ, w);
-  } else {
-    rootBone.quaternion.slerp(newRootWorldQ, w);
-  }
+  const rootTarget = _ikQ.clone().multiply(initialRoot);
+  rootBone.quaternion.copy(rootTarget);
   rootBone.updateWorldMatrix(true, true);
 
-  // 2. Rotate midBone so endBone lands cleanly on desiredEnd
-  midBone.getWorldPosition(_ikB);
-  endBone.getWorldPosition(_ikC);
+  _ikInv.copy(midBone.parent?.matrixWorld ?? _ikInv.identity()).invert();
+  midBone.getWorldPosition(_ikB).applyMatrix4(_ikInv);
+  endBone.getWorldPosition(_ikC).applyMatrix4(_ikInv);
   _ikBC.subVectors(_ikC, _ikB).normalize();
+  const desiredLower = desiredEnd.applyMatrix4(_ikInv).sub(_ikB).normalize();
   _ikQ.setFromUnitVectors(_ikBC, desiredLower);
-  midBone.getWorldQuaternion(_ikWorldQ);
-  const newMidWorldQ = _ikQ.clone().multiply(_ikWorldQ);
-  if (midBone.parent) {
-    midBone.parent.getWorldQuaternion(_ikParentQ);
-    const localMidQ = _ikParentQ.clone().invert().multiply(newMidWorldQ);
-    midBone.quaternion.slerp(localMidQ, w);
-  } else {
-    midBone.quaternion.slerp(newMidWorldQ, w);
-  }
-  midBone.updateWorldMatrix(true, true);
+  rootBone.quaternion.copy(initialRoot.slerp(rootTarget, w));
+  midBone.quaternion.copy(initialMid.slerp(_ikQ.multiply(midBone.quaternion), w));
+  rootBone.updateWorldMatrix(true, true);
 }
 
 /** Convenience Foot-Lock IK: pins left/right foot cleanly to a floor point `(x, floorY, z)` so characters NEVER skate! */

@@ -8,6 +8,7 @@
 //   - 100% deterministic Remotion frame stepping (`setFrame(f, fps, springSubsteps)`) across `--concurrency=4`!
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { readGLTF, type GltfSource } from "./gltf_source";
 import { VRM, VRMHumanBoneName, VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
 import { VRMAnimation, VRMAnimationLoaderPlugin, createVRMAnimationClip } from "@pixiv/three-vrm-animation";
 import { NOINK } from "../bridge/ink";
@@ -62,6 +63,7 @@ export type LoadedVRM = {
   applyProceduralActing: (clip: VRMProceduralClip, tSec: number, amp?: number) => void;
   /** Deterministically evaluate `.vrma` animation + lookAt + spring-bone physics at exact frame `f` (`--concurrency=4` safe!). */
   setFrame: (f: number, fps?: number, springSubsteps?: number) => void;
+  bakeTimeline: (frameCount: number, drive?: (frame: number) => void, fps?: number, substeps?: number) => void;
   dispose: () => void;
 };
 
@@ -121,12 +123,12 @@ function setBoneRot(vrm: VRM, name: VRMHumanBoneName, x: number, y: number, z: n
  * with automatic VRM 0.x/1.0 orientation fix, optional height normalization, `ANIME_LIGHT` sync, and deterministic physics!
  */
 export async function loadVRMCharacter(
-  url: string,
+  source: GltfSource,
   opts: { targetHeight?: number; groundToZero?: boolean } = {}
 ): Promise<LoadedVRM> {
   const loader = new GLTFLoader();
   loader.register((parser) => new VRMLoaderPlugin(parser));
-  const gltf = await loader.loadAsync(url);
+  const gltf = await readGLTF(loader, source);
   const vrm = gltf.userData.vrm as VRM;
   const isVRM0 = vrm.meta?.metaVersion === "0";
 
@@ -195,6 +197,8 @@ export async function loadVRMCharacter(
   let activeLoop = true;
   let activeTimeScale = 1.0;
   let lastSteppedFrame = -1;
+  let lastStepFps = 0;
+  let baked: {nodes: THREE.Object3D[]; morphs: number[][]; stride: number; frames: Float64Array; fps: number} | null = null;
 
   const syncLighting = (lOpts: { shadeStrength?: number; rimStrength?: number } = {}) => {
     const shMix = lOpts.shadeStrength ?? 0.38;
@@ -419,6 +423,20 @@ export async function loadVRMCharacter(
     }
   };
 
+  function evaluateAction(frame: number, fps: number) {
+    if (!activeAction) return;
+    const duration = Math.max(1e-4, activeAction.getClip().duration);
+    const time = frame / fps * activeTimeScale;
+    mixer.setTime(activeLoop ? (time % duration + duration) % duration : Math.min(time, duration - 1e-4));
+  }
+
+  function advance(frame: number, fps: number, steps: number, drive?: (frame: number) => void) {
+    drive?.(frame);
+    evaluateAction(frame, fps);
+    root.updateWorldMatrix(true, true);
+    for (let n = 0; n < steps; n++) vrm.update(1 / (fps * steps));
+  }
+
   return {
     vrm,
     root,
@@ -443,33 +461,63 @@ export async function loadVRMCharacter(
       act.play();
       activeAction = act;
       lastSteppedFrame = -1;
+      baked = null;
       return act;
     },
     applyProceduralActing,
-    setFrame(f: number, fps = 30, springSubsteps = 12) {
+    setFrame(f: number, fps = 30, _legacyPrerollFrames = 12) {
       const targetFrame = Math.max(0, Math.round(f));
-      const dt = 1 / fps;
-      const evalMixerAt = (frameIdx: number) => {
-        if (!activeAction) return;
-        const dur = Math.max(1e-4, activeAction.getClip().duration);
-        const rawT = frameIdx * dt * activeTimeScale;
-        const t = activeLoop ? ((rawT % dur) + dur) % dur : Math.min(rawT, dur - 1e-4);
-        mixer.setTime(t);
-      };
-
-      // Deterministic non-sequential worker handling (Remotion `--concurrency=4`!)
-      if (targetFrame !== lastSteppedFrame + 1) {
-        vrm.springBoneManager?.reset();
-        const startF = Math.max(0, targetFrame - springSubsteps);
-        for (let k = startF; k <= targetFrame; k++) {
-          evalMixerAt(k);
-          vrm.update(dt);
+      if (baked) {
+        const {nodes, morphs, stride, frames, fps: bakedFps} = baked;
+        if (fps !== bakedFps || targetFrame * stride >= frames.length) throw new RangeError("Frame is outside the baked VRM timeline");
+        let i = targetFrame * stride;
+        for (const node of nodes) {
+          node.position.fromArray(frames, i); i += 3;
+          node.quaternion.fromArray(frames, i); i += 4;
+          node.scale.fromArray(frames, i); i += 3;
         }
-      } else {
-        evalMixerAt(targetFrame);
-        vrm.update(dt);
+        for (const weights of morphs) for (let j = 0; j < weights.length; j++) weights[j] = frames[i++];
+        root.updateWorldMatrix(true, true);
+        return;
       }
+      if (targetFrame < lastSteppedFrame || fps !== lastStepFps || lastSteppedFrame < 0) {
+        evaluateAction(0, fps);
+        root.updateWorldMatrix(true, true);
+        vrm.springBoneManager?.reset();
+        lastSteppedFrame = -1;
+      }
+      for (let k = lastSteppedFrame + 1; k <= targetFrame; k++) advance(k, fps, 1);
       lastSteppedFrame = targetFrame;
+      lastStepFps = fps;
+    },
+    bakeTimeline(frameCount, drive, fps = 30, substeps = 2) {
+      if (!Number.isInteger(frameCount) || frameCount <= 0 || !Number.isInteger(substeps) || substeps < 1 || !(fps > 0)) {
+        throw new RangeError("VRM bake requires positive frame count, FPS and substeps");
+      }
+      const nodes: THREE.Object3D[] = [];
+      const morphs: number[][] = [];
+      vrm.scene.traverse((node) => {
+        nodes.push(node);
+        const weights = (node as THREE.Mesh).morphTargetInfluences;
+        if (weights) morphs.push(weights);
+      });
+      const stride = nodes.length * 10 + morphs.reduce((n, weights) => n + weights.length, 0);
+      const frames = new Float64Array(stride * frameCount);
+      drive?.(0);
+      evaluateAction(0, fps);
+      root.updateWorldMatrix(true, true);
+      vrm.springBoneManager?.reset();
+      for (let f = 0; f < frameCount; f++) {
+        advance(f, fps, substeps, drive);
+        let i = f * stride;
+        for (const node of nodes) {
+          node.position.toArray(frames, i); i += 3;
+          node.quaternion.toArray(frames, i); i += 4;
+          node.scale.toArray(frames, i); i += 3;
+        }
+        for (const weights of morphs) { frames.set(weights, i); i += weights.length; }
+      }
+      baked = {nodes, morphs, stride, frames, fps};
     },
     dispose() {
       VRMUtils.deepDispose(vrm.scene);
@@ -478,10 +526,10 @@ export async function loadVRMCharacter(
 }
 
 /** Load any `.vrma` humanoid animation clip compatible with `@pixiv/three-vrm-animation`! */
-export async function loadVRMAnimation(url: string): Promise<VRMAnimation | null> {
+export async function loadVRMAnimation(source: GltfSource): Promise<VRMAnimation | null> {
   const loader = new GLTFLoader();
   loader.register((parser) => new VRMAnimationLoaderPlugin(parser));
-  const gltf = await loader.loadAsync(url);
+  const gltf = await readGLTF(loader, source);
   const list = gltf.userData.vrmAnimations as VRMAnimation[] | undefined;
   return list?.[0] ?? null;
 }

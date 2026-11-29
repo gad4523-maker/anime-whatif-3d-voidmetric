@@ -18,12 +18,13 @@ export function makeEnvTex(
   repeatX = 1,
   repeatY = 1
 ): THREE.CanvasTexture {
-  const c = document.createElement("canvas");
-  c.width = w;
-  c.height = h;
-  const ctx = c.getContext("2d")!;
-  draw(ctx, w, h);
-  const tex = new THREE.CanvasTexture(c);
+  const canvas = typeof document === "undefined" ? null : document.createElement("canvas");
+  if (canvas) {
+    canvas.width = w;
+    canvas.height = h;
+    draw(canvas.getContext("2d")!, w, h);
+  }
+  const tex = new THREE.CanvasTexture(canvas!);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = repeatX > 1 ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
   tex.wrapT = repeatY > 1 ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;

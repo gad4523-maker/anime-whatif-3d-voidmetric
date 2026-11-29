@@ -30,9 +30,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import zipfile
 from pathlib import Path
 from typing import Any
+
+try:
+    import release_contract as release
+except ModuleNotFoundError:
+    from scripts import release_contract as release
 
 PACK_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATES_DIR = PACK_ROOT / "templates"
@@ -57,6 +63,10 @@ def _normalized_aligned_words(raw: Any) -> list[dict[str, Any]]:
         end = row.get("end", row.get("e"))
         if start is None or end is None:
             raise ValueError(f"word {idx + 1} needs start/end or s/e timestamps")
+        start, end = float(start), float(end)
+        if (not math.isfinite(start) or not math.isfinite(end) or not 0 <= start <= end
+                or (normalized and start < normalized[-1]["start"])):
+            raise ValueError(f"word {idx + 1} has invalid or unordered timestamps")
         normalized.append({**row, "word": str(word), "start": start, "end": end})
     return normalized
 
@@ -101,14 +111,10 @@ def _blueprint_report(plan: Path, words_path: Path | None = None) -> dict[str, A
         issues.append("Fill the Shot-by-Shot Cinematography & Action Blueprint table using its original columns.")
         return {"status": "FAIL", "issues": issues, "shots": shots, "total_frames": total}
 
-    word_frames: set[tuple[str, int]] = set()
+    aligned = []
     if words_path:
         try:
             aligned = _normalized_aligned_words(json.loads(words_path.read_text(encoding="utf-8-sig")))
-            word_frames = {
-                (str(w.get("word", w.get("text", ""))).strip(".,!?;:\"'").casefold(), round(float(w["start"]) * 30))
-                for w in aligned
-            }
         except (OSError, ValueError, KeyError, TypeError) as exc:
             issues.append(f"Unable to read aligned word frames from {words_path}: {exc}")
 
@@ -145,7 +151,7 @@ def _blueprint_report(plan: Path, words_path: Path | None = None) -> dict[str, A
             anchor, action = int(anchor_raw), int(action_raw)
             if not (0 <= anchor < total and a <= action < b and 0 <= anchor - action <= 3):
                 issues.append(f"{sid}: {label} must land in its shot 0–3 frames before its timeline anchor.")
-            if kind.lower() == "word" and (label.strip(".,!?;:\"'").casefold(), anchor) not in word_frames:
+            if kind.lower() == "word" and not any(round(a * 30) == anchor for a, _ in _phrase_times(aligned, label)):
                 issues.append(f"{sid}: word {label!r} at frame {anchor} needs a matching aligned words.json entry.")
             cues.append({"kind": kind.lower(), "label": label, "anchor_frame": anchor, "action_frame": action})
 
@@ -162,12 +168,13 @@ def _blueprint_report(plan: Path, words_path: Path | None = None) -> dict[str, A
 
         keys = re.search(r"(?:^|;\s*)keys=(\d+(?:\s*,\s*\d+){1,3})(?:;|$)", motion)
         lenses = re.search(rf"(?:^|;\s*)fov=({number}(?:\s*,\s*{number}){{0,3}})(?:;|$)", motion)
+        rolls = re.search(rf";\s*roll=({number})(?:\.\.({number}))?deg(?:;|$)", motion)
         key_frames = [int(k) for k in keys[1].split(",")] if keys else []
         fovs = [float(v) for v in lenses[1].split(",")] if lenses else []
         if (not key_frames or key_frames[0] != a or key_frames != sorted(set(key_frames)) or key_frames[-1] >= b
             or len(fovs) not in {1, len(key_frames)} or not all(0 < v < 180 for v in fovs)
             or not re.search(r";\s*move=[^;]+", motion) or not re.search(rf";\s*peak=\d+(?:\.\d+)?px/f(?:;|$)", motion)
-            or not re.search(rf";\s*roll={number}(?:\.\.{number})?deg(?:;|$)", motion)):
+            or not rolls):
             issues.append(f"{sid}: supply 2–4 ordered key frames, FOV(s), moves, peak px/f, and roll in degrees.")
         dof_match = re.fullmatch(r"cInf=(\d+(?:\.\d+)?);\s*focus=(?:focusOnPoint\s+.+|rackFocusPull\s+.+->.+|off)", dof)
         if not dof_match:
@@ -186,6 +193,8 @@ def _blueprint_report(plan: Path, words_path: Path | None = None) -> dict[str, A
         shots.append({
             "id": sid, "a": a, "b": b, "shot_type": shot_type, "anchors": cues,
             "key_frames": key_frames, "fov_keys_deg": fovs,
+            "eye_ndc": [float(eye[1]), float(eye[2])] if eye else None,
+            "roll_deg": sorted([float(rolls[1]), float(rolls[2] or rolls[1])]) if rolls else None,
             "cInf": float(dof_match[1]) if dof_match else None,
             "light": transition[1].strip() if transition else None,
             "xfade": int(transition[2]) if transition else None,
@@ -276,6 +285,7 @@ def cmd_init_episode(args: argparse.Namespace) -> None:
         ("rig3d_core.ts", "rig3d_core.ts"),
         ("rig3d_mc.ts", "rig3d_mc.ts"),
         ("rig3d_guest_template.ts", "rig3d_guest.ts"),
+        ("gltf_source.ts", "gltf_source.ts"),
         ("anim3d_core.ts", "anim3d_core.ts"),
         ("props3d_core.ts", "props3d_core.ts"),
         ("vrm_core.ts", "vrm_core.ts"),
@@ -290,12 +300,13 @@ def cmd_init_episode(args: argparse.Namespace) -> None:
     copy_if_missing(TEMPLATES_DIR / "composition" / "world_fx_core.ts", src_dir / "world_fx.ts")
     for comp_file in [
         "Subtitles.tsx",
+        "caption_layout.ts",
         "sakuga_fx.tsx",
         "cam3d_core.ts",
         "env3d_core.ts",
         "lights.ts",
         "subtitles_data.ts",
-        *(["LookCheck3D.tsx", "story.ts", "cast.ts", "world.ts"] if production else []),
+        *(["LookCheck3D.tsx", "story.ts", "cast.ts", "world.ts", "scene_framing.ts"] if production else []),
     ]:
         copy_if_missing(TEMPLATES_DIR / "composition" / comp_file, src_dir / comp_file)
 
@@ -592,17 +603,26 @@ def _segment_hits_box(origin: list[float], end: list[float], lo: list[float], hi
 
 
 def _framing_camera(sample: dict[str, Any], aspect: float):
-    pos, look = _xyz(sample["pos"]), _xyz(sample["look"])
     fov, roll = float(sample["fov"]), float(sample["roll"])
-    if not (0 < fov < 180 and math.isfinite(roll)) or pos == look:
-        raise ValueError("invalid lens, roll, or coincident pos/look")
-    fwd = _vec_norm(_vec_sub(look, pos))
-    right = _vec_cross(fwd, [0.0, 1.0, 0.0])
-    right = [1.0, 0.0, 0.0] if math.hypot(*right) < 1e-10 else _vec_norm(right)
-    up = _vec_cross(right, fwd)
-    c, s = math.cos(roll), math.sin(roll)
-    rx = [r * c + u * s for r, u in zip(right, up)]
-    uy = [u * c - r * s for r, u in zip(right, up)]
+    if not (0 < fov < 180 and math.isfinite(roll)):
+        raise ValueError("invalid lens or roll")
+    if "matrix" in sample:
+        matrix = sample["matrix"]
+        if len(matrix) != 16:
+            raise ValueError("camera matrix must contain 16 elements")
+        pos, rx, uy = _xyz(matrix[12:15]), _xyz(matrix[:3]), _xyz(matrix[4:7])
+        fwd = [-v for v in _xyz(matrix[8:11])]
+    else:
+        pos, look = _xyz(sample["pos"]), _xyz(sample["look"])
+        if pos == look:
+            raise ValueError("coincident camera position and look target")
+        fwd = _vec_norm(_vec_sub(look, pos))
+        right = _vec_cross(fwd, [0.0, 1.0, 0.0])
+        right = [1.0, 0.0, 0.0] if math.hypot(*right) < 1e-10 else _vec_norm(right)
+        up = _vec_cross(right, fwd)
+        c, s = math.cos(roll), math.sin(roll)
+        rx = [r * c + u * s for r, u in zip(right, up)]
+        uy = [u * c - r * s for r, u in zip(right, up)]
     ty = math.tan(math.radians(fov / 2))
 
     def project(point: list[float]) -> tuple[float, float, float, float, float]:
@@ -624,13 +644,26 @@ def _check_story_framing(args: argparse.Namespace) -> None:
     root = Path(args.remotion_root).resolve() if args.remotion_root else story_path.parents[3]
     if not (math.isfinite(args.aspect) and args.aspect > 0 and math.isfinite(args.min_margin) and args.min_margin >= 0):
         fail("Framing requires a positive finite aspect and a non-negative finite margin.")
-    data = _eval_story_cam_samples(story_path, root, framing=True)
+    scene_check = args.scene
+    try:
+        data = _eval_story_cam_samples(story_path, root, framing=True, scene=scene_check, aspect=args.aspect)
+    except ValueError as exc:
+        write_json(Path(args.output), {"mode": "scene", "overall_status": "INCOMPLETE", "missing_evidence": [str(exc)]})
+        fail(str(exc))
     samples_by_id: dict[Any, list[dict[str, Any]]] = {s["id"]: [] for s in data["shots"]}
     for sample in data["samples"]:
         samples_by_id[sample["sid"]].append(sample)
 
     plan_shots: dict[Any, dict[str, Any]] = {}
     plan_issues: list[str] = []
+    missing_evidence = ["Scene review needs the locked blueprint"] if scene_check and not args.plan else []
+    caption_rects = {}
+    if scene_check:
+        try:
+            caption_rects = _caption_rects(root, data["caption_layout"], data["caption_chunks"],
+                                           args.height, args.aspect, data["total"])
+        except (OSError, ImportError, KeyError, TypeError, ValueError) as exc:
+            missing_evidence.append(f"Missing or invalid caption geometry: {exc}")
     if args.plan:
         plan = Path(args.plan).resolve()
         words = Path(args.words_json).resolve() if args.words_json else plan.parent / "voice" / "words.json"
@@ -647,6 +680,8 @@ def _check_story_framing(args: argparse.Namespace) -> None:
                 if actual.get("xfade") != planned["xfade"]:
                     plan_issues.append(f"Shot {actual['name']} XFADE differs from PLAN.md.")
                 keys = actual.get("camera_keys")
+                if keys is None and scene_check:
+                    missing_evidence.append(f"Shot {actual['id']} does not expose camera key evidence")
                 if keys is not None:
                     lenses = planned["fov_keys_deg"]
                     if len(lenses) == 1:
@@ -658,7 +693,7 @@ def _check_story_framing(args: argparse.Namespace) -> None:
                 plan_shots[actual["id"]] = planned
 
     reports = []
-    require_targets = bool(args.require_targets or args.plan or data["hasTargets"])
+    require_targets = bool(scene_check or args.require_targets or args.plan or data["hasTargets"])
     for shot in data["shots"]:
         samples = samples_by_id[shot["id"]]
         shot_type = shot.get("shot_type", plan_shots.get(shot["id"], {}).get("shot_type", "full_body"))
@@ -691,13 +726,24 @@ def _check_story_framing(args: argparse.Namespace) -> None:
                 record("ERROR", "camera/occluders", str(exc), f)
                 continue
             if require_targets and not sample["targets"]:
-                record("ERROR", "shot", "No FRAMING_TARGETS at rendered frame", f)
+                record("MISSING" if scene_check else "ERROR", "shot", "No target evidence at rendered frame", f)
+            near = sample.get("near", shot.get("near", 0.12))
+            far = sample.get("far", shot.get("far", 1200))
+            locked = plan_shots.get(shot["id"], {}) if scene_check and shot["a"] <= f < shot["b"] else {}
+            fov_keys = locked.get("fov_keys_deg") or []
+            if fov_keys and not min(fov_keys) - 0.25 <= sample["fov"] <= max(fov_keys) + 0.25:
+                record("LENS_ERROR", "camera", "Evaluated lens outside the locked FOV interval", f)
+            roll_interval = locked.get("roll_deg")
+            if roll_interval and not roll_interval[0] - 0.25 <= math.degrees(sample["roll"]) <= roll_interval[1] + 0.25:
+                record("ROLL_ERROR", "camera", "Evaluated roll outside the locked roll interval", f)
             hero_eyes = False
             for target in sample["targets"]:
                 num_targets += 1
                 name = target.get("name", "target")
                 try:
                     lo, hi = _bounds(target)
+                    corners = [_xyz(point) for point in target["corners"]] if target.get("corners") else [
+                        [x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
                     eyes = _target_points(target.get("eyes"))
                     contacts = _target_points(target.get("contact"))
                 except (ValueError, TypeError, KeyError) as exc:
@@ -705,16 +751,14 @@ def _check_story_framing(args: argparse.Namespace) -> None:
                     continue
 
                 margins = {"left": math.inf, "right": math.inf, "top": math.inf, "bottom": math.inf}
-                for x in (lo[0], hi[0]):
-                    for y in (lo[1], hi[1]):
-                        for z in (lo[2], hi[2]):
-                            _, _, depth, cx, cy = project([x, y, z])
-                            minimum("near_depth_m", depth, f, name)
-                            if depth < shot.get("near", 0.12) or depth > shot.get("far", 1200):
-                                record("CLIP_ERROR", name, "AABB crosses near/far clip plane", f)
-                            w, h = depth * ty * args.aspect, depth * ty
-                            for edge, margin in (("left", w + cx), ("right", w - cx), ("top", h - cy), ("bottom", h + cy)):
-                                margins[edge] = min(margins[edge], margin)
+                for point in corners:
+                    _, _, depth, cx, cy = project(point)
+                    minimum("near_depth_m", depth, f, name)
+                    if depth < near or depth > far:
+                        record("CLIP_ERROR", name, "AABB crosses near/far clip plane", f)
+                    w, h = depth * ty * args.aspect, depth * ty
+                    for edge, margin in (("left", w + cx), ("right", w - cx), ("top", h - cy), ("bottom", h + cy)):
+                        margins[edge] = min(margins[edge], margin)
                 if target.get("allowBottomCrop", allows_crop):
                     margins.pop("bottom")
                 for edge, margin in margins.items():
@@ -727,32 +771,41 @@ def _check_story_framing(args: argparse.Namespace) -> None:
                     hero_eyes |= kind == "eyes" and bool(points)
                     for point in points:
                         px, py, depth, _, _ = project(point)
-                        if depth < shot.get("near", 0.12) or depth > shot.get("far", 1200) or abs(px) > 1 or abs(py) > 1:
+                        if depth < near or depth > far or abs(px) > 1 or abs(py) > 1:
                             record("CLIP_ERROR", name, f"Critical {kind} point outside frustum", f)
                         if protect_subtitles and kind == "eyes":
                             minimum("eyes_y_ndc", py, f, name)
                             if py < -0.35:
                                 record("SUBTITLE_ERROR", name, "Eyes below subtitle-safe NDC y=-0.35", f)
+                            if any(left <= px <= right and bottom <= py <= top for left, right, bottom, top in caption_rects.get(f, [])):
+                                record("SUBTITLE_ERROR", name, "Eyes enter the karaoke caption rectangle", f)
+                            desired = locked.get("eye_ndc")
+                            if desired and f in locked["key_frames"] and math.hypot(px - desired[0], py - desired[1]) > 0.22:
+                                record("PLACEMENT_ERROR", name, "Eye placement diverges from the locked composition at a camera key", f)
                         num_rays += 1
                         for blocker, blocker_lo, blocker_hi in blockers:
                             if _segment_hits_box(pos, point, blocker_lo, blocker_hi):
                                 record("OCCLUSION_ERROR", name, f"{blocker} blocks {kind} sightline", f)
             if require_targets and protect_subtitles and not hero_eyes:
-                record("ERROR", "shot", "Medium/closeup has no explicit eyes point", f)
+                record("MISSING" if scene_check else "ERROR", "shot", "Medium/closeup has no explicit eyes point", f)
 
-        failures = any(i["severity"] != "TIGHT_WARNING" for i in issues.values())
+        failures = any(i["severity"] not in {"TIGHT_WARNING", "MISSING"} for i in issues.values())
+        missing = any(i["severity"] == "MISSING" for i in issues.values())
         reports.append({
             "shot_id": shot["id"], "shot_type": shot_type,
             "sampled_frames": len(samples), "target_checks": num_targets, "sightline_rays": num_rays,
             "extremes": extremes, "issues": list(issues.values()),
-            "status": "FAIL" if failures else "WARN" if issues else "PASS" if num_targets else "UNCHECKED",
+            "status": "FAIL" if failures else "INCOMPLETE" if missing else "WARN" if issues else "PASS" if num_targets else "UNCHECKED",
         })
 
     failed_shots = [r["shot_id"] for r in reports if r["status"] == "FAIL"]
     failed = bool(failed_shots or plan_issues)
+    unfinished = missing_evidence or any(r["status"] == "INCOMPLETE" for r in reports)
     report = {
-        "mode": "story-ts", "aspect": args.aspect, "min_margin_m": args.min_margin,
-        "overall_status": "FAIL" if failed else "PASS",
+        "mode": "scene" if scene_check else "story-ts", "aspect": args.aspect, "min_margin_m": args.min_margin,
+        "overall_status": "FAIL" if failed else "INCOMPLETE" if unfinished else "PASS",
+        "missing_evidence": missing_evidence,
+        "captioned_frames": len(caption_rects),
         "sampled_frames": len(data["samples"]), "total_shots": len(reports),
         "target_checks": sum(r["target_checks"] for r in reports),
         "has_targets": data["hasTargets"], "has_occluders": data["hasOccluders"],
@@ -761,8 +814,45 @@ def _check_story_framing(args: argparse.Namespace) -> None:
     write_json(Path(args.output), report)
     print(f"Framing check {report['overall_status']} ({len(data['samples'])} camera samples, "
           f"{report['target_checks']} target checks, {len(failed_shots)} failed shots). Report: {args.output}")
-    if failed and not args.warn_only:
+    if (failed or unfinished) and not args.warn_only:
         sys.exit(1)
+
+
+def _caption_rects(root: Path, layout: dict, chunks: list[dict], height: int, aspect: float, total: int) -> dict:
+    from PIL import ImageFont
+
+    width, scale = round(height * aspect), height / 1920
+    px = lambda size: math.floor(size * scale + 0.5)
+    font_size = px(layout["fontSize"])
+    font = ImageFont.truetype(str(release.bundle_path(root, "public/" + layout["font"])), font_size)
+    line_height = font_size * layout["lineHeight"]
+    max_width = min(px(layout["maxWidth"]), width - px(layout["sidePadding"]) * 2)
+    padding = max(px(layout["outline"]), 2) + 2
+    line_gap, word_gap = px(layout["rowGap"]), px(layout["wordGap"])
+    bottom_in_px = math.floor(height * layout["bottom"] + 0.5)
+    rects = {}
+    prior_end = 0
+    for chunk in chunks:
+        a, b = chunk["fStart"], chunk["fEnd"]
+        if type(a) is not int or type(b) is not int or not prior_end <= a < b <= total:
+            raise ValueError("Caption chunks overlap or extend outside the locked timeline")
+        prior_end = b
+        line_widths = []
+        for word in chunk["words"]:
+            text = word["text"].upper()
+            length = font.getlength(text) + len(text) * font_size * layout["letterSpacing"]
+            if line_widths and line_widths[-1] + word_gap + length <= max_width:
+                line_widths[-1] += word_gap + length
+            else:
+                line_widths.append(length)
+        rows = []
+        for i, line_width in enumerate(reversed(line_widths)):
+            half = (line_width + 2 * padding) / width
+            y = bottom_in_px + i * (line_height + line_gap)
+            rows.append((-half, half, (y - padding) / height * 2 - 1, (y + line_height + padding) / height * 2 - 1))
+        for frame in range(a, b):
+            rects[frame] = rows
+    return rects
 
 
 # ---------------------------------------------------------------------------
@@ -797,11 +887,12 @@ def cmd_sync_subtitles(args: argparse.Namespace) -> None:
     if fps <= 0 or max_words <= 0:
         fail("--fps and --max-words must be positive integers.")
 
-    purple_kw = {w.strip().lower() for w in (args.accent_purple or "").split(",") if w.strip()}
-    gold_kw = {w.strip().lower() for w in (args.accent_gold or "").split(",") if w.strip()}
+    purple_kw = {_word_key("".join(_words_in(w))) for w in (args.accent_purple or "").split(",") if w.strip()}
+    gold_kw = {_word_key("".join(_words_in(w))) for w in (args.accent_gold or "").split(",") if w.strip()}
 
     chunks: list[dict[str, Any]] = []
     cur: list[dict[str, Any]] = []
+    previous = None
 
     def flush() -> None:
         nonlocal cur
@@ -816,12 +907,20 @@ def cmd_sync_subtitles(args: argparse.Namespace) -> None:
             continue
         f_start = int(round(float(item["start"]) * fps))
         f_end = max(f_start + 1, int(round(float(item["end"]) * fps)))
-        clean = re.sub(r"[^a-z0-9'-]+", "", text.lower())
+        clean = _word_key("".join(_words_in(text)))
         tone = "purple" if clean in purple_kw else ("gold" if clean in gold_kw else "normal")
+
+        if previous and f_start < previous["fEnd"]:
+            f_start = max(f_start, previous["fStart"] + 1)
+            f_end = max(f_end, f_start + 1)
+            previous["fEnd"] = f_start
+            if not cur:
+                chunks[-1]["fEnd"] = f_start
 
         if cur and (f_start - cur[-1]["fEnd"]) > int(round(0.35 * fps)):
             flush()
-        cur.append({"text": text, "fStart": f_start, "fEnd": f_end, "tone": tone})
+        previous = {"text": text, "fStart": f_start, "fEnd": f_end, "tone": tone}
+        cur.append(previous)
         if text.endswith((".", "!", "?", "—", ",")):
             flush()
         elif len(cur) >= max_words:
@@ -1041,121 +1140,228 @@ def cmd_compress_ref(args: argparse.Namespace) -> None:
 # 6. qa-audit (Wraps short_qa.py & checks Voidmetric Master Thresholds)
 # ---------------------------------------------------------------------------
 def cmd_qa_audit(args: argparse.Namespace) -> None:
-    video = Path(args.video).resolve()
-    shots_json = Path(args.shots_json).resolve()
-    qa_dir = Path(args.qa_dir).resolve()
-    short_qa = PACK_ROOT / "scripts" / "short_qa.py"
-
-    if not video.exists():
-        fail(f"Video not found: {video}")
-    if not shots_json.exists():
-        fail(f"shots.json not found: {shots_json}")
-    if not short_qa.exists():
-        fail(f"short_qa.py missing at: {short_qa}")
-
-    expected_dims = (1080, 1920) if args.profile == "cloud-1080p" else (1440, 2560)
-
-    uv_bin = shutil.which("uv")
-    if uv_bin:
-        qa_cmd = [uv_bin, "run", "--with", "numpy", "--with", "pillow", str(short_qa), str(video), str(qa_dir), str(shots_json)]
-    else:
-        qa_cmd = [sys.executable, str(short_qa), str(video), str(qa_dir), str(shots_json)]
-
-    proc = subprocess.run(qa_cmd, capture_output=True, text=True)
-    if proc.returncode != 0:
-        fail(f"short_qa.py failed (exit {proc.returncode}): {proc.stderr.strip() or proc.stdout.strip()}")
-
-    raw_out = proc.stdout
-    specs_m = re.search(r"SPECS\s+(\d+)x(\d+)\s+(\d+)/1 fps,\s+(\d+) frames,\s+([\d.]+) s", raw_out)
-    lufs_m = re.search(r"LOUDNESS I:\s*([-\d.]+)\s*LUFS\s*\|\s*LRA:\s*([\d.]+)\s*LU\s*\|\s*Peak:\s*([-\d.]+)\s*dBFS", raw_out)
-    frames_m = re.search(r"FRAMES\s+(\d+);\s+black\s+(\[[^\]]*\]);\s+unplanned white\s+(\[[^\]]*\]);\s+frozen spans >=12f\s+(\[[^\]]*\])", raw_out)
-    motion_m = re.search(r"MOTION mean diff\s+([\d.]+);\s+frames with diff<0\.3 \(held\):\s+(\d+)\s+\((\d+)%\)", raw_out)
-
-    failures: list[str] = []
-    parsed: dict[str, Any] = {
-        "profile": args.profile,
-        "expected_dims": f"{expected_dims[0]}x{expected_dims[1]}",
-        "video": str(video),
-        "qa_dir": str(qa_dir),
-        "size_mb": round(video.stat().st_size / (1024 * 1024), 2),
-    }
-
-    if specs_m:
-        w, h, fps, nframes, dur = int(specs_m.group(1)), int(specs_m.group(2)), int(specs_m.group(3)), int(specs_m.group(4)), float(specs_m.group(5))
-        parsed.update({"width": w, "height": h, "fps": fps, "frames": nframes, "duration_s": dur})
-        if (w, h) != expected_dims:
-            failures.append(f"Expected {expected_dims[0]}x{expected_dims[1]} ({args.profile}), got {w}x{h}")
-        if fps != 30:
-            failures.append(f"Expected 30 fps, got {fps}")
-    else:
-        failures.append("Could not parse SPECS line from short_qa.py output")
-
-    if lufs_m:
-        lufs, lra, peak = float(lufs_m.group(1)), float(lufs_m.group(2)), float(lufs_m.group(3))
-        parsed.update({"lufs": lufs, "lra_lu": lra, "peak_dbfs": peak})
-        if not (-16.5 <= lufs <= -13.0):
-            failures.append(f"Loudness {lufs} LUFS outside target [-16.5, -13.0]")
-    else:
-        failures.append("Could not parse LOUDNESS line from short_qa.py output")
-
-    if frames_m:
-        black = frames_m.group(2)
-        frozen = frames_m.group(4)
-        parsed.update({"black_frames": black, "unplanned_white": frames_m.group(3), "frozen_spans": frozen})
-        if black != "[]":
-            failures.append(f"Black frames detected: {black}")
-        if frozen != "[]":
-            failures.append(f"Frozen spans >=12f detected: {frozen}")
-
-    if motion_m:
-        mean_diff, held_n, held_pct = float(motion_m.group(1)), int(motion_m.group(2)), int(motion_m.group(3))
-        parsed.update({"mean_diff": mean_diff, "held_frames": held_n, "held_pct": held_pct})
-        if held_pct > 5:
-            failures.append(f"Held frames {held_pct}% exceeds 5% limit")
-
-    parsed["status"] = "PASS" if not failures else "FAIL"
-    parsed["failures"] = failures
-    parsed["raw_report"] = raw_out.strip()
-
+    video, shots, qa_dir = map(lambda value: Path(value).resolve(), (args.video, args.shots_json, args.qa_dir))
     out_path = Path(args.output).resolve()
-    write_json(out_path, parsed)
-    print(f"QA Audit [{args.profile}] {parsed['status']} ({len(failures)} failures). Report written to: {out_path}")
-    if failures:
+    report: dict[str, Any] = {
+        "schema_version": 1, "status": "INCOMPLETE", "fingerprint": None,
+        "profile": args.profile, "video": str(video), "failures": [], "missing_evidence": [],
+    }
+    failures, incomplete = report["failures"], report["missing_evidence"]
+    manifest = None
+    receipt: dict[str, Any] = {}
+    try:
+        if args.manifest:
+            location = Path(args.manifest).resolve()
+            root = location.parent
+            manifest = release.validate_manifest(root, release.read_json(location))
+            report["fingerprint"] = manifest["fingerprint"]
+            report["slug"] = manifest["slug"]
+            if root / manifest["files"]["shots"] != shots or manifest["profile"] != args.profile:
+                raise ValueError("Audit shots or render profile differs from the sealed bundle")
+            _validate_authored_impacts(root, manifest)
+            try:
+                report["wav_mastering"] = release.validate_mastering(root, manifest)
+            except ValueError as exc:
+                failures.append(str(exc))
+        else:
+            incomplete.append("No episode manifest supplied")
+        if not video.is_file() or not shots.is_file():
+            raise ValueError("QA needs an existing video and shots.json")
+        report["video_sha256"] = release.content_hash(video)
+        if manifest:
+            if not args.render_receipt:
+                incomplete.append("No evaluated render receipt supplied")
+            else:
+                receipt = release.read_json(Path(args.render_receipt))
+                expected = {"fingerprint": manifest["fingerprint"], "slug": manifest["slug"],
+                            "id": manifest["compositions"]["master"], "frames": manifest["frames"], "fps": manifest["fps"],
+                            "frame_range": None, "video_sha256": report["video_sha256"],
+                            **{k: manifest["render"][k] for k in ("width", "height", "msaa")}}
+                if not isinstance(receipt, dict) or any(receipt.get(key) != value for key, value in expected.items()):
+                    failures.append("Render receipt differs from the sealed composition or encoded video")
+                    receipt = {}
+                elif not isinstance(receipt.get("browser_errors"), list):
+                    incomplete.append("Browser diagnostics are missing from the render receipt")
+                elif receipt["browser_errors"]:
+                    failures.append("Renderer reported browser, asset or shader errors")
+                    report["browser_errors"] = receipt["browser_errors"]
+        short_qa = PACK_ROOT / "scripts" / "short_qa.py"
+        uv_bin = shutil.which("uv")
+        try:
+            import numpy
+            import PIL
+        except ImportError:
+            command = [uv_bin, "run", "--with", "numpy", "--with", "pillow", "python"] if uv_bin else [sys.executable]
+        else:
+            command = [sys.executable]
+        job = subprocess.run(
+            [*command, str(short_qa), str(video), str(qa_dir), str(shots)], capture_output=True, text=True,
+        )
+        if job.returncode:
+            failures.append("Frame scan or full decode failed: " + job.stderr[-600:])
+            raise ValueError("Encoded measurements unavailable")
+        measured = release.read_json(qa_dir / "frame-measurements.json")
+        report["measurements"] = measured
+        required = release.PROFILES[args.profile]
+        if (measured["width"], measured["height"], measured["fps"]) != (required["width"], required["height"], "30/1"):
+            failures.append("Encoded dimensions or frame rate differs from the render profile")
+        if manifest and measured.get("color") != {"space": "bt709", "transfer": "bt709", "primaries": "bt709"}:
+            failures.append("Encoded SDR video is missing Rec.709 color metadata")
+        if manifest and (measured["frames"] != manifest["frames"] or abs(measured["duration_s"] - manifest["frames"] / 30) > 1 / 30):
+            failures.append("Encoded duration or frame count differs from the sealed timeline")
+        if measured["audio_tracks"] != 1 or measured["audio_codec"] != "aac":
+            failures.append("Release needs exactly one AAC audio track")
+        else:
+            audio = release.meter_audio(video)
+            measured.update(audio)
+            if not -15.0 <= audio["lufs"] <= -14.0:
+                failures.append(f"Decoded AAC loudness {audio['lufs']:.2f} LUFS is outside -14.5 +/- 0.5")
+            if audio["true_peak_dbtp"] > -1.10:
+                failures.append(f"Decoded AAC true peak {audio['true_peak_dbtp']:.2f} dBTP exceeds -1.10")
+            if manifest:
+                actual_audio = release.aac_packet_hash(video)
+                expected_audio = release.aac_packet_hash(root / manifest["files"]["mix"], encode_from_wav=True)
+                measured["aac_packet_sha256"] = actual_audio
+                if actual_audio != expected_audio:
+                    failures.append("Encoded AAC differs from the sealed mastering WAV at the specified encoder settings")
+        extreme = sorted(set(measured["black"]) | set(measured["white"]))
+        if extreme:
+            proof_dir = Path(args.pre_effects).resolve() if args.pre_effects else None
+            unchecked, unproven = [], []
+            for frame in extreme:
+                authored = manifest and any(a <= frame < b for a, b in manifest["intentional_impacts"])
+                if not authored:
+                    unchecked.append(frame)
+                    continue
+                still = proof_dir / f"{frame:06d}.png" if proof_dir else None
+                proofs = receipt.get("pre_effects")
+                if not still or not isinstance(proofs, dict) or not still.is_file() or proofs.get(str(frame)) != release.content_hash(still):
+                    unproven.append(frame)
+                elif not _valid_impact_still(still, required["width"], required["height"]):
+                    unchecked.append(frame)
+            if unchecked:
+                failures.append(f"Extreme-luma frames without valid pre-effect evidence: {unchecked}")
+            if unproven:
+                incomplete.append(f"Missing same-frame pre-effect receipts: {unproven}")
+            report["failing_frames"] = unchecked
+            report["unproven_impact_frames"] = unproven
+        if measured["frozen"] or measured["held_pct"] > 5:
+            failures.append("Unexpected frozen spans or more than 5% held frames")
+        if manifest and receipt:
+            report["checks"] = _run_release_checks(root, manifest, video, qa_dir, failures, incomplete)
+    except (OSError, ValueError, TypeError, KeyError, ImportError) as exc:
+        incomplete.append(str(exc))
+    report["status"] = "FAIL" if failures else "INCOMPLETE" if incomplete else "PASS"
+    write_json(out_path, report)
+    print(f"QA Audit [{args.profile}] {report['status']}. Report: {out_path}")
+    if report["status"] != "PASS":
         sys.exit(1)
+
+
+def _valid_impact_still(path: Path, width: int, height: int) -> bool:
+    from PIL import Image, ImageStat
+
+    with Image.open(path) as image:
+        if image.size != (width, height):
+            return False
+        y = image.convert("RGB").resize((180, 320)).convert("L", (.2126, .7152, .0722, 0))
+        stats = ImageStat.Stat(y)
+    return .04 <= stats.mean[0] / 255 <= .93 and stats.stddev[0] > 2.55
+
+
+def _run_release_checks(root: Path, manifest: dict, video: Path, qa_dir: Path, failures: list, incomplete: list) -> dict:
+    inputs = {name: str(root / value) for name, value in manifest["files"].items()}
+    story = ["--story-ts", inputs["story"], "--remotion-root", str(root)]
+    words = ["--words-json", inputs["words"]]
+    checks = {
+        "script": ["check-script", "--script-md", inputs["script"], "--lore-md", inputs["lore"],
+                   "--plan-md", inputs["plan"], "--cues-json", inputs["cues"], "--strict", "--release", *words],
+        "framing": ["check-framing", *story, *words, "--scene", "--plan", inputs["plan"],
+                    "--height", str(manifest["render"]["height"])],
+        "beats": ["check-beats", *story, *words, "--release", "--fps", str(manifest["fps"]),
+                  "--beats-json", inputs["beats"], "--shots-json", inputs["shots"],
+                  "--video", str(video), "--hook-review", inputs["hook_review"]],
+        "determinism": ["check-determinism", *story],
+    }
+    reports = {}
+    try:
+        models = release.validate_gltf_assets(root, list(manifest["sha256"]))
+        errors = [entry["asset"] for entry in models if entry["issues"]["numErrors"]]
+        asset_report = qa_dir / "assets.json"
+        write_json(asset_report, {"overall_status": "FAIL" if errors else "PASS", "assets": models})
+        reports["assets"] = {"status": "FAIL" if errors else "PASS", "path": asset_report.name,
+                             "sha256": release.content_hash(asset_report)}
+        if errors:
+            failures.append("glTF validation errors in " + ", ".join(errors))
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        incomplete.append(str(exc))
+    for name, command in checks.items():
+        path = qa_dir / f"{name}.json"
+        path.unlink(missing_ok=True)
+        result = subprocess.run([sys.executable, str(Path(__file__)), *command, "--output", str(path)],
+                                capture_output=True, encoding="utf-8", errors="replace")
+        if not path.is_file():
+            incomplete.append(f"No {name} report: {(result.stderr or result.stdout)[-450:].strip()}")
+            continue
+        data = release.read_json(path)
+        status = data["overall_status"]
+        reports[name] = {"status": status, "path": path.name, "sha256": release.content_hash(path)}
+        if status == "FAIL":
+            failures.append(f"{name} gate failed")
+        elif result.returncode or status != "PASS":
+            incomplete.append(f"{name} gate is incomplete")
+    return reports
 
 
 # ---------------------------------------------------------------------------
 # 7. align-voice (Convert voice to 48 kHz stereo WAV + Whisper word timestamps)
 # ---------------------------------------------------------------------------
 def cmd_align_voice(args: argparse.Namespace) -> None:
+    wav_out, words_out = Path(args.wav_out).resolve(), Path(args.words_out).resolve()
+    wav_out.parent.mkdir(parents=True, exist_ok=True)
+    words_out.parent.mkdir(parents=True, exist_ok=True)
+    if wav_out == words_out:
+        fail("The narration WAV and word timing outputs must be separate files.")
+    with tempfile.TemporaryDirectory(dir=wav_out.parent, prefix=".alignment-") as stage_dir:
+        stage = Path(stage_dir)
+        wav = stage / "voice.wav"
+        data = _align_voice_candidates(args, wav)
+        data["wav_48k"] = str(wav_out)
+        with tempfile.NamedTemporaryFile(dir=words_out.parent, suffix=".json", delete=False) as temp_words:
+            words = Path(temp_words.name)
+        backup = stage / "original.wav"
+        try:
+            write_json(words, data)
+            if wav_out.exists():
+                shutil.copy2(wav_out, backup)
+            os.replace(wav, wav_out)
+            try:
+                os.replace(words, words_out)
+            except OSError:
+                if backup.exists():
+                    os.replace(backup, wav_out)
+                else:
+                    wav_out.unlink(missing_ok=True)
+                raise
+        finally:
+            words.unlink(missing_ok=True)
+    if args.output:
+        write_json(Path(args.output).resolve(), {k: v for k, v in data.items() if k != "words"})
+    print(f"Aligned {data['word_count']} words ({data['duration_s']:.2f}s, {data['engine']}) -> {words_out}")
+
+
+def _align_voice_candidates(args: argparse.Namespace, wav_out: Path) -> dict[str, Any]:
     src = Path(args.input).resolve()
     if not src.exists():
         fail(f"Input voiceover not found: {src}")
 
-    wav_out = Path(args.wav_out).resolve()
-    words_out = Path(args.words_out).resolve()
-    wav_out.parent.mkdir(parents=True, exist_ok=True)
-    words_out.parent.mkdir(parents=True, exist_ok=True)
-
-    # FFmpeg cannot overwrite its own input. Batch and Tab 4 align a generated
-    # voice.wav in place, so convert into a sibling file and atomically replace.
-    temp_out: Path | None = None
-    try:
-        if src == wav_out:
-            with tempfile.NamedTemporaryFile(dir=wav_out.parent, suffix=".wav", delete=False) as tmp:
-                temp_out = Path(tmp.name)
-        ff = subprocess.run(
-            ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(src),
-             "-ar", "48000", "-ac", "2", "-c:a", "pcm_s24le", str(temp_out or wav_out)],
-            capture_output=True, text=True,
-        )
-        if ff.returncode != 0:
-            fail(f"FFmpeg WAV conversion failed: {ff.stderr.strip()}")
-        if temp_out is not None:
-            os.replace(temp_out, wav_out)
-    finally:
-        if temp_out is not None:
-            temp_out.unlink(missing_ok=True)
+    ff = subprocess.run(
+        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(src),
+         "-ar", "48000", "-ac", "2", "-c:a", "pcm_s24le", str(wav_out)],
+        capture_output=True, text=True,
+    )
+    if ff.returncode != 0:
+        fail(f"FFmpeg WAV conversion failed: {ff.stderr.strip()}")
 
     # Probe exact duration
     pr = subprocess.run(
@@ -1254,25 +1460,175 @@ def cmd_align_voice(args: argparse.Namespace) -> None:
     if not words:
         fail("Voice alignment produced no words; check the speech model and source audio.")
 
-    payload = {
+    return {
         "source": str(src),
         "wav_48k": str(wav_out),
+        "voice_sha256": release.content_hash(wav_out),
         "engine": engine,
         "duration_s": round(dur_s, 3),
         "fps": fps,
         "total_frames": total_frames,
         "word_count": len(words),
+        "weight": _alignment_weight(args.model) if engine.startswith(("stable-ts", "openai-whisper")) else None,
         "words": words,
     }
-    write_json(words_out, payload)
-    if args.output:
-        write_json(Path(args.output).resolve(), {k: v for k, v in payload.items() if k != "words"})
-    print(f"Success! Aligned {len(words)} words ({dur_s:.2f}s = {total_frames}f @ {fps}fps via {engine}) -> {words_out}")
+
+
+def _alignment_weight(model: str) -> dict | None:
+    try:
+        import whisper
+
+        source = getattr(whisper, "_MODELS", {}).get(model)
+        if not source:
+            return None
+        expected = source.split("/")[-2]
+        cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "whisper" / source.split("/")[-1]
+        if not cache.is_file() or release.content_hash(cache) != expected:
+            return None
+        return {"name": f"Whisper {model}", "revision": expected, "sha256": expected, "source": source, "license": "MIT"}
+    except (ImportError, OSError):
+        return None
 
 
 # ---------------------------------------------------------------------------
 # 8. package-pc (Pure-Python Zip Exporter for Voidmetric PC Render Studio — Zero External `zip` Binary!)
 # ---------------------------------------------------------------------------
+def cmd_seal_episode(args: argparse.Namespace) -> None:
+    root = Path(args.remotion_root).resolve()
+    try:
+        manifest = release.build_manifest(root, args.slug, args.profile)
+        _validate_authored_impacts(root, manifest)
+        with tempfile.TemporaryDirectory(prefix="voidmetric-seal-") as directory:
+            tmp = Path(directory)
+            config = tmp / "config.json"
+            write_json(config, {"root": str(root), "manifest": manifest, "gl": args.gl,
+                                "receipt": str(tmp / "composition.json")})
+            inspect = subprocess.run(["node", str(Path(__file__).with_name("render_episode.cjs")), str(config)],
+                                     cwd=root, capture_output=True, text=True)
+            if inspect.returncode:
+                raise ValueError("Cannot seal composition: " + inspect.stderr[-1200:].strip())
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        fail(str(exc))
+    write_json(root / "episode.json", manifest)
+    write_json(Path(args.output), manifest)
+    print(f"Sealed {args.slug}: {manifest['fingerprint']}")
+
+
+def cmd_validate_episode(args: argparse.Namespace) -> None:
+    root = Path(args.remotion_root).resolve()
+    try:
+        manifest = release.validate_manifest(root, release.read_json(root / "episode.json"))
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        fail(str(exc))
+    print(json.dumps(manifest, ensure_ascii=True))
+
+
+def cmd_check_benchmarks(args: argparse.Namespace) -> None:
+    try:
+        release.validate_benchmarks(Path(args.registry).resolve())
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        fail(str(exc))
+    print("Both benchmarks have passing technical reports and approved review scores")
+
+
+def _validate_authored_impacts(root: Path, manifest: dict) -> None:
+    ranges = manifest["intentional_impacts"]
+    if not ranges:
+        return
+    story_data = _eval_story_cam_samples(root / manifest["files"]["story"], root, pacing=True)
+    frames = set()
+    for cue in story_data["impacts"]:
+        if isinstance(cue, dict) and type(cue.get("f")) is int and type(cue.get("dur")) is int:
+            frames.update(range(cue["f"], cue["f"] + cue["dur"]))
+    if any(frame not in frames for a, b in ranges for frame in range(a, b)):
+        raise ValueError("Sealed impact frames extend outside the authored story IMPACT_FRAMES")
+
+
+def cmd_replace_narration(args: argparse.Namespace) -> None:
+    root = Path(args.remotion_root).resolve()
+    project = release.bundle_path(root, f"projects/{args.slug}")
+    audio = project / "audio"
+    script = project / "SCRIPT.md"
+    words_path = project / "voice" / "words.json"
+    captions = release.bundle_path(root, f"src/videos/{args.slug}/subtitles_data.ts")
+    lock = project / ".narration-update"
+    journal = project / ".narration-backup"
+    try:
+        lock.mkdir()
+    except FileExistsError:
+        fail("Another narration update is in progress")
+    try:
+        if journal.exists():
+            raise ValueError(f"A previous narration publication needs recovery from {journal}")
+        narration = _words_in(_extract_script_voice_text(script))
+        if not narration:
+            raise ValueError("Complete the locked spoken script before replacing its audio")
+        old_words = release.read_json(words_path)
+        old_tokens = _timed_tokens(_normalized_aligned_words(old_words))
+        cues = release.read_json(audio / "audio_cues.json")
+        frames = int(cues["total_frames"])
+        if frames <= 0 or cues.get("fps", 30) != 30:
+            raise ValueError("Lock a positive 30 fps audio timeline before replacing narration")
+        with tempfile.TemporaryDirectory(dir=project, prefix=".narration-stage-") as directory:
+            stage = Path(directory)
+            stage_voice = stage / "voice" / "voice.wav"
+            stage_words = stage_voice.with_name("words.json")
+            stage_captions = stage / "subtitles_data.ts"
+            shutil.copytree(audio, stage / "audio", ignore=shutil.ignore_patterns("mix.wav", "mastering.json", "stem_*.wav"))
+            cmd_align_voice(argparse.Namespace(input=args.input, wav_out=str(stage_voice), words_out=str(stage_words),
+                           fps=30, script_text=str(script), engine="stable-ts", model=args.model, language="en", output=None))
+            candidate = release.read_json(stage_words)
+            new_tokens = _timed_tokens(_normalized_aligned_words(candidate))
+            coverage, mapping = _alignment_coverage(narration, new_tokens)
+            _, previous = _alignment_coverage(narration, old_tokens)
+            if coverage < 0.98 or candidate["duration_s"] > frames / 30 + 1 / 30:
+                raise ValueError("Replacement narration fails coverage or exceeds the locked timeline")
+            two_clocks = set(previous) == set(mapping) and all(
+                abs(round(old_tokens[previous[i]][1] * 30) - round(new_tokens[mapping[i]][1] * 30)) <= 1
+                for i in previous)
+            plan = _blueprint_report(project / "PLAN.md", stage_words)
+            if not two_clocks or plan["issues"] or plan["total_frames"] != frames:
+                raise ValueError("Replacement changes the locked directing timing. Retime the blueprint and review it before promotion.")
+            cmd_sync_subtitles(argparse.Namespace(words_json=str(stage_words), fps=30, max_words=4,
+                               accent_purple=args.accent_purple, accent_gold=args.accent_gold,
+                               ts_out=str(stage_captions), output=str(stage / "caption-report.json")))
+            stage_mix = stage / "audio" / "mix.wav"
+            stage_mastering = stage_mix.with_name("mastering.json")
+            studio = subprocess.run(["node", str(stage / "audio" / "audio_studio.mjs")], cwd=stage,
+                                    capture_output=True, text=True)
+            if studio.returncode:
+                raise ValueError("Staged mix failed: " + studio.stderr[-500:])
+            release.validate_mastering(stage, {"files": {"mix": "audio/mix.wav", "mastering": "audio/mastering.json"},
+                                               "frames": frames, "fps": 30})
+            staged = [(stage_voice, words_path.with_name("voice.wav")), (stage_words, words_path),
+                      (stage_captions, captions), (stage_mix, audio / "mix.wav"), (stage_mastering, audio / "mastering.json")]
+            journal.mkdir()
+            published = []
+            try:
+                for i, (_, destination) in enumerate(staged):
+                    if destination.exists():
+                        shutil.copy2(destination, journal / str(i))
+                write_json(journal / "files.json", {str(i): dest.relative_to(root).as_posix() for i, (_, dest) in enumerate(staged)})
+                for i, (source, destination) in enumerate(staged):
+                    os.replace(source, destination)
+                    published.append((i, destination))
+            except OSError:
+                for index, destination in reversed(published):
+                    backup = journal / str(index)
+                    if backup.exists():
+                        shutil.copy2(backup, destination)
+                    else:
+                        destination.unlink(missing_ok=True)
+                shutil.rmtree(journal)
+                raise
+            shutil.rmtree(journal)
+            print("Narration, aligned words, karaoke captions and mastered mix promoted together")
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        fail(str(exc))
+    finally:
+        lock.rmdir()
+
+
 def cmd_package_pc(args: argparse.Namespace) -> None:
     remotion_root = Path(args.remotion_root).resolve()
     slug = args.slug.strip()
@@ -1283,8 +1639,18 @@ def cmd_package_pc(args: argparse.Namespace) -> None:
     proj_dir = remotion_root / "projects" / slug
     if not proj_dir.exists():
         fail(f"Episode project directory not found: {proj_dir}")
+    manifest = None
+    if not args.draft:
+        try:
+            manifest = release.validate_manifest(remotion_root, release.read_json(remotion_root / "episode.json"))
+            if manifest["slug"] != slug or manifest["profile"] != args.profile:
+                raise ValueError("Requested episode and profile must match the sealed episode.json")
+            release.validate_mastering(remotion_root, manifest)
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            write_json(Path(args.output), {"status": "FAIL", "slug": slug, "failures": [str(exc)]})
+            fail(str(exc))
 
-    skip_dirs = {"node_modules", ".git", "remotion-tmp", "__pycache__", ".venv", "stills_3d", "qa_3d", "qa"}
+    skip_dirs = {"node_modules", ".git", ".remotion", ".cache", "remotion-tmp", "__pycache__", ".venv", "stills_3d", "qa_3d", "qa"}
     skip_suffixes = {".pyc", ".pyo", ".tmp"}
 
     out_zip.parent.mkdir(parents=True, exist_ok=True)
@@ -1306,27 +1672,34 @@ def cmd_package_pc(args: argparse.Namespace) -> None:
 
             for fn in filenames:
                 fp = cur / fn
-                if fp.suffix.lower() in skip_suffixes or fp == out_zip:
-                    continue
-                if fn.endswith(("_silent.mp4", "2K.mp4", "2k.mp4")) and "references" not in fp.parts:
-                    continue
                 rel = fp.relative_to(remotion_root)
+                required = manifest and rel.as_posix() in manifest["sha256"]
+                if fp == out_zip or fp == remotion_root / "episode.json":
+                    continue
+                if not required and (fp.suffix.lower() in skip_suffixes or
+                        (fn.endswith(("_silent.mp4", "2K.mp4", "2k.mp4")) and "references" not in fp.parts)):
+                    continue
                 arcname = Path(remotion_root.name) / rel
                 zf.write(fp, arcname.as_posix())
                 file_count += 1
                 if fp.suffix.lower() in (".glb", ".gltf", ".vrm", ".vrma"):
                     bundled_3d_assets.append(rel.as_posix())
-                if re.match(r"mix.*\.wav$", fn):
+                if rel.as_posix() == f"projects/{slug}/audio/mix.wav":
                     found_mix = True
-                if re.match(r"shots.*\.json$", fn):
+                if rel.as_posix() in {f"projects/{slug}/shots.json", f"projects/{slug}/out/shots.json"}:
                     found_shots = True
 
-        # Always bundle short_qa.py into the zip so Voidmetric PC Render Studio can run full QA & contact sheets!
-        qa_src = PACK_ROOT / "scripts" / "short_qa.py"
-        if qa_src.exists():
-            qa_arc = (Path(remotion_root.name) / "scripts" / "short_qa.py").as_posix()
-            if qa_arc not in zf.namelist():
-                zf.write(qa_src, qa_arc)
+        if manifest:
+            skipped = {f"{remotion_root.name}/{name}" for name in manifest["sha256"]} - set(zf.namelist())
+            if skipped:
+                fail("Packager omitted sealed inputs: " + ", ".join(sorted(skipped)))
+            zf.writestr(f"{remotion_root.name}/episode.json", json.dumps(manifest, indent=2, ensure_ascii=False))
+            file_count += 1
+        for helper in ("whatif_cli.py", "release_contract.py", "short_qa.py", "render_episode.cjs", "verify_gltf.cjs"):
+            path = PACK_ROOT / "scripts" / helper
+            archive = f"{remotion_root.name}/scripts/{helper}"
+            if archive not in zf.namelist():
+                zf.write(path, archive)
                 file_count += 1
 
     size_mb = round(out_zip.stat().st_size / (1024 * 1024), 2)
@@ -1336,6 +1709,8 @@ def cmd_package_pc(args: argparse.Namespace) -> None:
         "out_zip": str(out_zip),
         "file_count": file_count,
         "size_mb": size_mb,
+        "draft": args.draft,
+        "fingerprint": manifest["fingerprint"] if manifest else None,
         "contains_mastered_mix_wav": found_mix,
         "contains_shots_json": found_shots,
         "bundled_3d_assets": bundled_3d_assets,
@@ -1436,6 +1811,8 @@ def _clean_narration(body: str) -> str:
         line = line.strip()
         if not line or line.startswith(("#", "|", ">", "```", "~~~")) or re.fullmatch(r"[-*_ ]{3,}", line):
             continue
+        if re.match(r"^\d+\s+(?:spoken )?words\.\s*Recorded duration\b", line, re.I):
+            continue
         line = re.sub(r"^([-*+] |\d+[.)] )", "", line)
         line = re.sub(r"\[([^\]\n]+)\]\([^)\n]+\)", r"\1", line)
         line = re.sub(r"\[[^\]\n]*\]", "", line)  # Inline stage directions
@@ -1444,9 +1821,9 @@ def _clean_narration(body: str) -> str:
 
 
 def _narration_from_text(raw: str, *, allow_unsectioned: bool = False) -> str:
-    body = _md_section(raw, r"Voiceover\s+Script")
+    body = _md_section(raw, r"Voiceover\s+Script") or _md_section(raw, r"Voiceover(?=$|\s*[(&:,—–-])")
     if body is None:
-        return _clean_narration(raw) if allow_unsectioned else ""
+        return _clean_narration(raw) if allow_unsectioned and not re.search(r"^#{1,6}\s", raw, re.M) else ""
     fenced = re.search(r"^(`{3,}|~{3,})[^\n]*\n(.*?)^\1[ \t]*$", body, re.M | re.S)
     return _clean_narration(fenced[2] if fenced else body)
 
@@ -1457,6 +1834,13 @@ def _extract_script_voice_text(script_md: Path, *, allow_unsectioned: bool = Fal
     return _narration_from_text(
         script_md.read_text(encoding="utf-8-sig"), allow_unsectioned=allow_unsectioned,
     )
+
+
+def cmd_read_narration(args: argparse.Namespace) -> None:
+    narration = _extract_script_voice_text(Path(args.script_md))
+    if not narration:
+        fail("Missing spoken narration in the Voiceover Script section")
+    print(json.dumps({"text": narration, "normalized_words": _words_in(narration)}))
 
 
 def _script_sentences(text: str) -> list[str]:
@@ -1477,7 +1861,64 @@ def _script_sentences(text: str) -> list[str]:
 
 
 def _words_in(text: str) -> list[str]:
-    return [w.casefold().replace("’", "'") for w in _NARRATION_WORD.findall(text)]
+    normalized = "".join(
+        " " if ch == "—" else "-" if unicodedata.category(ch) == "Pd" else ch
+        for ch in unicodedata.normalize("NFKD", text.casefold())
+        if not unicodedata.category(ch).startswith("M")
+    )
+    return [w.replace("’", "'") for w in _NARRATION_WORD.findall(normalized)]
+
+
+def _word_key(word: str) -> str:
+    return "".join(ch for ch in word if ch.isalnum())
+
+
+def _timed_tokens(rows: list[dict[str, Any]]) -> list[tuple[str, float, float]]:
+    return [(_word_key(token), row["start"], row["end"]) for row in rows for token in _words_in(row["word"])]
+
+
+def _prefix_spans(tokens: list[str], start: int, key: str):
+    combined = ""
+    for index in range(start, len(tokens)):
+        combined += tokens[index]
+        if combined == key:
+            yield index + 1
+            break
+        if not key.startswith(combined):
+            break
+
+
+def _phrase_times(rows: list[dict[str, Any]], phrase: str) -> list[tuple[float, float]]:
+    timed = [token for token in _timed_tokens(rows) if token[1] < token[2]]
+    keys = [item[0] for item in timed]
+    query = _word_key("".join(_words_in(phrase)))
+    return [(timed[i][1], timed[j - 1][2]) for i in range(len(keys)) for j in _prefix_spans(keys, i, query)]
+
+
+def _alignment_coverage(narration: list[str], timed: list[tuple[str, float, float]]) -> tuple[float, dict[int, int]]:
+    """Match complete tokens in spoken order, allowing a single name to merge or split."""
+    script, observed = [_word_key(w) for w in narration], [w[0] for w in timed]
+    n, m = len(script), len(observed)
+    scores = [[0] * (m + 1) for _ in range(n + 1)]
+    steps = {}
+    for i in range(n - 1, -1, -1):
+        for j in range(m - 1, -1, -1):
+            score, step = max((scores[i + 1][j], (i + 1, j)), (scores[i][j + 1], (i, j + 1)))
+            pairs = [(i + 1, end) for end in _prefix_spans(observed, j, script[i])]
+            pairs.extend((end, j + 1) for end in _prefix_spans(script, i, observed[j]) if end > i + 1)
+            for a, b in pairs:
+                candidate = a - i + scores[a][b]
+                if candidate >= score:
+                    score, step = candidate, (a, b)
+            scores[i][j], steps[i, j] = score, step
+    matched = {}
+    i, j = 0, 0
+    while i < n and j < m:
+        a, b = steps[i, j]
+        if a > i and b > j:
+            matched.update((k, j) for k in range(i, a))
+        i, j = a, b
+    return len(matched) / max(1, n), matched
 
 
 def _estimated_syllables(tokens: list[str]) -> int:
@@ -1511,7 +1952,7 @@ def _unfilled(text: str) -> bool:
             bool(re.search(r"\[[^\]\n]+\]|\b(?:TODO|TBD|placeholder)\b", text, re.I)))
 
 
-def _lore_findings(raw: str, narration: str, *, require_coverage: bool = False) -> list[tuple[str, str]]:
+def _lore_findings(raw: str, narration: str, *, require_coverage: bool = False, release_review: bool = False) -> list[tuple[str, str]]:
     issues = []
     authority = _md_section(raw, r"(?:0\.\s*)?Canon Authority") or ""
     source = re.search(r"^\s*(?:[-*]\s+)?(?:\*\*)?Primary (?:Original )?Source(?:\*\*)?:\s*(.+)$", authority, re.M | re.I)
@@ -1530,6 +1971,10 @@ def _lore_findings(raw: str, narration: str, *, require_coverage: bool = False) 
     narration_words = _words_in(narration)
     covered = [False] * len(narration_words)
     claim_ids: set[str] = set()
+    facts: set[str] = set()
+    inference_section = _md_section(raw, r"5\.\s*What-If") or ""
+    inferences = {r[0].strip("`* ").upper() for r in _markdown_rows(inference_section, "Inference")
+                  if len(r) == 4 and not any(_unfilled(cell) for cell in r)}
     if not rows:
         issues.append(("CLAIM_MATRIX", "Add audited claim rows to the Claim-to-Citation Traceability Matrix."))
     for i, row in enumerate(rows, 1):
@@ -1546,7 +1991,18 @@ def _lore_findings(raw: str, narration: str, *, require_coverage: bool = False) 
         if not claim or claim[1].upper() in claim_ids or not matches:
             issues.append(("CLAIM_TRACE", f"Claim row {i} needs a unique C/E-number and an exact, unused spoken clause."))
         if claim:
-            claim_ids.add(claim[1].upper())
+            cid = claim[1].upper()
+            claim_ids.add(cid)
+            if cid.startswith("C"):
+                facts.add(cid)
+                if release_review and not (
+                    re.search(r"\b(?:chapter|ch\.?|episode|ep\.?|volume|vol\.?|page|p\.?|panel|timestamp|section)\s*\d+", row[2], re.I)
+                    and re.search(r"\b(?:continuity|edition|release|arc)\b", row[2], re.I)
+                    and re.search(r"https?://[^ )]+", row[2])
+                ):
+                    issues.append(("CANON_LOCATOR", f"{cid} needs an exact primary locator, continuity or edition, and primary-source link."))
+            elif release_review and cid not in inferences:
+                issues.append(("INFERENCE_TRACE", f"{cid} needs an explicit assumption and uncertainty in section 5."))
         if matches:
             start = matches[0]
             covered[start:start + len(clause_words)] = [True] * len(clause_words)
@@ -1556,6 +2012,20 @@ def _lore_findings(raw: str, narration: str, *, require_coverage: bool = False) 
         first = covered.index(False)
         excerpt = " ".join(narration_words[first:first + 12])
         issues.append(("CLAIM_COVERAGE", f"Unaudited narration beginning with '{excerpt}': map every spoken clause to a C (canon) or E (inference) row."))
+    if release_review:
+        reviewers = re.findall(r"^\s*[-*]\s+\*\*(?:Auditor and date|Independent reviewer and date):\*\*\s*(.+)$", audit, re.M | re.I)
+        if len(reviewers) != 2 or any(_unfilled(who) for who in reviewers) or reviewers[0].casefold() == reviewers[1].casefold():
+            issues.append(("INDEPENDENT_LORE", "Record the initial and independent review with distinct reviewers and dates."))
+        spoiler = _md_section(raw, r"4\.\s*Unadapted Spoiler Toggle") or ""
+        for field in ("Spoiler policy", "Adaptation cutoff"):
+            value = re.search(rf"\*\*{field}:\*\*\s*(.+)", spoiler, re.I)
+            if not value or _unfilled(value[1]):
+                issues.append(("SPOILER_REVIEW", f"Set {field} for the independently reviewed continuity."))
+        second_pass = _markdown_rows(audit, "Claim ID")
+        checked = {row[0].strip("`* ").upper() for row in second_pass if len(row) == 4
+                   and not any(_unfilled(cell) for cell in row) and row[3].strip("`* ").upper() == "PASS"}
+        if facts - checked:
+            issues.append(("INDEPENDENT_LORE", "Independent source, counterevidence and spoiler review missing for " + ", ".join(sorted(facts - checked))))
     return issues
 
 
@@ -1597,30 +2067,31 @@ def _longest_uncovered_gap(a: float, b: float, windows: list[tuple[float, float]
 
 
 def _aligned_voice_metrics(raw: Any, windows: list[tuple[float, float]],
-                           opener: list[str], hook: list[str]) -> dict[str, Any]:
+                           opener: list[str], hook: list[str], *, narration: list[str] | None = None,
+                           critical: list[str] | None = None) -> dict[str, Any]:
     meta = raw if isinstance(raw, dict) else {}
     rows = _normalized_aligned_words(raw)
     if not isinstance(rows, list) or not rows:
         raise ValueError("words.json requires a nonempty words array")
-    timed_tokens: list[tuple[str, float, float]] = []
+    timed_tokens = [token for token in _timed_tokens(rows) if token[1] < token[2]]
     starts: list[float] = []
     ends: list[float] = []
     for row in rows:
         a, b = float(row["start"]), float(row["end"])
         if not math.isfinite(a) or not math.isfinite(b) or not 0 <= a <= b or (starts and a < starts[-1]):
             raise ValueError("word times must be finite, nonnegative and ordered by start")
-        text = _words_in(str(row.get("word", row.get("text", ""))))
-        if not text:
+        if not _words_in(row["word"]):
             continue
         starts.append(a)
         ends.append(b)
-        timed_tokens.extend((word, a, b) for word in text)
     if not starts or max(ends) <= starts[0]:
         raise ValueError("no timed narration words with positive duration")
     last_end = max(ends)
     media_duration = float(meta.get("duration_s", last_end))
     if not math.isfinite(media_duration) or media_duration <= 0:
         raise ValueError("duration_s must be finite and positive")
+    if last_end - media_duration > 1 / 30:
+        raise ValueError("word timings extend beyond the audio duration")
     elapsed = max(last_end, media_duration)
     gaps = []
     prior_end, active_seconds = ends[0], ends[0] - starts[0]
@@ -1630,14 +2101,24 @@ def _aligned_voice_metrics(raw: Any, windows: list[tuple[float, float]],
                          "uncovered_s": _longest_uncovered_gap(prior_end, a, windows)})
         active_seconds += max(0.0, b - max(a, prior_end))
         prior_end = max(b, prior_end)
-    prefix = [word for word, _, _ in timed_tokens[:len(opener)]]
-    i = _phrase_index(prefix, hook) if hook else None
-    hook_time = timed_tokens[i][1] if i is not None else None
+    script = narration if narration is not None else opener
+    coverage, matched = _alignment_coverage(script, timed_tokens)
+    hook_index = _phrase_index(opener, hook)
+    hook_indices = range(hook_index, hook_index + len(hook)) if hook_index is not None else ()
+    hook_time = timed_tokens[matched[hook_index]][1] if hook_indices and all(i in matched for i in hook_indices) else None
+    missing_critical = []
+    for phrase in critical or []:
+        keys = _words_in(phrase)
+        spans = [range(i, i + len(keys)) for i in range(len(script)) if keys and script[i:i + len(keys)] == keys]
+        if spans and any(not all(i in matched for i in span) for span in spans):
+            missing_critical.append(phrase)
     return {
         "duration_s": elapsed, "first_word_s": starts[0], "last_word_end_s": last_end,
         "spoken_wpm": round(len(timed_tokens) * 60 / (last_end - starts[0]), 1),
         "articulation_wpm": round(len(timed_tokens) * 60 / active_seconds, 1) if active_seconds else None,
         "aligned_word_count": len(timed_tokens), "hook_word_start_s": hook_time,
+        "token_coverage": coverage, "missing_critical_phrases": missing_critical,
+        "unexplained_trailing_silence_s": _longest_uncovered_gap(last_end, elapsed, windows),
         "longest_raw_gap_s": max((g["raw_s"] for g in gaps), default=0),
         "longest_unintended_gap_s": max((g["uncovered_s"] for g in gaps), default=0),
         "dead_air": [g for g in gaps if g["uncovered_s"] > _MAX_VOICE_PAUSE_SECONDS + 1e-9],
@@ -1650,6 +2131,11 @@ def cmd_check_script(args: argparse.Namespace) -> None:
 
     def issue(severity: str, code: str, message: str) -> None:
         issues.append({"severity": severity, "code": code, "message": message})
+
+    if args.release:
+        args.strict = True
+        if not args.words_json or not args.plan_md or not args.cues_json:
+            issue("ERROR", "RELEASE_INPUTS", "Release requires the aligned narration, locked blueprint and authored audio cues.")
 
     try:
         raw = Path(args.script_md).read_text(encoding="utf-8-sig")
@@ -1742,7 +2228,7 @@ def cmd_check_script(args: argparse.Namespace) -> None:
     if args.lore_md:
         try:
             lore = Path(args.lore_md).read_text(encoding="utf-8-sig")
-            for code, message in _lore_findings(lore, narration, require_coverage=args.strict):
+            for code, message in _lore_findings(lore, narration, require_coverage=args.strict, release_review=args.release):
                 issue("ERROR", code, message)
         except OSError as exc:
             issue("ERROR", "LORE_FILE", str(exc))
@@ -1762,7 +2248,17 @@ def cmd_check_script(args: argparse.Namespace) -> None:
     voice = None
     if args.words_json:
         try:
-            voice = _aligned_voice_metrics(_read_qa_json(args.words_json), windows, opener, hook)
+            cast_names = [row[0].strip(" `*") for row in cast_rows]
+            # A spoken surname or given name still needs coverage when the cast row uses the full name.
+            critical = [*cast_names, *(part for label in cast_names for part in label.split()), " ".join(hook)]
+            voice = _aligned_voice_metrics(_read_qa_json(args.words_json), windows, opener, hook,
+                                           narration=words, critical=list(dict.fromkeys(critical)))
+            if args.strict and voice["token_coverage"] < 0.98:
+                issue("ERROR", "TOKEN_COVERAGE", f"Only {voice['token_coverage']:.1%} of normalized narration tokens align. Require at least 98%.")
+            if args.strict and voice["missing_critical_phrases"]:
+                issue("ERROR", "CRITICAL_COVERAGE", "Unaligned cast or hook words: " + ", ".join(voice["missing_critical_phrases"]))
+            if args.strict and voice["unexplained_trailing_silence_s"] > _MAX_VOICE_PAUSE_SECONDS:
+                issue("ERROR", "TRAILING_SILENCE", f"{voice['unexplained_trailing_silence_s']:.2f}s of unexplained trailing silence.")
             if voice["duration_s"] > 65.0:
                 issue("ERROR", "VOICE_DURATION", "Aligned audio exceeds the 65.0s production limit.")
             if twist and not 0 <= twist[0] < twist[1] <= voice["duration_s"]:
@@ -1937,32 +2433,29 @@ def cmd_check_beats(args: argparse.Namespace) -> None:
     beats_raw = _read_qa_json(str(beats_path))
     beats = beats_raw if isinstance(beats_raw, list) else beats_raw.get("beats", [])
 
-    def clean_tok(s: str) -> str:
-        return re.sub(r"[^a-z0-9]+", "", s.lower())
-
     results: list[dict[str, Any]] = []
     late_count = 0
+    first_delta, last_delta = (-3, 1) if args.release else (-6, 2)
     for b in beats:
         name = b.get("name", "beat")
         v_frame = int(b.get("frame", b.get("impact_frame", 0)))
         raw_kw = str(b.get("keyword") or b.get("word") or b.get("text") or "")
-        kw = clean_tok(raw_kw)
         occ = int(b.get("occurrence", 1))
-        matches = [w for w in words if clean_tok(str(w.get("word", w.get("text", "")))) == kw]
-        if not kw or not 1 <= occ <= len(matches):
+        matches = _phrase_times(words, raw_kw)
+        if not 1 <= occ <= len(matches):
             results.append({"name": name, "keyword": raw_kw, "status": "MISSING_WORD"})
             late_count += 1
             continue
-        w = matches[occ - 1]
-        w_frame = int(round(float(w["start"]) * fps))
+        w_frame = round(matches[occ - 1][0] * fps)
         delta = v_frame - w_frame  # Negative values anticipate the beat.
-        if -6 <= delta <= 2:
+        if first_delta <= delta <= last_delta:
             st = "PASS"
-        elif delta > 2:
+        elif delta > last_delta:
             st = "LATE_VISUAL"
             late_count += 1
         else:
-            st = "EARLY_WARNING"
+            st = "EARLY_VISUAL" if args.release else "EARLY_WARNING"
+            late_count += int(args.release)
         results.append(
             {
                 "name": name,
@@ -1989,17 +2482,86 @@ def cmd_check_beats(args: argparse.Namespace) -> None:
         if pacing["issues"]:
             report["overall_status"] = "FAIL"
             report["issues_count"] += len(pacing["issues"])
+    if args.release:
+        try:
+            if not args.video or not args.hook_review:
+                raise FileNotFoundError("Release beat review needs an encoded candidate and opening review")
+            if not results:
+                raise ValueError("No aligned word beats supplied")
+            report["opening_evidence"] = _verify_opening(Path(args.video), Path(args.hook_review), fps)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+            if report["overall_status"] != "FAIL":
+                report["overall_status"] = "INCOMPLETE" if isinstance(exc, FileNotFoundError) else "FAIL"
+            report["opening_issue"] = str(exc)
+            report["issues_count"] += 1
     write_json(Path(args.output).resolve(), report)
     pacing_label = f", visual pacing {report['pacing']['status']}" if "pacing" in report else ""
     print(f"Beat-sync check {report['overall_status']} ({late_count} late/missing beats{pacing_label}). Report written to: {args.output}")
-    if report["overall_status"] == "FAIL" and not args.warn_only:
+    if report["overall_status"] != "PASS" and not args.warn_only:
         sys.exit(1)
+
+
+def _verify_opening(video: Path, review_path: Path, fps: int) -> dict:
+    review = release.read_json(review_path)
+    premise = review["premise"]
+    events = review["events"]
+    if not isinstance(events, list) or len(events) < 2 or not str(review.get("reviewer") or "").strip():
+        raise ValueError("Opening review requires a reviewer and two distinct observed events")
+    if type(premise.get("frame")) is not int or not 0 <= premise["frame"] < fps or _unfilled(premise.get("observation", "")):
+        raise ValueError("Opening review needs a readable premise observed in the first second")
+    event_frames = []
+    observations = set()
+    frame_indices = {premise["frame"]}
+    for event in events:
+        before, frame = event["before"], event["frame"]
+        observation = event["observation"].strip()
+        if (type(before) is not int or type(frame) is not int or not 0 <= before < frame < math.ceil(2.8 * fps)
+                or _unfilled(observation) or observation.casefold() in observations or frame in event_frames):
+            raise ValueError("Each opening event needs a distinct before/after frame and concrete observed action by 2.8s")
+        region = event.get("region", [0, 0, 1, 1])
+        if (not isinstance(region, list) or len(region) != 4
+                or any(type(v) not in (int, float) or not math.isfinite(v) for v in region)
+                or not 0 <= region[0] < region[2] <= 1 or not 0 <= region[1] < region[3] <= 1
+                or (region[2] - region[0]) * (region[3] - region[1]) < 0.01):
+            raise ValueError("Opening event region needs normalized [left, top, right, bottom] and at least 1% of the image")
+        event_frames.append(frame)
+        observations.add(observation.casefold())
+        frame_indices.update((before, frame))
+    selected = sorted(frame_indices)
+    expr = "+".join(f"eq(n,{i})" for i in selected)
+    width, height = 144, 256
+    pixels = subprocess.run(["ffmpeg", "-xerror", "-v", "error", "-i", str(video), "-an", "-vf",
+                             f"select='{expr}',scale={width}:{height}:flags=area", "-frames:v", str(len(selected)),
+                             "-fps_mode", "passthrough", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
+                            capture_output=True, check=True).stdout
+    size = width * height * 3
+    if len(pixels) != len(selected) * size:
+        raise ValueError("Encoded video is missing opening review frames")
+    pictures = {f: pixels[i * size:(i + 1) * size] for i, f in enumerate(selected)}
+    luma = sum(pictures[premise["frame"]]) / size
+    if not 10 < luma < 238:
+        raise ValueError("The reviewed opening premise is black or white in the actual encode")
+    deltas = {}
+    for event in events:
+        x0, y0, x1, y1 = event.get("region", [0, 0, 1, 1])
+        x0, y0, x1, y1 = math.floor(x0 * width), math.floor(y0 * height), math.ceil(x1 * width), math.ceil(y1 * height)
+        before, after = pictures[event["before"]], pictures[event["frame"]]
+        diff = 0
+        for y in range(y0, y1):
+            a, b = (y * width + x0) * 3, (y * width + x1) * 3
+            diff += sum(abs(p - q) for p, q in zip(before[a:b], after[a:b]))
+        deltas[event["frame"]] = diff / ((x1 - x0) * (y1 - y0) * 3)
+    if any(delta < 1.5 for delta in deltas.values()):
+        raise ValueError("An opening event has no measurable image change in the actual encoded frames")
+    return {"video_sha256": release.content_hash(video), "premise": premise, "events": events,
+            "event_mean_rgb_deltas": deltas, "reviewer": review["reviewer"]}
 
 
 # ---------------------------------------------------------------------------
 # 11. check-camera (Anti-Tripod Cinema Camera Velocity & Burst Auditor!)
 # ---------------------------------------------------------------------------
-def _eval_story_cam_samples(story_ts: Path, remotion_root: Path, *, framing: bool = False, pacing: bool = False) -> dict[str, Any]:
+def _eval_story_cam_samples(story_ts: Path, remotion_root: Path, *, framing: bool = False, pacing: bool = False,
+                            scene: bool = False, aspect: float = 9 / 16, determinism: bool = False) -> dict[str, Any]:
     """Evaluate the episode module with the workspace's esbuild."""
     node_bin = shutil.which("node")
     if not node_bin:
@@ -2008,17 +2570,24 @@ def _eval_story_cam_samples(story_ts: Path, remotion_root: Path, *, framing: boo
     js_probe = r"""
 const path = require("path");
 const { createRequire } = require("module");
+const { createHash } = require("crypto");
+const fs = require("node:fs/promises");
 const remotionRoot = process.argv[1];
 const storyTs = process.argv[2];
 const mode = process.argv[3];
-const framing = mode === "framing";
+const determinism = mode === "determinism";
+const scene = mode === "scene" || determinism;
+const framing = mode === "framing" || scene;
 const req = createRequire(path.join(remotionRoot, "package.json"));
 let esbuild;
 try { esbuild = req("esbuild"); } catch (e) {
   throw new Error("Could not resolve esbuild from " + remotionRoot + ": " + e.message);
 }
 const built = esbuild.buildSync({
-  entryPoints: [storyTs],
+  ...(scene ? {stdin: {contents:
+    'export * from ' + JSON.stringify(storyTs) + '; export {createSceneFramingSampler} from "./world"; ' +
+    'export {CAPTION_LAYOUT} from "./caption_layout"; export {SUBTITLE_CHUNKS} from "./subtitles_data";',
+    sourcefile: 'scene-probe.ts', resolveDir: path.dirname(storyTs), loader: 'ts'}} : {entryPoints: [storyTs]}),
   bundle: true,
   nodePaths: [path.join(remotionRoot, "node_modules")],
   platform: "node",
@@ -2029,6 +2598,7 @@ const built = esbuild.buildSync({
 const code = built.outputFiles[0].text;
 const mod = { exports: {} };
 const fn = new Function("exports", "require", "module", "__filename", "__dirname", code);
+console.log = (...args) => console.error(...args);
 fn(mod.exports, req, mod, storyTs, path.dirname(storyTs));
 const exp = mod.exports;
 const fps = Number(exp.FPS || 30);
@@ -2060,6 +2630,64 @@ function at(track, shot, f) {
   return records;
 }
 const samples = [];
+function clock(f) { return typeof exp.framingFrameAt === "function" ? exp.framingFrameAt(f) : f; }
+function activeLayerIds(f) {
+  return exp.layersAt(f).filter((layer) => layer.alpha > 0).map((layer) => layer.id);
+}
+async function makeSamplers() {
+  if (typeof exp.createSceneFramingSampler !== "function" || typeof exp.layersAt !== "function") {
+    throw new Error("Scene evidence requires createSceneFramingSampler and layersAt");
+  }
+  const aspect = Number(process.argv[4]);
+  const count = Math.max(...Array.from({length: total}, (_, f) => activeLayerIds(f).length));
+  const publicRoot = await fs.realpath(path.join(remotionRoot, "public"));
+  async function readAsset(file) {
+    const target = await fs.realpath(path.resolve(publicRoot, file));
+    const relative = path.relative(publicRoot, target);
+    if (!relative || relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) {
+      throw new Error("Scene asset is outside public/: " + file);
+    }
+    const bytes = await fs.readFile(target);
+    return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  }
+  return Promise.all(Array.from({length: count}, () => exp.createSceneFramingSampler(aspect, readAsset)));
+}
+async function comparePlayback() {
+  const sequential = Array.from({length: total}, (_, i) => i);
+  const seek = [...sequential];
+  let seed = 0x58ccf5e1;
+  for (let i = seek.length - 1; i > 0; i--) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const j = seed % (i + 1);
+    [seek[i], seek[j]] = [seek[j], seek[i]];
+  }
+  async function evaluate(order) {
+    const samplers = await makeSamplers();
+    const result = new Map();
+    for (const frame of order) {
+      const values = activeLayerIds(frame).map((id, t) => samplers[t](id, clock(frame), frame, true));
+      if (!values.length || values.some((v) => !Array.isArray(v.state) || v.state.length === 0)) {
+        throw new Error("Missing rendered playback state at " + frame);
+      }
+      result.set(frame, createHash("sha256").update(JSON.stringify(values)).digest("hex"));
+    }
+    return result;
+  }
+  const baseline = await evaluate(sequential);
+  const random = await evaluate(seek);
+  const workerMismatch = [];
+  for (let t = 0; t < 4; t++) {
+    const worker = await evaluate(sequential.filter((f) => f % 4 === t));
+    for (const [f, hash] of worker) if (baseline.get(f) !== hash) workerMismatch.push(f);
+  }
+  process.stdout.write(JSON.stringify({frames: total, checked_partitions: 4,
+    sequential_sha256: createHash("sha256").update([...baseline.values()].join("")).digest("hex"),
+    divergent_seek_frames: sequential.filter((f) => baseline.get(f) !== random.get(f)),
+    divergent_partition_frames: workerMismatch.sort((a, b) => a - b)}));
+}
+async function collect() {
+if (determinism) { await comparePlayback(); return; }
+const samplers = scene ? await makeSamplers() : null;
 for (let f = 0; f < total; f++) {
   const s = typeof exp.shotAt === "function"
     ? exp.shotAt(f)
@@ -2069,13 +2697,16 @@ for (let f = 0; f < total; f++) {
     ? exp.layersAt(f).filter((layer) => layer.alpha > 0).map((layer) => layer.id)
     : [s?.id ?? shots[shots.length - 1].id];
   if (!visible.length) throw new Error("No visible shot layer at frame " + f);
-  const animF = typeof exp.framingFrameAt === "function" ? exp.framingFrameAt(f) : f;
-  for (const sid of new Set(visible)) {
+  const animF = clock(f);
+  for (const [i, sid] of [...new Set(visible)].entries()) {
     const shot = byId.get(sid);
     if (!shot) throw new Error("Unknown active shot " + sid + " at frame " + f);
-    const c = exp.camAt(sid, animF);
+    const c = exp.camAt(sid, animF, f);
     const sample = { f, sid, pos: c.pos, look: c.look, fov: c.fov ?? 40, roll: c.roll ?? 0 };
-    if (framing) {
+    if (samplers) {
+      const actual = samplers[i](sid, animF, f);
+      Object.assign(sample, actual.camera, {targets: actual.targets, occluders: actual.occluders});
+    } else if (framing) {
       sample.targets = at(exp.FRAMING_TARGETS, shot, animF);
       sample.occluders = at(exp.OCCLUDERS, shot, animF);
     }
@@ -2089,20 +2720,35 @@ process.stdout.write(JSON.stringify({
     xfade: framing ? exp.XFADE?.[s.id] ?? 0 : undefined,
     camera_keys: framing && typeof exp.cameraKeysForShot === "function" ? exp.cameraKeysForShot(s.id) : undefined,
   })),
-  hasTargets: exp.FRAMING_TARGETS != null, hasOccluders: exp.OCCLUDERS != null, samples,
+  hasTargets: scene || exp.FRAMING_TARGETS != null, hasOccluders: scene || exp.OCCLUDERS != null, samples,
+  caption_layout: exp.CAPTION_LAYOUT, caption_chunks: exp.SUBTITLE_CHUNKS,
 }));
+}
+collect().catch((err) => { process.stderr.write(String(err.stack ?? err)); process.exitCode = 1; });
 }
 """
     proc = subprocess.run(
-        [node_bin, "-e", js_probe, str(remotion_root), str(story_ts), "pacing" if pacing else "framing" if framing else "motion"],
+        [node_bin, "-e", js_probe, str(remotion_root), str(story_ts), "determinism" if determinism else "pacing" if pacing else "scene" if scene else "framing" if framing else "motion", str(aspect)],
         capture_output=True, encoding="utf-8",
     )
     if proc.returncode != 0:
         detail = proc.stderr.strip() or proc.stdout.strip()
-        if pacing:
-            raise ValueError(f"Failed evaluating story.ts visual events:\n{detail}")
+        if pacing or scene or determinism:
+            raise ValueError(f"Failed evaluating {'scene state' if scene or determinism else 'story.ts visual events'}:\n{detail}")
         fail(f"Failed evaluating story.ts cameras:\n{detail}")
     return json.loads(proc.stdout)
+
+
+def cmd_check_determinism(args: argparse.Namespace) -> None:
+    try:
+        state = _eval_story_cam_samples(Path(args.story_ts).resolve(), Path(args.remotion_root).resolve(), determinism=True)
+        state["overall_status"] = "FAIL" if state["divergent_seek_frames"] or state["divergent_partition_frames"] else "PASS"
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        state = {"overall_status": "INCOMPLETE", "missing_evidence": [str(exc)]}
+    write_json(Path(args.output), state)
+    print(f"Playback state {state['overall_status']}. Report: {args.output}")
+    if state["overall_status"] != "PASS":
+        sys.exit(1)
 
 
 def _cam_proj_px_speed(c0: dict[str, Any], c1: dict[str, Any], h_px: float = 1280.0, w_px: float = 720.0) -> float:
@@ -2639,13 +3285,6 @@ def cmd_forge_audio(args: argparse.Namespace) -> None:
         if not args.text:
             fail("--text is required for engine=kokoro")
         cmd += ["--text", args.text, "--voice", args.voice, "--speed", str(args.speed), "--output", str(out_wav)]
-    elif args.engine == "f5tts":
-        if not args.text or not args.ref_audio:
-            fail("--text and --ref-audio are required for engine=f5tts")
-        cmd += [
-            "--text", args.text, "--ref-audio", str(Path(args.ref_audio).resolve()),
-            "--ref-text", args.ref_text, "--speed", str(args.speed), "--seed", str(args.seed), "--output", str(out_wav),
-        ]
     elif args.engine == "moss-sfx":
         if not args.prompt:
             fail("--prompt is required for engine=moss-sfx")
@@ -2702,10 +3341,17 @@ def cmd_batch_audio(args: argparse.Namespace) -> None:
 
     items: list[dict[str, Any]] = []
     voice_dst = proj_dir / "voice" / "voice.wav"
-    if args.include_voice:
+    staged_voice = None
+    if args.include_voice and not (args.skip_existing and voice_dst.is_file()):
         vs = cfg.get("voice_spec") or {}
-        v_text = str(vs.get("text") or _extract_script_voice_text(proj_dir / "SCRIPT.md") or "").strip()
+        if vs.get("engine", "kokoro") != "kokoro":
+            fail("Commercial narration generation supports Kokoro. Supply a rights-cleared recording for other voices.")
+        v_text = _extract_script_voice_text(proj_dir / "SCRIPT.md")
+        if vs.get("text") and _words_in(str(vs["text"])) != _words_in(v_text):
+            fail("voice_spec.text differs from the locked Voiceover Script")
         if v_text:
+            if voice_dst.is_file():
+                staged_voice = Path(tempfile.mkdtemp(prefix=".narration-candidate-", dir=voice_dst.parent)) / "voice.wav"
             items.append({
                 "engine": str(vs.get("engine") or "kokoro"),
                 "text": v_text,
@@ -2713,7 +3359,7 @@ def cmd_batch_audio(args: argparse.Namespace) -> None:
                 "speed": float(vs.get("speed") or 1.08),
                 "ref_audio": vs.get("ref_audio", ""),
                 "ref_text": vs.get("ref_text", ""),
-                "output": str(voice_dst),
+                "output": str(staged_voice or voice_dst),
                 "skip_existing": args.skip_existing,
             })
 
@@ -2772,7 +3418,15 @@ def cmd_batch_audio(args: argparse.Namespace) -> None:
     if proc.returncode != 0:
         fail(f"Batch audio generation failed with exit {proc.returncode}")
 
-    if args.include_voice and voice_dst.exists() and args.align_voice:
+    if staged_voice:
+        root = proj_dir.parent.parent
+        update = subprocess.run([sys.executable, str(Path(__file__).resolve()), "replace-narration",
+                                 "--remotion-root", str(root), "--slug", proj_dir.name, "--input", str(staged_voice)])
+        if update.returncode:
+            fail(f"Active narration is intact. Replacement candidate retained for directing review at {staged_voice}.")
+        staged_voice.unlink()
+        staged_voice.parent.rmdir()
+    elif args.include_voice and voice_dst.exists() and args.align_voice:
         script_md = proj_dir / "SCRIPT.md"
         al_args = [
             sys.executable, str(Path(__file__).resolve()), "align-voice",
@@ -2785,9 +3439,9 @@ def cmd_batch_audio(args: argparse.Namespace) -> None:
         if al.returncode != 0:
             fail(f"Batch voice alignment failed with exit {al.returncode}; words.json is not current.")
 
-    if args.remaster and not (ep_audio_dir / "audio_studio.mjs").exists():
+    if args.remaster and not staged_voice and not (ep_audio_dir / "audio_studio.mjs").exists():
         fail("Batch mastering requested but audio_studio.mjs is missing.")
-    if args.remaster:
+    if args.remaster and not staged_voice:
         node_bin = shutil.which("node")
         if not node_bin:
             fail("Batch mastering requested but Node.js is not installed.")
@@ -2826,6 +3480,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_fr.add_argument("--plan", help="Require framing targets and match story shots to the locked PLAN.md")
     p_fr.add_argument("--words-json", help="Aligned words for --plan; defaults to voice/words.json next to PLAN.md")
     p_fr.add_argument("--require-targets", action="store_true", help="Fail story mode if any rendered frame lacks an authored target")
+    p_fr.add_argument("--scene", action="store_true", help="Sample actual camera, posed meshes and landmarks in pure Node/Three math")
+    p_fr.add_argument("--height", type=int, default=1920, choices=[960, 1920, 2560], help="Output height for the exact karaoke layout scale")
     p_fr.add_argument("--output", required=True, help="Path to write framing JSON report")
     p_fr.add_argument("--aspect", type=float, default=0.5625, help="Viewport aspect ratio (default 9/16 = 0.5625)")
     p_fr.add_argument("--min-margin", type=float, default=0.15, help="Minimum safe edge margin in meters")
@@ -2874,6 +3530,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_qa.add_argument("--qa-dir", required=True, help="Directory to save QA contact sheets")
     p_qa.add_argument("--profile", choices=["cloud-1080p", "local-2k"], required=True, help="Target resolution profile (cloud-1080p=1080x1920, local-2k=1440x2560)")
     p_qa.add_argument("--output", required=True, help="Path to write structured QA JSON report")
+    p_qa.add_argument("--manifest", help="Path to sealed episode.json")
+    p_qa.add_argument("--render-receipt", help="Evaluated Remotion render receipt for this encoded video")
+    p_qa.add_argument("--pre-effects", help="QA stills named by six-digit source frame, with screen effects disabled")
     p_qa.set_defaults(func=cmd_qa_audit)
 
     p_al = sub.add_parser("align-voice", help="Convert voiceover to 48 kHz WAV and extract Whisper word-level timestamps")
@@ -2888,11 +3547,41 @@ def build_parser() -> argparse.ArgumentParser:
     p_al.add_argument("--output", default="", help="Optional compact alignment summary JSON path")
     p_al.set_defaults(func=cmd_align_voice)
 
+    p_seal = sub.add_parser("seal-episode", help="Write and print the versioned release manifest")
+    p_seal.add_argument("--remotion-root", required=True)
+    p_seal.add_argument("--slug", required=True)
+    p_seal.add_argument("--profile", choices=list(release.PROFILES), default="local-2k")
+    p_seal.add_argument("--gl", choices=["angle", "swangle"], default="swangle")
+    p_seal.add_argument("--output", required=True)
+    p_seal.set_defaults(func=cmd_seal_episode)
+
+    p_validate = sub.add_parser("validate-episode", help="Verify episode.json against all sealed workspace inputs")
+    p_validate.add_argument("--remotion-root", required=True)
+    p_validate.set_defaults(func=cmd_validate_episode)
+
+    p_benchmark = sub.add_parser("check-benchmarks", help="Verify both reviewed benchmark approvals and encoded master hashes")
+    p_benchmark.add_argument("--registry", required=True)
+    p_benchmark.set_defaults(func=cmd_check_benchmarks)
+
+    p_read_vo = sub.add_parser("read-narration", help="Read the shared spoken-only narration and normalized tokens")
+    p_read_vo.add_argument("--script-md", required=True)
+    p_read_vo.set_defaults(func=cmd_read_narration)
+
+    p_voice = sub.add_parser("replace-narration", help="Stage, validate and publish voice, subtitles and mix together")
+    p_voice.add_argument("--remotion-root", required=True)
+    p_voice.add_argument("--slug", required=True)
+    p_voice.add_argument("--input", required=True)
+    p_voice.add_argument("--model", default="tiny")
+    p_voice.add_argument("--accent-purple", default="")
+    p_voice.add_argument("--accent-gold", default="")
+    p_voice.set_defaults(func=cmd_replace_narration)
     p_pkg = sub.add_parser("package-pc", help="Create a clean .zip bundle for Voidmetric PC Render Studio (excludes node_modules/temp caches)")
     p_pkg.add_argument("--remotion-root", required=True, help="Path to Remotion workspace root")
     p_pkg.add_argument("--slug", required=True, help="Episode slug to bundle")
     p_pkg.add_argument("--out-zip", required=True, help="Destination .zip path")
     p_pkg.add_argument("--output", required=True, help="Path to write packaging manifest JSON")
+    p_pkg.add_argument("--profile", choices=list(release.PROFILES), default="local-2k")
+    p_pkg.add_argument("--draft", action="store_true", help="Package for preview without a release manifest")
     p_pkg.set_defaults(func=cmd_package_pc)
 
     p_srt = sub.add_parser("export-srt", help="Export clean platform-ready .srt captions from words.json")
@@ -2909,6 +3598,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_sc.add_argument("--plan-md", help="Locked PLAN.md for opening and visual pacing verification")
     p_sc.add_argument("--cues-json", help="Pillar 1 audio_cues.json with intentional silence windows")
     p_sc.add_argument("--strict", action="store_true", help="Fail warnings and require the beat map, hook cue, and twist window")
+    p_sc.add_argument("--release", action="store_true", help="Require the locked inputs and independent lore review")
     p_sc.add_argument("--output", required=True, help="Path to write script audit JSON")
     p_sc.set_defaults(func=cmd_check_script)
 
@@ -2920,6 +3610,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_bt.add_argument("--remotion-root", help="Remotion workspace containing esbuild for --story-ts")
     p_bt.add_argument("--shots-json", help="Enable pacing using the shot ranges in an exported shots.json")
     p_bt.add_argument("--check-pacing", action="store_true", help="Enable visual pacing with beats.json timing alone")
+    p_bt.add_argument("--release", action="store_true", help="Require −3 to +1f sync and inspect actual encoded opening frames")
+    p_bt.add_argument("--video", help="Encoded candidate for release opening verification")
+    p_bt.add_argument("--hook-review", help="Opening premise and observed before/after frames reviewed for this candidate")
     p_bt.add_argument("--warn-only", action="store_true", help="Report failures while exiting 0")
     p_bt.add_argument("--output", required=True, help="Path to write beat-sync report JSON")
     p_bt.set_defaults(func=cmd_check_beats)
@@ -2934,6 +3627,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_cam.add_argument("--warn-only", action="store_true", help="Return exit code 0 even if tripod thresholds fail")
     p_cam.add_argument("--output", required=True, help="Path to write camera audit JSON report")
     p_cam.set_defaults(func=cmd_check_camera)
+
+    p_det = sub.add_parser("check-determinism", help="Compare sequential, shuffled and partitioned scene state in Three math")
+    p_det.add_argument("--story-ts", required=True)
+    p_det.add_argument("--remotion-root", required=True)
+    p_det.add_argument("--output", required=True)
+    p_det.set_defaults(func=cmd_check_determinism)
 
     p_ev = sub.add_parser("extract-events", help="Extract picture-locked AUDIO_EVENTS / SHOCKWAVES / IMPACT_FRAMES from story.ts into audio/events.json")
     p_ev.add_argument("--story-ts", required=True, help="Path to src/videos/<slug>/story.ts")
@@ -2964,14 +3663,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_cm.add_argument("--output", default="", help="Optional JSON report path")
     p_cm.set_defaults(func=cmd_convert_motion)
 
-    p_fa = sub.add_parser("forge-audio", help="Voidmetric v6.5 local commercial-safe RTX AI Audio Studio (Kokoro-82M / F5-TTS / MOSS-SFX v2 / ACE-Step 1.5)")
-    p_fa.add_argument("--engine", choices=["kokoro", "f5tts", "moss-sfx", "acestep"], required=True, help="Commercial-safe local AI audio engine")
+    p_fa = sub.add_parser("forge-audio", help="Local RTX AI Audio Studio (Kokoro-82M / MOSS-SFX v2 / ACE-Step 1.5)")
+    p_fa.add_argument("--engine", choices=["kokoro", "moss-sfx", "acestep"], required=True, help="Local AI audio engine")
     p_fa.add_argument("--out-wav", required=True, help="Destination 48 kHz 24-bit WAV path")
-    p_fa.add_argument("--text", default="", help="Narration script text (for kokoro / f5tts)")
+    p_fa.add_argument("--text", default="", help="Narration script text (Kokoro)")
     p_fa.add_argument("--voice", default="am_michael", help="Kokoro voice id (default am_michael)")
     p_fa.add_argument("--speed", type=float, default=1.08, help="Narration speaking speed (default 1.08)")
-    p_fa.add_argument("--ref-audio", default="", help="3-10s reference voice sample path (for f5tts)")
-    p_fa.add_argument("--ref-text", default="", help="Optional transcript of reference voice sample (for f5tts)")
     p_fa.add_argument("--prompt", default="", help="Bespoke acoustic SFX or soundtrack description (for moss-sfx / acestep)")
     p_fa.add_argument("--negative-prompt", default="low quality, muffled, speech, voices", help="Negative prompt (for moss-sfx)")
     p_fa.add_argument("--lyrics", default="[Instrumental]", help="Optional lyrics (for acestep; default [Instrumental])")

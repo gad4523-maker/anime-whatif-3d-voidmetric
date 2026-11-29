@@ -1,13 +1,17 @@
 import React from "react";
 import { useCurrentFrame } from "remotion";
 import { EpisodeShort } from "./EpisodeShort";
-import { SHOTS, TOTAL, layersAt } from "./story";
+import { IMPACT_FRAMES, SHOTS, TOTAL, XFADE, layersAt } from "./story";
 import * as story from "./story";
 
 const authored = (story as { LOOK_CHECK_FRAMES?: number[] }).LOOK_CHECK_FRAMES ?? [];
 const cuts = SHOTS.flatMap(({ a, b }) => [a, Math.floor((a + b - 1) / 2), b - 1]);
-const dissolves = SHOTS.filter(({ a }) => layersAt(a).length > 1).map(({ a }) => a);
-const frames = new Set([...authored, ...cuts, ...dissolves].filter((f) => Number.isInteger(f) && f >= 0 && f < TOTAL));
+const dissolves = SHOTS.filter(({ a }) => layersAt(a).length > 1).flatMap(({ a, id }) => {
+  const reach = (XFADE[id] ?? 0) / 2;
+  return [Math.ceil(a - reach), a, Math.ceil(a + reach) - 1, Math.ceil(a + reach)];
+});
+const impacts = IMPACT_FRAMES.flatMap(({ f, dur }) => [f - 1, ...Array.from({length: dur}, (_, i) => f + i), f + dur]);
+const frames = new Set([...authored, ...cuts, ...dissolves, ...impacts].filter((f) => Number.isInteger(f) && f >= 0 && f < TOTAL));
 const minimum = Math.min(16, TOTAL);
 for (let i = 0; frames.size < minimum && i < minimum; i++) {
   frames.add(Math.round((i * (TOTAL - 1)) / Math.max(1, minimum - 1)));

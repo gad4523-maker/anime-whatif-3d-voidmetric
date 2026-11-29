@@ -450,15 +450,15 @@ export function createSlashArcMesh(opts: {
     fragmentBody: /* glsl */ `
       float bristle = fbm3(vec3(vUv.y * 16.0, vUv.x * 5.0 - uTime * 2.5, uTime * 1.4));
       // Whip leading edge forward along vUv.x from 0 -> 1, then erode tail away
-      float headCut = smoothstep(clamp(uProgress * 1.45, 0.0, 1.05), clamp(uProgress * 1.45 - 0.10, -0.1, 1.0), vUv.x);
+      float headCut = 1.0 - smoothstep(clamp(uProgress * 1.45 - 0.10, -0.1, 1.0), clamp(uProgress * 1.45, 0.0, 1.05), vUv.x);
       float tailStart = clamp((uProgress - 0.18) * 1.35, 0.0, 1.0);
       float tailCut = smoothstep(tailStart - 0.14 + (bristle - 0.5) * 0.22, tailStart + 0.04, vUv.x);
-      float radialCore = smoothstep(0.32, 0.72, vUv.y) * smoothstep(1.0, 0.86, vUv.y);
+      float radialCore = smoothstep(0.32, 0.72, vUv.y) * (1.0 - smoothstep(0.86, 1.0, vUv.y));
       float alpha = headCut * tailCut * smoothstep(0.03, 0.18, vUv.y) * (1.0 - smoothstep(0.95, 1.0, vUv.y));
       if (alpha < 0.04) discard;
 
       // Hard stepped anime bands: ink outline edge -> outer accent -> mid color -> hot core
-      float rimInk = smoothstep(0.84, 0.90, vUv.y) + smoothstep(0.14, 0.06, vUv.y) * 0.65;
+      float rimInk = smoothstep(0.84, 0.90, vUv.y) + (1.0 - smoothstep(0.06, 0.14, vUv.y)) * 0.65;
       float brightBand = smoothstep(0.56, 0.62, vUv.y + (bristle - 0.5) * 0.18);
       vec3 col = mix(uColorB, uColorA, brightBand);
       col = mix(col, uCoreColor, radialCore * smoothstep(0.45, 0.85, tailCut));
@@ -884,9 +884,9 @@ export function createVertexExplosionRig(opts: {
       // Balanced 3-band anime fire/smoke cel ramp (keeps rich orange/plum shadows instead of blowing solid white!)
       float heat = clamp(ndl * 0.54 + vDisp * 0.42 + (1.0 - uProgress) * 0.14 - dissolve * 0.55, 0.0, 1.05);
       // Crisp cel outer silhouette ink + subtle internal lobe crevice ink lines!
-      float fresInk = smoothstep(0.30, 0.21, ndv);
-      float lobeCrease = smoothstep(0.055, 0.015, abs(vDisp - 0.36)) * 0.68;
-      float erodInk = smoothstep(0.10, 0.04, cut) * smoothstep(0.02, 0.05, cut);
+      float fresInk = (1.0 - smoothstep(0.21, 0.30, ndv));
+      float lobeCrease = (1.0 - smoothstep(0.015, 0.055, abs(vDisp - 0.36))) * 0.68;
+      float erodInk = (1.0 - smoothstep(0.04, 0.10, cut)) * smoothstep(0.02, 0.05, cut);
       float inkMask = clamp(max(fresInk, max(erodInk, lobeCrease)), 0.0, 1.0);
 
       vec3 col = uColorOuter;
@@ -1014,9 +1014,9 @@ export function createEnergyBeamRig(opts: {
       float streak = fbm3(vec3(vUv.x * 8.0, vUv.y * 10.0 - uTime * 9.5, uTime * 2.0));
       float ndv = abs(dot(normalize(vNormal), normalize(vViewDir)));
       float energy = streak * 0.68 + ndv * 0.38;
-      float alpha = smoothstep(0.28, 0.34, energy) * smoothstep(0.0, 0.08, vUv.y) * smoothstep(1.0, 0.90, vUv.y);
+      float alpha = smoothstep(0.28, 0.34, energy) * smoothstep(0.0, 0.08, vUv.y) * (1.0 - smoothstep(0.90, 1.0, vUv.y));
       if (alpha < 0.04) discard;
-      float rimInk = smoothstep(0.39, 0.28, energy);
+      float rimInk = (1.0 - smoothstep(0.28, 0.39, energy));
       float hot = smoothstep(0.76, 0.82, energy);
       vec3 col = mix(uColorB, uColorA, smoothstep(0.45, 0.50, energy));
       col = mix(col, uCoreTint * 1.25, hot);
@@ -1165,7 +1165,7 @@ export function createEnergyShellMesh(opts: {
       float nA = fbm3(vWorldPos * 1.8 + vec3(0.0, -uTime * 1.25, uTime * 0.5));
       float nB = vnoise(vWorldPos * 4.4 + vec3(uTime * 0.9, uTime * 1.1, -uTime * 0.8));
       // Narrow bright cel contour veins + crisp sheer shell fill
-      float contour = smoothstep(0.06, 0.02, abs(nA - 0.54)) * 0.85 + smoothstep(0.68, 0.72, nB) * 0.45;
+      float contour = (1.0 - smoothstep(0.02, 0.06, abs(nA - 0.54))) * 0.85 + smoothstep(0.68, 0.72, nB) * 0.45;
       float floorMask = uFloorY > -90.0 ? smoothstep(uFloorY, uFloorY + uFeather, vWorldPos.y) : 1.0;
 
       float rimCore = smoothstep(0.45, 0.62, fres);
