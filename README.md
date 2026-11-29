@@ -21,23 +21,24 @@ A 100% zero-hardcoding, end-to-end production workflow pack and AI agent skill f
 
 ---
 
-## Recommended 3D Character Asset Workflow (`v6.5`)
+## Recommended Highest-ROI Workflow (`v6.5`)
 
-1. **Hunyuan 3D V3.6 (`3d.hunyuan.tencent.com` → Multi-View Mode):**
-   - Generate a clean 3-view A-pose sheet (`Front | Side | Back`), upload **ONLY 3 slots** (**Front** top-center, **Left-Side** middle-left, **Back** bottom-center — leave top corners & right-side blank!).
-   - Settings: **`3D生成 - V3.6`**, **`图生低模` (Low-Mode)** or **`高模生成` at `50k`** *(NEVER `2M`!)*, **Texture: ON**, **`2K` or `4K`**, **Delighting (`去光处理`): ON**, **Format: `PNG`**, **Seamless: OFF** → export **`.glb`**.
-2. **Downloaded Studio Rigs (Sketchfab / VRoid Hub / Booth.pm / MMD → Blender):**
-   - Drop **`.vrm`** into **Tab 3 (`VRM & Motion Studio`)** or **`.glb`** into **Tab 2 (`RTX AI Asset Forge`)** (or upload directly into Codex / Gemini Tasks!).
-3. **Local AI Audio (`Voidmetric PC Render Studio v6.5` Tab 4 — 100% Commercial-Safe MIT / Apache 2.0):**
-   - Voiceover: **`Kokoro-82M`** / **`F5-TTS v1`** | 48 kHz AI SFX: **`MOSS-SoundEffect-v2.0`** | 48 kHz Stereo BGM: **`ACE-Step 1.5 Turbo`**.
+1. **AI-Sculpted 3D Anime Characters (Default — Zero Manual Rigging Needed):**
+   - Codex / Gemini Tasks sculpts canon anime characters in code (`rig3d_core.ts` + locked `rig3d_mc.ts` Channel MC) with sharp anime V-jaws, layered `sculptCurveTube` hair, 5-finger hands, 26-bone limbs, IK, spring cloth/hair physics, and **10 live facial expressions** — checked in Stage 4 `CastSheet3D`!
+   - *(Optional: if you ever drop a `.vrm` or rigged `.glb` in voluntarily, it still loads automatically via `vrm_core.ts` / `asset3d_core.ts`.)*
+2. **Studio Sakuga Cel VFX (`vfx3d_core.ts` + `particles3d_core.ts` + `destruct3d_core.ts`):**
+   - Hard-edged quantized cel shaders (`createToonVFXMat`), 3D swept crescent slash arcs (`createSlashArcMesh`), jagged 3D lightning/crack bolts (`createBranchingBoltRig`), `three.quarks` (`trail` / `mesh` / `star` / `toon` sprites), `Voronoi` shatter & `Rapier3D` physics!
+3. **Offline Local AI Audio + 2K PC Render (`Voidmetric PC Render Studio v6.5` — `http://127.0.0.1:7860`):**
+   - Cloud delivers `episode_<slug>_pc_bundle.zip` + copy-paste **Voice / MOSS-SFX / ACE-Step BGM prompts**.
+   - Generate your 48 kHz AI audio locally in **Tab 4**, click **Inject into Episode & Re-master**, and click **Start PC Render** for native **2K (`1440×2560`, 30 fps)**!
 
 ---
 
 ## Using This Pack Inside Codex / Gemini Tasks (Choose Your Mode!)
 
-> **Fastest start:** copy the single fill-in-the-blanks prompt in [`MASTER_PROMPT.md`](MASTER_PROMPT.md). It covers all 7 stages and offloads audio + 2K rendering to your PC through the Remote PC Bridge (`scripts/remote_pc_bridge.py`, tunnel via ngrok). The three mode prompts below are the shorter manual variants.
+> **Fastest start:** copy the single fill-in-the-blanks prompt in [`MASTER_PROMPT.md`](MASTER_PROMPT.md). No bridge or manual 3D rigging needed — Codex builds everything into `episode_<slug>_pc_bundle.zip` for 1-click Tab 4 audio + 2K rendering on your PC.
 
-### Mode 1: `OVERNIGHT_AUTOPILOT` (Upload `.glb`/`.vrm` + Voiceover & Wake Up to the Ready PC `.zip`)
+### Mode 1: `OVERNIGHT_AUTOPILOT` (Nonstop Stages 1 → 7 Into Ready PC `.zip`)
 
 ```text
 Clone my workflow pack from https://github.com/gad4523-maker/anime-whatif-3d-voidmetric.git
@@ -46,12 +47,9 @@ Read SKILL.md completely and run Voidmetric v6.5 in MODE: OVERNIGHT_AUTOPILOT us
 Topic: "What If You Woke Up With [CHARACTER]'s Power?"
 
 Rules:
-- PRIORITY 1 REAL 3D MODELS: Copy every `.glb` (Hunyuan 3D V3.6 / downloaded) and `.vrm`/`.vrma` file I uploaded straight into `workspace-remotion/public/assets/` and load them via `loadAnimeGLB` (`asset3d_core.ts`) or `loadVRMCharacter` (`vrm_core.ts`) — NEVER ignore or replace my uploaded `.glb`/`.vrm` with a procedural doll!
-- FRAME-0 ASYNC PRELOAD & NOINK SAFETY: Await ALL `loadAnimeGLB` / `loadVRMCharacter` / `bakeRapierDestruction` promises with `delayRender()` in the outer React component BEFORE mounting `<ThreeCanvas>` (zero blank Frame 0!), and keep all VRM / SkinnedMesh rigs on layer `NOINK`.
-- ZERO HARDCODING: Author 100% bespoke painted 3D environments (`makePaintedMat`), custom lighting (`makeLightPreset` + 5-uniform `ANIME_LIGHT` sync), custom camera paths (`runCamKeys` + `focusOnPoint`), bespoke character acting (`poseBone` / `setFrame` / `applySubtleIdle` / `playVrma` / `createPose`), custom props, and bespoke 3D VFX tailored strictly to this anime's visual reality (zero fantasy magic auras on grounded anime!).
-- ZERO UNREFERENCED NAMED CHARACTERS: Strictly cap visible named canon characters ONLY to characters whose `.glb`/`.vrm`/refs I provided (plus locked Channel MC and unnamed extras).
-- If I already uploaded my `.glb`/`.vrm` + voiceover: run Stages 1 -> 7 completely nonstop with ZERO pauses (if not yet uploaded, pause ONCE after Stage 3 with the 52–62 s script + Named Cast Roster + 5 MOSS-SFX prompts + 1 ACE-Step BGM prompt, then run Stages 4 -> 7 nonstop!).
-- Run autonomous visual self-critique & auto-fix loops (up to 2 iterations) on BOTH Stage 4 `CastSheet3D` (`f0..f5`, checking face close-up, grounding, orientation & scale) AND Stage 6 `EpisodeLookCheck3D` (16 tiles), pass `tsc --noEmit`, `check-framing`, `check-camera --story-ts`, and `check-beats`, and deliver `episode_<slug>_pc_bundle.zip` via `package-pc` (confirming all `.glb`/`.vrm` assets & `mix.wav` are inside — DO NOT CPU-render the video in the cloud!).
+- AI-SCULPTED 3D ANIME RIGS FIRST: Sculpt canonical characters with `rig3d_core.ts` (`buildAnimeHead3D`, `createAnimeFaceController`, `makeAnimeMat`, `sculptCurveTube`, `buildHand3D`, `applyTwoBoneIK`, `bakeSpringChain`) + locked `rig3d_mc.ts` (use `loadAnimeGLB` / `loadVRMCharacter` with outer `delayRender()` + `NOINK` only if I uploaded a `.glb`/`.vrm`).
+- ZERO HARDCODING + STUDIO SAKUGA CEL VFX: Author bespoke painted 3D environments (`makePaintedMat`), custom lighting (`makeLightPreset` + 5-uniform `ANIME_LIGHT`), custom camera paths (`runCamKeys` + `focusOnPoint` + `cInf: 10-15` + `XFADE`), `talk = false` during narration, and sharp layered cel VFX (`createToonVFXMat`, `createSlashArcMesh`, `createBranchingBoltRig`, `three.quarks` `trail`/`mesh`/`star`/`toon`, `HitStop`, `ImpactFrameCue`).
+- Run Stages 1 -> 7 completely nonstop with ZERO pauses. Execute visual self-critique loops (up to 2 iterations) on Stage 4 `CastSheet3D` (`f0..f5`) AND Stage 6 `EpisodeLookCheck3D` (16 tiles), pass `tsc --noEmit`, `check-framing`, `check-camera --story-ts`, and `check-beats`, and deliver `episode_<slug>_pc_bundle.zip` via `package-pc` PLUS copy-paste Tab 4 prompts (Narrator script, 5–8 MOSS-SFX prompts, 1 ACE-Step BGM prompt). Do NOT CPU-render the MP4 in cloud!
 ```
 
 ### Mode 2: `INTERACTIVE` (Hands-On Approval at Script & Stage 4 3D Cast Showcase Gates)
@@ -63,11 +61,10 @@ Read SKILL.md completely and run Voidmetric v6.5 in MODE: INTERACTIVE using `clo
 Topic: "What If You Woke Up With [CHARACTER]'s Power?"
 
 Start at Stage 1 & Stage 2:
-1. Run the Full-Canon Lore Fact-Checker (Manga/Manhwa/Light Novels + Official Databooks + Canon Anime — exclude filler/fan myths, flag unadapted spoilers) and draft LORE_FACT_SHEET.md + tight 52–62 s (150–175 words) SCRIPT.md with an explicit `On-Screen Named Cast Roster & 3D Model Sources` + 5 MOSS-SFX prompts + 1 ACE-Step 1.5 instrumental BGM prompt + Adversarial Lore Audit.
-2. ZERO UNREFERENCED NAMED CHARACTERS: Explicitly ask me for `.glb` (Hunyuan 3D V3.6 `50k`/Low-Mode, Delighting ON, PNG) / `.vrm` models (or refs) for EVERY named canon character in the roster + voiceover before Stage 4! PAUSE for my approval & uploads.
-3. HARD STOP AT STAGE 4: Copy my uploaded `.glb`/`.vrm` models into `public/assets/`, load them via `loadAnimeGLB` / `loadVRMCharacter` with outer `delayRender()` preloading (NEVER replace uploaded `.glb`/`.vrm` with procedural dolls!), render turnaround + head close-up + lineup plates (`f0..f5`), and SHOW ME before proceeding to Stages 5–7.
-4. STAGE 5–6 BESPOKE CRAFT: Run `align-voice --script-text SCRIPT.md` (`stable-ts`), master `-14.5 LUFS` `mix.wav` via `audio_studio.mjs`, build bespoke painted 3D sets, custom lighting (`ANIME_LIGHT` synced), anti-tripod `runCamKeys` + `focusOnPoint` + `cInf: 10–15` bokeh + `XFADE`, and character acting (`talk = false` during narration). Pass `tsc --noEmit`, `check-framing`, `check-camera`, `check-beats`, and visually verify all 16 Look-Check tiles.
-5. STAGE 7 PC EXPORT: Package via `python3 scripts/whatif_cli.py package-pc` (verifying `bundled_3d_assets` + `mix.wav`) for native 2K GPU rendering in Voidmetric PC Render Studio v6.5 (DO NOT CPU-render in cloud!).
+1. Run the Full-Canon Lore Fact-Checker (Manga/Manhwa/Light Novels + Official Databooks + Canon Anime — exclude filler/fan myths, flag unadapted spoilers) and draft LORE_FACT_SHEET.md + tight 52–62 s (150–175 words) SCRIPT.md with `On-Screen Named Cast Roster`, ready-to-paste Tab 4 prompts (Kokoro/F5-TTS script, 5 MOSS-SFX prompts, 1 ACE-Step 1.5 instrumental BGM prompt), and Adversarial Lore Audit. PAUSE for my approval / optional voiceover.
+2. HARD STOP AT STAGE 4: Build canonical AI-sculpted rigs via `rig3d_core.ts` + locked `rig3d_mc.ts` (or load any uploaded `.vrm`/`.glb` via outer `delayRender()` + `NOINK`), render turnaround + head close-up + lineup plates (`f0..f5`), and SHOW ME before proceeding to Stages 5–7.
+3. STAGE 5–6 BESPOKE CRAFT: Run `align-voice --script-text SCRIPT.md`, master `-14.5 LUFS` `mix.wav` via `audio_studio.mjs`, build bespoke painted sets, custom lighting, anti-tripod `runCamKeys` + `focusOnPoint`, and sharp Studio Sakuga Cel VFX. Pass `tsc --noEmit`, `check-framing`, `check-camera`, `check-beats`, and verify all 16 Look-Check tiles.
+4. STAGE 7 PC EXPORT: Package `episode_<slug>_pc_bundle.zip` via `whatif_cli.py package-pc` for 1-click Tab 4 audio injection + native 2K PC GPU rendering (DO NOT CPU-render in cloud!).
 ```
 
 ### Mode 3: `FAST_REDO` (Re-Direct an Existing Episode Nonstop Into a Fresh PC `.zip`)
@@ -75,7 +72,7 @@ Start at Stage 1 & Stage 2:
 ```text
 Clone my workflow pack from https://github.com/gad4523-maker/anime-whatif-3d-voidmetric.git
 Read SKILL.md completely and run Voidmetric v6.5 in MODE: FAST_REDO.
-Reuse the uploaded voiceover, script, and approved `.glb`/`.vrm` 3D character models in `public/assets/`, rebuild the worlds, custom lighting, custom camera directing (`runCamKeys` + `focusOnPoint`), bespoke acting, and bespoke VFX strictly following v6.5 zero-hardcoding craft (with outer `delayRender()` preloading & `NOINK` skinned safety), pass `tsc --noEmit`, `check-framing`, `check-camera`, `check-beats`, visually inspect all 16 Look-Check tiles, and package `episode_<slug>_pc_bundle.zip` via `package-pc` with ZERO pauses!
+Reuse the uploaded voiceover, script, and existing character assets, rebuild the worlds, custom lighting, custom camera directing (`runCamKeys` + `focusOnPoint`), bespoke acting, and layered Studio Sakuga Cel VFX strictly following v6.5 zero-hardcoding craft, pass `tsc --noEmit`, `check-framing`, `check-camera`, `check-beats`, visually inspect all 16 Look-Check tiles, and package `episode_<slug>_pc_bundle.zip` via `package-pc` + Tab 4 SFX/BGM prompts with ZERO pauses!
 ```
 
 ---

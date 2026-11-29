@@ -12,15 +12,15 @@ Design a natural, high-retention ~52–62 s (`150–175` words) narrative tailor
 
 ---
 
-## On-Screen Named Cast Roster & 3D Model Sources (STRICT — Zero Unreferenced Named Characters!)
+## On-Screen Named Cast Roster & 3D Model Sources (STRICT — Locked Roster!)
 > [!CAUTION]
-> List **EVERY** named canon anime/manga character who will visually appear on screen below AND their exact 3D model source (**Priority 1:** User-uploaded **Hunyuan 3D V3.6 `.glb`** or downloaded **`.vrm` / `.glb`**; **Priority 2:** Locked Channel MC `channel_mc.vrm` / `rig3d_mc.ts`; **Priority 3:** Procedural `rig3d_core.ts` ONLY when user supplies 2D references without a `.glb`/`.vrm`). **NEVER** invent or sculpt extra named canon characters from memory without user approval & assets!
+> List **EVERY** named canon anime/manga character who will visually appear on screen below AND their exact 3D model source (**Priority 1:** AI-sculpted procedural anime rig via `rig3d_core.ts` matched to verified canonical refs / uploaded 2D sheets; **Locked Host:** Channel MC `rig3d_mc.ts`; **Optional Override:** user-supplied `.vrm`/`.glb` if provided). **NEVER** add surprise unlisted characters mid-video!
 
-| Character | Role | Named Canon? | 3D Model Source (`.glb` / `.vrm` / Procedural) | Asset Status | Shown in Stage 4 `CastSheet3D`? |
+| Character | Role | Named Canon? | 3D Model Source | Asset Status | Shown in Stage 4 `CastSheet3D`? |
 |---|---|---|---|---|---|
-| **Channel MC** | Locked Recurring Host | No | `channel_mc.vrm` (if supplied) or `rig3d_mc.ts` | Locked | Yes (`f2`, `f3`) |
-| **[Title Character]** | Primary Guest | **Yes** | **[Hunyuan 3D V3.6 `.glb` / Downloaded `.vrm`/`.glb` / Procedural]** | **[Uploaded / Pending]** | **Yes (`f0`, `f1`, `f3`, `f4`, `f5`)** |
-| *(Add row ONLY if user explicitly provides a `.glb`/`.vrm` or refs for another named character!)* | | | | | |
+| **Channel MC** | Locked Recurring Host | No | `rig3d_mc.ts` (or `channel_mc.vrm` if supplied) | Locked | Yes (`f2`, `f3`) |
+| **[Title Character]** | Primary Guest | **Yes** | **`rig3d_core.ts` AI-sculpted (or uploaded `.vrm`/`.glb`)** | **[Ready / Sculpting]** | **Yes (`f0`, `f1`, `f3`, `f4`, `f5`)** |
+| *(Add row ONLY if listed upfront in Stage 3 Roster & showcased in Stage 4 `CastSheet3D`!)* | | | | | |
 
 ---
 
