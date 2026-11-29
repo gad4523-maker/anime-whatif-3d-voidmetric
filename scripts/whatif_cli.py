@@ -29,6 +29,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,24 @@ TEMPLATES_DIR = PACK_ROOT / "templates"
 def write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def _normalized_aligned_words(raw: Any) -> list[dict[str, Any]]:
+    """Accept both current and historical word-alignment record formats."""
+    rows = raw.get("words", []) if isinstance(raw, dict) else raw
+    if not isinstance(rows, list):
+        raise ValueError("words.json needs a words array")
+    normalized = []
+    for idx, row in enumerate(rows):
+        if not isinstance(row, dict):
+            raise ValueError(f"word {idx + 1} must be an object")
+        word = row.get("word", row.get("text", row.get("w", "")))
+        start = row.get("start", row.get("s"))
+        end = row.get("end", row.get("e"))
+        if start is None or end is None:
+            raise ValueError(f"word {idx + 1} needs start/end or s/e timestamps")
+        normalized.append({**row, "word": str(word), "start": start, "end": end})
+    return normalized
 
 
 def fail(msg: str) -> None:
@@ -85,7 +104,7 @@ def _blueprint_report(plan: Path, words_path: Path | None = None) -> dict[str, A
     word_frames: set[tuple[str, int]] = set()
     if words_path:
         try:
-            aligned = json.loads(words_path.read_text(encoding="utf-8-sig"))["words"]
+            aligned = _normalized_aligned_words(json.loads(words_path.read_text(encoding="utf-8-sig")))
             word_frames = {
                 (str(w.get("word", w.get("text", ""))).strip(".,!?;:\"'").casefold(), round(float(w["start"]) * 30))
                 for w in aligned
@@ -769,7 +788,7 @@ def cmd_sync_subtitles(args: argparse.Namespace) -> None:
         fail(f"Words JSON not found: {words_path}")
 
     raw = json.loads(words_path.read_text(encoding="utf-8"))
-    words = raw.get("words", raw if isinstance(raw, list) else [])
+    words = _normalized_aligned_words(raw)
     if not words:
         fail("No words array found in words_json.")
 
@@ -1118,14 +1137,25 @@ def cmd_align_voice(args: argparse.Namespace) -> None:
     wav_out.parent.mkdir(parents=True, exist_ok=True)
     words_out.parent.mkdir(parents=True, exist_ok=True)
 
-    # 1. Convert untouched voiceover cleanly to 48 kHz 24-bit stereo WAV
-    ff = subprocess.run(
-        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(src), "-ar", "48000", "-ac", "2", "-c:a", "pcm_s24le", str(wav_out)],
-        capture_output=True,
-        text=True,
-    )
-    if ff.returncode != 0:
-        fail(f"FFmpeg WAV conversion failed: {ff.stderr.strip()}")
+    # FFmpeg cannot overwrite its own input. Batch and Tab 4 align a generated
+    # voice.wav in place, so convert into a sibling file and atomically replace.
+    temp_out: Path | None = None
+    try:
+        if src == wav_out:
+            with tempfile.NamedTemporaryFile(dir=wav_out.parent, suffix=".wav", delete=False) as tmp:
+                temp_out = Path(tmp.name)
+        ff = subprocess.run(
+            ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(src),
+             "-ar", "48000", "-ac", "2", "-c:a", "pcm_s24le", str(temp_out or wav_out)],
+            capture_output=True, text=True,
+        )
+        if ff.returncode != 0:
+            fail(f"FFmpeg WAV conversion failed: {ff.stderr.strip()}")
+        if temp_out is not None:
+            os.replace(temp_out, wav_out)
+    finally:
+        if temp_out is not None:
+            temp_out.unlink(missing_ok=True)
 
     # Probe exact duration
     pr = subprocess.run(
@@ -1220,6 +1250,9 @@ def cmd_align_voice(args: argparse.Namespace) -> None:
                 "Neither `stable-ts`, `faster-whisper`, nor `openai-whisper` is installed. "
                 "Install with: pip install stable-ts (recommended for exact forced alignment) or pip install faster-whisper."
             )
+
+    if not words:
+        fail("Voice alignment produced no words; check the speech model and source audio.")
 
     payload = {
         "source": str(src),
@@ -1328,7 +1361,7 @@ def cmd_export_srt(args: argparse.Namespace) -> None:
     if not words_path.exists():
         fail(f"Words JSON not found: {words_path}")
     raw = json.loads(words_path.read_text(encoding="utf-8"))
-    words = raw.get("words", raw if isinstance(raw, list) else [])
+    words = _normalized_aligned_words(raw)
     if not words:
         fail("No words array found in words_json.")
 
@@ -1478,7 +1511,7 @@ def _unfilled(text: str) -> bool:
             bool(re.search(r"\[[^\]\n]+\]|\b(?:TODO|TBD|placeholder)\b", text, re.I)))
 
 
-def _lore_findings(raw: str, narration: str) -> list[tuple[str, str]]:
+def _lore_findings(raw: str, narration: str, *, require_coverage: bool = False) -> list[tuple[str, str]]:
     issues = []
     authority = _md_section(raw, r"(?:0\.\s*)?Canon Authority") or ""
     source = re.search(r"^\s*(?:[-*]\s+)?(?:\*\*)?Primary (?:Original )?Source(?:\*\*)?:\s*(.+)$", authority, re.M | re.I)
@@ -1495,6 +1528,7 @@ def _lore_findings(raw: str, narration: str) -> list[tuple[str, str]]:
     matrix = _md_section(raw, r"(?:\d+\.\s*)?Claim-to-Citation Traceability Matrix") or ""
     rows = _markdown_rows(matrix, "Claim in SCRIPT.md")
     narration_words = _words_in(narration)
+    covered = [False] * len(narration_words)
     claim_ids: set[str] = set()
     if not rows:
         issues.append(("CLAIM_MATRIX", "Add audited claim rows to the Claim-to-Citation Traceability Matrix."))
@@ -1502,14 +1536,26 @@ def _lore_findings(raw: str, narration: str) -> list[tuple[str, str]]:
         if len(row) != 4 or any(_unfilled(cell) for cell in row):
             issues.append(("CLAIM_MATRIX", f"Claim row {i} has an empty or placeholder cell."))
             continue
-        claim = re.fullmatch(r"(C\d+)\s+(?:[–—-]\s+)?(.+)", row[0].strip(" `*"), re.I)
-        if (not claim or claim[1].upper() in claim_ids
-            or _phrase_index(narration_words, _words_in(claim[2])) is None):
-            issues.append(("CLAIM_TRACE", f"Claim row {i} needs a unique C-number and the exact spoken clause."))
+        claim = re.fullmatch(r"([CE]\d+)\s+(?:[–—-]\s+)?(.+)", row[0].strip(" `*"), re.I)
+        clause_words = _words_in(claim[2]) if claim else []
+        matches = [
+            start for start in range(len(narration_words) - len(clause_words) + 1)
+            if clause_words and narration_words[start:start + len(clause_words)] == clause_words
+            and not any(covered[start:start + len(clause_words)])
+        ]
+        if not claim or claim[1].upper() in claim_ids or not matches:
+            issues.append(("CLAIM_TRACE", f"Claim row {i} needs a unique C/E-number and an exact, unused spoken clause."))
         if claim:
             claim_ids.add(claim[1].upper())
+        if matches:
+            start = matches[0]
+            covered[start:start + len(clause_words)] = [True] * len(clause_words)
         if row[3].strip(" `*").upper() != "PASS":
             issues.append(("CLAIM_VERDICT", f"Claim row {i} has a verdict other than PASS."))
+    if require_coverage and any(not value for value in covered):
+        first = covered.index(False)
+        excerpt = " ".join(narration_words[first:first + 12])
+        issues.append(("CLAIM_COVERAGE", f"Unaudited narration beginning with '{excerpt}': map every spoken clause to a C (canon) or E (inference) row."))
     return issues
 
 
@@ -1553,7 +1599,7 @@ def _longest_uncovered_gap(a: float, b: float, windows: list[tuple[float, float]
 def _aligned_voice_metrics(raw: Any, windows: list[tuple[float, float]],
                            opener: list[str], hook: list[str]) -> dict[str, Any]:
     meta = raw if isinstance(raw, dict) else {}
-    rows = meta.get("words", raw if isinstance(raw, list) else [])
+    rows = _normalized_aligned_words(raw)
     if not isinstance(rows, list) or not rows:
         raise ValueError("words.json requires a nonempty words array")
     timed_tokens: list[tuple[str, float, float]] = []
@@ -1696,10 +1742,12 @@ def cmd_check_script(args: argparse.Namespace) -> None:
     if args.lore_md:
         try:
             lore = Path(args.lore_md).read_text(encoding="utf-8-sig")
-            for code, message in _lore_findings(lore, narration):
+            for code, message in _lore_findings(lore, narration, require_coverage=args.strict):
                 issue("ERROR", code, message)
         except OSError as exc:
             issue("ERROR", "LORE_FILE", str(exc))
+    elif args.strict:
+        issue("ERROR", "LORE_REQUIRED", "Strict script review requires --lore-md and complete claim coverage.")
 
     windows: list[tuple[float, float]] = []
     if args.cues_json:
@@ -1833,7 +1881,8 @@ def _shot_pacing(raw: Any, source: str, fps: int) -> tuple[list[tuple[int, str]]
 
 
 def _collect_pacing(args: argparse.Namespace, beats_raw: Any, beats: list[dict[str, Any]], words_raw: Any) -> dict[str, Any]:
-    events = [(int(b.get("frame", b.get("impact_frame", 0))), "word_beat") for b in beats]
+    # Word beats are timing anchors, not independently observed visual events.
+    events: list[tuple[int, str]] = []
     meta = beats_raw if isinstance(beats_raw, dict) else {}
     events += _visual_events(meta.get("visual_events", []), "visual_event")
     total = _event_frame(meta["total_frames"]) if "total_frames" in meta else None
@@ -1861,7 +1910,7 @@ def _collect_pacing(args: argparse.Namespace, beats_raw: Any, beats: list[dict[s
         if isinstance(words_raw, dict) and "total_frames" in words_raw and words_raw.get("fps", args.fps) == args.fps:
             total = _event_frame(words_raw["total_frames"])
         else:
-            words = words_raw.get("words", []) if isinstance(words_raw, dict) else words_raw
+            words = _normalized_aligned_words(words_raw)
             end_times = [float(w["end"]) for w in words if "end" in w]
             if isinstance(words_raw, dict) and "duration_s" in words_raw:
                 end_times.append(float(words_raw["duration_s"]))
@@ -1884,7 +1933,7 @@ def cmd_check_beats(args: argparse.Namespace) -> None:
     if fps <= 0:
         fail("--fps must be positive")
     words_raw = _read_qa_json(str(words_path))
-    words = words_raw if isinstance(words_raw, list) else words_raw.get("words", [])
+    words = _normalized_aligned_words(words_raw)
     beats_raw = _read_qa_json(str(beats_path))
     beats = beats_raw if isinstance(beats_raw, list) else beats_raw.get("beats", [])
 
@@ -2732,12 +2781,17 @@ def cmd_batch_audio(args: argparse.Namespace) -> None:
         ]
         if script_md.exists():
             al_args += ["--script-text", str(script_md)]
-        subprocess.run(al_args, check=False)
+        al = subprocess.run(al_args, check=False)
+        if al.returncode != 0:
+            fail(f"Batch voice alignment failed with exit {al.returncode}; words.json is not current.")
 
-    if args.remaster and (ep_audio_dir / "audio_studio.mjs").exists():
+    if args.remaster and not (ep_audio_dir / "audio_studio.mjs").exists():
+        fail("Batch mastering requested but audio_studio.mjs is missing.")
+    if args.remaster:
         node_bin = shutil.which("node")
-        if node_bin:
-            subprocess.run([node_bin, str(ep_audio_dir / "audio_studio.mjs")], cwd=str(ep_audio_dir), check=True)
+        if not node_bin:
+            fail("Batch mastering requested but Node.js is not installed.")
+        subprocess.run([node_bin, str(ep_audio_dir / "audio_studio.mjs")], cwd=str(ep_audio_dir), check=True)
 
     print(f"Batch episode audio complete ({len(items)} items processed) -> {ep_audio_dir}")
 
@@ -2875,7 +2929,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_cam.add_argument("--remotion-root", default="", help="Path to workspace-remotion root (for resolving esbuild with --story-ts)")
     p_cam.add_argument("--video", default="", help="Optional rendered MP4 for post-render FFT phase-correlation camera audit")
     p_cam.add_argument("--min-median", type=float, default=0.85, help="Minimum median 720p camera speed in px/f (default 0.85; target 1.5-3.6)")
-    p_cam.add_argument("--max-hold-pct", type=float, default=45.0, help="Maximum allowed tripod hold % (<0.5 px/f, default 45.0)")
+    p_cam.add_argument("--max-hold-pct", type=float, default=45.0, help="Maximum allowed tripod hold %% (<0.5 px/f, default 45.0)")
     p_cam.add_argument("--min-bursts-per-10s", type=float, default=2.5, help="Minimum deliberate camera moves (>=4.5 px/f) per 10s (default 2.5; target 4.5-7.6)")
     p_cam.add_argument("--warn-only", action="store_true", help="Return exit code 0 even if tripod thresholds fail")
     p_cam.add_argument("--output", required=True, help="Path to write camera audit JSON report")

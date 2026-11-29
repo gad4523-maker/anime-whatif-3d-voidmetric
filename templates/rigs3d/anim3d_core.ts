@@ -513,10 +513,15 @@ export function applyTwoBoneIK(
 
   _ikAT.subVectors(worldTarget, _ikA);
   const rawDist = _ikAT.length();
-  const minDist = Math.abs(l1 - l2) + 0.004;
-  const maxDist = l1 + l2 - 0.004;
+  const epsilon = Math.min(0.004, l1 * 0.25, l2 * 0.25);
+  const minDist = Math.abs(l1 - l2) + epsilon;
+  const maxDist = Math.max(minDist, l1 + l2 - epsilon);
   const dist = Math.max(minDist, Math.min(maxDist, rawDist));
-  const dirAT = _ikAT.clone().normalize();
+  // A root-coincident target has no direction. Fall back to the current
+  // upper-bone axis to avoid collapsing into a zero-vector rotation.
+  const dirAT = rawDist > 1e-6
+    ? _ikAT.clone().divideScalar(rawDist)
+    : _ikB.clone().sub(_ikA).normalize();
 
   // Law of cosines for interior angles at root & mid joints
   const cosRoot = Math.max(-1, Math.min(1, (l1 * l1 + dist * dist - l2 * l2) / (2 * l1 * dist)));
@@ -524,7 +529,12 @@ export function applyTwoBoneIK(
 
   // Build bend plane orthogonal to dirAT aligned toward worldPoleDir
   _ikPole.copy(worldPoleDir).addScaledVector(dirAT, -worldPoleDir.dot(dirAT));
-  if (_ikPole.lengthSq() < 1e-6) _ikPole.set(0, 0, 1);
+  if (_ikPole.lengthSq() < 1e-6) {
+    // The supplied pole can be parallel to the target. Choose an axis that
+    // is guaranteed to provide an orthogonal bend direction.
+    _ikPole.set(Math.abs(dirAT.y) < 0.9 ? 0 : 1, Math.abs(dirAT.y) < 0.9 ? 1 : 0, 0);
+    _ikPole.addScaledVector(dirAT, -_ikPole.dot(dirAT));
+  }
   _ikPole.normalize();
 
   // Desired world mid-joint position & desired upper/lower bone vectors

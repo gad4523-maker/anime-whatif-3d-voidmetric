@@ -29,11 +29,12 @@ Use Tier 1 for the chosen original continuity. Use Tier 2 for adaptation-specifi
 
 ## 3. Claim-to-Citation Traceability Matrix
 
-Give each atomic factual clause from `SCRIPT.md` a stable `C01`-style identifier. Include the exact spoken wording and a locator that someone else can reopen. Put `PASS` in the verdict column once the evidence supports the spoken wording, scope and continuity. Revise unsupported wording in the script before marking it as passed.
+Give every spoken clause from `SCRIPT.md` a stable identifier: `C01` for canon facts, `E01` for conditional What-If extrapolations or narrative connective material. Cover the entire narration without gaps or duplicated clause spans. Include the exact spoken wording and a locator that someone else can reopen. An `E` row must identify the supporting extrapolation from section 5 and its uncertainty. Put `PASS` in the verdict column only after reviewing the wording, scope and continuity. The strict CLI checks coverage and traceability; a human reviewer must still verify the evidence.
 
 | Claim in SCRIPT.md | Canon Rule / Feat | Primary Citation (Ch./Vol./Databook) | Audit Verdict |
 |---|---|---|---|
-| [C01 — exact spoken clause] | [What the source establishes] | [Work, continuity, chapter/volume/page/episode and publisher link] | PENDING |
+| [C01 — exact spoken canon clause] | [What the source establishes] | [Work, continuity, chapter/volume/page/episode and publisher link] | PENDING |
+| [E01 — exact spoken inferred or connective clause] | [Why the consequence is plausible in this What-If] | [Section 5 assumption, rule and limits] | PENDING |
 
 ## 4. Unadapted Spoiler Toggle
 
