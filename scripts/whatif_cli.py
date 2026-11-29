@@ -6,7 +6,8 @@ Works identically on:
   - Local GPU Workstations (Windows/Linux/macOS, angle GPU, 1440x2560 2K @ 30 fps) via `uv run`
 
 Subcommands:
-  init-episode    Scaffold episode workspace (+ optional --bootstrap-remotion for fresh cloud boxes)
+  init-episode    Scaffold pre-production or start production after blueprint validation
+  check-blueprint Validate the frame-locked directing table in PLAN.md
   check-framing   Exact 9:16 perspective frustum zero-clipping validator
   sync-subtitles  Generate rock-steady floating karaoke subtitles_data.ts
   render-cloud    OOM-proof, resumable chunked CPU 1080p render + FFmpeg concat + audio mux
@@ -51,6 +52,138 @@ def default_tmp_dir() -> str:
 # ---------------------------------------------------------------------------
 # 1. init-episode
 # ---------------------------------------------------------------------------
+BLUEPRINT_COLUMNS = (
+    "Shot ID", "Frame Range [a..b]", "Word/Beat Anchor", "Action",
+    "Shot Scale & 9:16 Placement", "Camera Lens & Motion Keys", "DOF Focus & Blur",
+    "Foreground Parallax & Sightlines", "Lighting Transition & Grade",
+)
+SHOT_TYPES = {"full_body", "medium", "closeup", "insert"}
+
+
+def _blueprint_report(plan: Path, words_path: Path | None = None) -> dict[str, Any]:
+    if not plan.is_file():
+        return {"status": "FAIL", "issues": [f"Missing directing plan: {plan}"], "shots": []}
+    md = plan.read_text(encoding="utf-8-sig")
+    duration = re.search(r"^Total frames:\s*`?([1-9][0-9]*)`?\s*$", md, re.M)
+    section = re.search(r"^## Shot-by-Shot Cinematography & Action Blueprint\s*\n(.*?)(?=^## |\Z)", md, re.M | re.S)
+    total = int(duration[1]) if duration else 0
+    rows = [
+        [cell.strip().strip("`") for cell in line.strip().strip("|").split("|")]
+        for line in (section[1].splitlines() if section else [])
+        if line.strip().startswith("|")
+    ]
+    issues: list[str] = []
+    shots: list[dict[str, Any]] = []
+    if not total:
+        issues.append("Set Total frames to the exact positive 30 fps timeline length.")
+    if len(rows) < 3 or tuple(rows[0]) != BLUEPRINT_COLUMNS:
+        issues.append("Fill the Shot-by-Shot Cinematography & Action Blueprint table using its original columns.")
+        return {"status": "FAIL", "issues": issues, "shots": shots, "total_frames": total}
+
+    word_frames: set[tuple[str, int]] = set()
+    if words_path:
+        try:
+            aligned = json.loads(words_path.read_text(encoding="utf-8-sig"))["words"]
+            word_frames = {
+                (str(w.get("word", w.get("text", ""))).strip(".,!?;:\"'").casefold(), round(float(w["start"]) * 30))
+                for w in aligned
+            }
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            issues.append(f"Unable to read aligned word frames from {words_path}: {exc}")
+
+    expected_start = 0
+    ids: set[str] = set()
+    number = r"-?(?:\d+(?:\.\d+)?|\.\d+)"
+    for row_no, row in enumerate(rows[2:], 1):
+        if len(row) != len(BLUEPRINT_COLUMNS) or any(
+            not cell or cell in {"-", "—", "..."} or "[" in cell and "]" in cell and cell.startswith("[")
+            or re.search(r"\b(?:TODO|TBD)\b", cell, re.I) for cell in row
+        ):
+            issues.append(f"Row {row_no}: replace every placeholder and fill all nine columns.")
+            continue
+        sid, frames, anchors, _action, scale, motion, dof, clearance, lighting = row
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", sid) or sid in ids:
+            issues.append(f"Row {row_no}: shot IDs must be unique and use letters, digits, hyphens or underscores.")
+        ids.add(sid)
+        match = re.fullmatch(r"(\d+)\s*\.\.\s*(\d+)", frames)
+        if not match:
+            issues.append(f"{sid}: use a..b for an inclusive start and exclusive end.")
+            continue
+        a, b = map(int, match.groups())
+        if a != expected_start or a >= b or b > total:
+            issues.append(f"{sid}: expected a contiguous range starting at {expected_start} within 0..{total}.")
+        expected_start = b
+
+        cues = []
+        for cue in anchors.split("<br>"):
+            cue_match = re.fullmatch(r"(word|beat)\s+(.+?)\s+@\s*(\d+)\s*->\s*(\d+)", cue.strip(), re.I)
+            if not cue_match:
+                issues.append(f"{sid}: use word NAME @ audioFrame -> actionFrame or beat NAME @ beatFrame -> actionFrame.")
+                continue
+            kind, label, anchor_raw, action_raw = cue_match.groups()
+            anchor, action = int(anchor_raw), int(action_raw)
+            if not (0 <= anchor < total and a <= action < b and 0 <= anchor - action <= 3):
+                issues.append(f"{sid}: {label} must land in its shot 0–3 frames before its timeline anchor.")
+            if kind.lower() == "word" and (label.strip(".,!?;:\"'").casefold(), anchor) not in word_frames:
+                issues.append(f"{sid}: word {label!r} at frame {anchor} needs a matching aligned words.json entry.")
+            cues.append({"kind": kind.lower(), "label": label, "anchor_frame": anchor, "action_frame": action})
+
+        shot_type = scale.split(";", 1)[0].strip()
+        eye = re.search(rf"(?:^|;\s*)eyes=({number}),\s*({number})(?:;|$)", scale)
+        n_a = re.search(r"(?:^|;\s*)eyes=n/a(?:;|$)", scale)
+        protected = shot_type in {"medium", "closeup"}
+        if shot_type not in SHOT_TYPES or (not eye and not n_a) or not re.search(r";\s*subtitle=(?:clear|n/a)(?:;|$)", scale):
+            issues.append(f"{sid}: specify shot scale, eyes=x,y NDC or eyes=n/a, and subtitle=clear or n/a.")
+        if eye and (abs(float(eye[1])) >= 1 or abs(float(eye[2])) >= 1 or (protected and float(eye[2]) < -0.35)):
+            issues.append(f"{sid}: eye placement falls outside the frame or into the subtitle band.")
+        if protected and (not eye or not re.search(r";\s*subtitle=clear(?:;|$)", scale)):
+            issues.append(f"{sid}: closeups and mediums require eye coordinates and subtitle=clear.")
+
+        keys = re.search(r"(?:^|;\s*)keys=(\d+(?:\s*,\s*\d+){1,3})(?:;|$)", motion)
+        lenses = re.search(rf"(?:^|;\s*)fov=({number}(?:\s*,\s*{number}){{0,3}})(?:;|$)", motion)
+        key_frames = [int(k) for k in keys[1].split(",")] if keys else []
+        fovs = [float(v) for v in lenses[1].split(",")] if lenses else []
+        if (not key_frames or key_frames[0] != a or key_frames != sorted(set(key_frames)) or key_frames[-1] >= b
+            or len(fovs) not in {1, len(key_frames)} or not all(0 < v < 180 for v in fovs)
+            or not re.search(r";\s*move=[^;]+", motion) or not re.search(rf";\s*peak=\d+(?:\.\d+)?px/f(?:;|$)", motion)
+            or not re.search(rf";\s*roll={number}(?:\.\.{number})?deg(?:;|$)", motion)):
+            issues.append(f"{sid}: supply 2–4 ordered key frames, FOV(s), moves, peak px/f, and roll in degrees.")
+        dof_match = re.fullmatch(r"cInf=(\d+(?:\.\d+)?);\s*focus=(?:focusOnPoint\s+.+|rackFocusPull\s+.+->.+|off)", dof)
+        if not dof_match:
+            issues.append(f"{sid}: give cInf and a focusOnPoint target, rackFocusPull A -> B, or off.")
+        elif dof.endswith("focus=off") and float(dof_match[1]) != 0:
+            issues.append(f"{sid}: focus=off requires cInf=0.")
+        if not re.fullmatch(r"foreground=.+;\s*sightlines=clear\s+.+", clearance):
+            issues.append(f"{sid}: record exact foreground placement or none and identify cleared eye/contact rays.")
+        transition = re.fullmatch(r"light=([^;]+);\s*XFADE=(\d+);\s*grade=([^;]+);\s*cues=.+", lighting)
+        if not transition:
+            issues.append(f"{sid}: record light name, XFADE frames, grade, and Sakuga/optics cues or none.")
+        elif (a == 0 and int(transition[2]) != 0) or int(transition[2]) > 2 * min(a, b - a):
+            issues.append(f"{sid}: XFADE extends past the available shot/timeline range.")
+        elif shots and int(transition[2]) / 2 + (shots[-1]["xfade"] or 0) / 2 > a - shots[-1]["a"]:
+            issues.append(f"{sid}: XFADE overlaps the previous transition.")
+        shots.append({
+            "id": sid, "a": a, "b": b, "shot_type": shot_type, "anchors": cues,
+            "key_frames": key_frames, "fov_keys_deg": fovs,
+            "cInf": float(dof_match[1]) if dof_match else None,
+            "light": transition[1].strip() if transition else None,
+            "xfade": int(transition[2]) if transition else None,
+        })
+    if expected_start != total:
+        issues.append(f"Blueprint ends at {expected_start}; total frames is {total}.")
+    return {"status": "FAIL" if issues else "PASS", "issues": issues, "shots": shots, "total_frames": total}
+
+
+def cmd_check_blueprint(args: argparse.Namespace) -> None:
+    plan = Path(args.plan).resolve()
+    words = Path(args.words_json).resolve() if args.words_json else plan.parent / "voice" / "words.json"
+    report = _blueprint_report(plan, words if args.words_json or words.is_file() else None)
+    write_json(Path(args.output), report)
+    if report["issues"]:
+        fail("Directing blueprint needs corrections:\n" + "\n".join(report["issues"]))
+    print(f"Directing blueprint PASS ({len(report['shots'])} shots, {report['total_frames']} frames).")
+
+
 def cmd_init_episode(args: argparse.Namespace) -> None:
     slug = re.sub(r"[^a-z0-9_-]+", "-", args.slug.strip().lower()).strip("-")
     if not slug:
@@ -59,6 +192,13 @@ def cmd_init_episode(args: argparse.Namespace) -> None:
     remotion_root = Path(args.remotion_root).resolve()
     proj_dir = remotion_root / "projects" / slug
     src_dir = remotion_root / "src" / "videos" / slug
+    production = args.start_production
+    if args.start_production:
+        words = Path(args.words_json).resolve() if args.words_json else proj_dir / "voice" / "words.json"
+        report = _blueprint_report(proj_dir / "PLAN.md", words if args.words_json or words.is_file() else None)
+        if report["issues"]:
+            write_json(Path(args.output), report)
+            fail("Production files were not written. Fix PLAN.md:\n" + "\n".join(report["issues"]))
     profile = args.profile
     # MSAA MUST be >= 2 when LensBlur is active (MSAA=0 causes WebGL2 shared-depth feedback loop black screen in postprocessing v6!)
     msaa = "2" if profile == "cloud-1080p" else "4"
@@ -82,21 +222,26 @@ def cmd_init_episode(args: argparse.Namespace) -> None:
             copied_files.append(str(dst))
 
     # Optional: bootstrap full Remotion + Three.js project on fresh cloud sandboxes (e.g. Gemini Tasks)
-    if args.bootstrap_remotion or not (remotion_root / "package.json").exists():
-        starter = TEMPLATES_DIR / "starter-remotion"
+    starter = TEMPLATES_DIR / "starter-remotion"
+    bootstrap = args.bootstrap_remotion or not (remotion_root / "package.json").exists()
+    if bootstrap:
         for rel in ["package.json", "remotion.config.ts", "tsconfig.json", "src/index.ts", "src/voidmetric_deps.d.ts"]:
             copy_if_missing(starter / rel, remotion_root / rel)
-        root_dst = remotion_root / "src" / "Root.tsx"
-        if not root_dst.exists() or args.force:
-            root_txt = (starter / "src" / "Root.tsx").read_text(encoding="utf-8")
-            root_dst.parent.mkdir(parents=True, exist_ok=True)
-            root_dst.write_text(root_txt.replace("{{EPISODE_SLUG}}", slug), encoding="utf-8")
-            copied_files.append(str(root_dst))
     else:
         copy_if_missing(
             TEMPLATES_DIR / "starter-remotion" / "src" / "voidmetric_deps.d.ts",
             remotion_root / "src" / "voidmetric_deps.d.ts",
         )
+
+    root_dst = remotion_root / "src" / "Root.tsx"
+    root_full = (starter / "src" / "Root.tsx").read_text(encoding="utf-8").replace("{{EPISODE_SLUG}}", slug)
+    root_cast = re.sub(r"(?ms)^// BEGIN PRODUCTION\n.*?^// END PRODUCTION\n"
+                      r"|^      \{/\* BEGIN PRODUCTION \*/\}\n.*?^      \{/\* END PRODUCTION \*/\}\n", "", root_full)
+    root_current = root_dst.read_text(encoding="utf-8") if root_dst.is_file() else None
+    if (bootstrap and root_current is None) or (production and (root_current == root_cast or bootstrap and args.force)):
+        root_dst.parent.mkdir(parents=True, exist_ok=True)
+        root_dst.write_text(root_full if production else root_cast, encoding="utf-8")
+        copied_files.append(str(root_dst))
 
     # Always ensure bundled OFL Montserrat-Black font + public/assets drop folder exist!
     copy_if_missing(
@@ -124,20 +269,28 @@ def cmd_init_episode(args: argparse.Namespace) -> None:
     copy_if_missing(TEMPLATES_DIR / "composition" / "world_fx_core.ts", src_dir / "world_fx.ts")
     for comp_file in [
         "Subtitles.tsx",
-        "LookCheck3D.tsx",
         "sakuga_fx.tsx",
         "cam3d_core.ts",
         "env3d_core.ts",
         "lights.ts",
-        "story.ts",
-        "cast.ts",
-        "world.ts",
         "subtitles_data.ts",
+        *(["LookCheck3D.tsx", "story.ts", "cast.ts", "world.ts"] if production else []),
     ]:
         copy_if_missing(TEMPLATES_DIR / "composition" / comp_file, src_dir / comp_file)
 
+    if production:
+        directing_dst = src_dir / "directing_data.ts"
+        directing_text = (
+            "// Generated from the validated PLAN.md. Re-run init-episode --start-production after revising the plan.\n"
+            f"export const DIRECTED_SHOTS = {json.dumps(report['shots'], indent=2, ensure_ascii=False)} as const;\n"
+        )
+        if not directing_dst.is_file() or directing_dst.read_text(encoding="utf-8") != directing_text:
+            directing_dst.write_text(directing_text, encoding="utf-8")
+            copied_files.append(str(directing_dst))
     # Instantiate EpisodeShort.tsx & Stage 4 CastSheet3D.tsx with profile MSAA (2 on cloud CPU swangle, 4 on GPU PC)
     for tpl_name, out_name in [("ShortTemplate.tsx", "EpisodeShort.tsx"), ("CastSheet3D.tsx", "CastSheet3D.tsx")]:
+        if not production and out_name == "EpisodeShort.tsx":
+            continue
         dst = src_dir / out_name
         if not dst.exists() or args.force:
             txt = (TEMPLATES_DIR / "composition" / tpl_name).read_text(encoding="utf-8")
@@ -170,7 +323,7 @@ def cmd_init_episode(args: argparse.Namespace) -> None:
     ]:
         src = TEMPLATES_DIR / "docs" / tpl_name
         dst = proj_dir / dst_name
-        if not dst.exists() or args.force:
+        if not dst.exists() or (args.force and not (args.start_production and dst_name == "PLAN.md")):
             txt = src.read_text(encoding="utf-8")
             txt = txt.replace("{{EPISODE_TITLE}}", args.title).replace("{{EPISODE_SLUG}}", slug)
             dst.write_text(txt, encoding="utf-8")
@@ -182,6 +335,7 @@ def cmd_init_episode(args: argparse.Namespace) -> None:
         "slug": slug,
         "title": args.title,
         "profile": profile,
+        "stage": "production" if production else "preproduction",
         "msaa_samples": int(msaa),
         "remotion_bootstrapped": bool(args.bootstrap_remotion or (remotion_root / "package.json").exists()),
         "project_dir": str(proj_dir),
@@ -193,8 +347,9 @@ def cmd_init_episode(args: argparse.Namespace) -> None:
             "2. Complete Canon Fact-Check & fill LORE_FACT_SHEET.md (flagging any manga spoilers).",
             "3. Draft SCRIPT.md (~150-175 words, ~52-62 s), classify episode genre, run Adversarial Lore Audit, and get user approval.",
             "4. Build guest 3D anime rig(s) in rig3d_guest.ts, export .glb, and get turnaround approval.",
-            "5. Run check-framing & render EpisodeLookCheck3D (16 frames) before full render.",
-            "6. Render via `render-cloud` (cloud-1080p) or native EpisodeShort2K (local-2k), then run `qa-audit`.",
+            "5. Lock PLAN.md after voice alignment and run check-blueprint, then rerun init-episode with --start-production.",
+            "6. Author the locked shots and run check-framing --story-ts --plan, check-camera, and EpisodeLookCheck3D.",
+            "7. Render via `render-cloud` (cloud-1080p) or native EpisodeShort2K (local-2k), then run `qa-audit`.",
         ],
     }
     write_json(out_path, payload)
@@ -228,12 +383,15 @@ def _vec_norm(a: list[float]) -> list[float]:
 
 
 def cmd_check_framing(args: argparse.Namespace) -> None:
+    if args.story_ts:
+        _check_story_framing(args)
+        return
     cfg_path = Path(args.shots_config).resolve()
     if not cfg_path.exists():
         fail(f"Shots framing config not found: {cfg_path}")
 
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
-    shots = cfg.get("shots", cfg if isinstance(cfg, list) else [])
+    shots = cfg if isinstance(cfg, list) else cfg.get("shots", [])
     if not shots:
         fail("No shots found in shots_config JSON.")
 
@@ -349,7 +507,7 @@ def cmd_check_framing(args: argparse.Namespace) -> None:
                 "shot_type": shot_type,
                 "bottom_crop_allowed": shot_bottom_crop,
                 "fov_deg": fov_deg,
-                "status": "FAIL" if any(i["severity"] == "CLIP_ERROR" for i in shot_issues) else ("WARN" if shot_issues else "PASS"),
+                "status": "FAIL" if any(i["severity"] in ("CLIP_ERROR", "ERROR") for i in shot_issues) else ("WARN" if shot_issues else "PASS"),
                 "subjects": subject_reports,
                 "issues": shot_issues,
             }
@@ -367,6 +525,222 @@ def cmd_check_framing(args: argparse.Namespace) -> None:
     write_json(out_path, summary)
     print(f"Framing check {summary['overall_status']} ({len(summary['failed_shots'])} failed shots). Report written to: {out_path}")
     if any_fail and not args.warn_only:
+        sys.exit(1)
+
+
+def _xyz(value: Any) -> list[float]:
+    if not isinstance(value, list) or len(value) != 3 or any(
+        not isinstance(x, (int, float)) or not math.isfinite(x) for x in value
+    ):
+        raise ValueError("expected three finite coordinates")
+    return value
+
+
+def _bounds(record: dict[str, Any]) -> tuple[list[float], list[float]]:
+    if "min" in record or "max" in record:
+        lo, hi = _xyz(record.get("min")), _xyz(record.get("max"))
+        if any(a > b for a, b in zip(lo, hi)):
+            raise ValueError("AABB min exceeds max")
+        return lo, hi
+    center, size = _xyz(record.get("center")), _xyz(record.get("size"))
+    if any(v < 0 for v in size):
+        raise ValueError("AABB size must be non-negative")
+    return [c - s / 2 for c, s in zip(center, size)], [c + s / 2 for c, s in zip(center, size)]
+
+
+def _target_points(value: Any) -> list[list[float]]:
+    if value is None or value == []:
+        return []
+    return [_xyz(p) for p in value] if isinstance(value, list) and isinstance(value[0], list) else [_xyz(value)]
+
+
+def _segment_hits_box(origin: list[float], end: list[float], lo: list[float], hi: list[float]) -> bool:
+    # Keep blockers strictly before the intended endpoint, including blockers enclosing the camera.
+    enter, leave = 0.0, 1 - 1e-7
+    for start, target, lower, upper in zip(origin, end, lo, hi):
+        delta = target - start
+        if abs(delta) < 1e-12:
+            if not lower <= start <= upper:
+                return False
+            continue
+        first, last = sorted(((lower - start) / delta, (upper - start) / delta))
+        enter, leave = max(enter, first), min(leave, last)
+        if enter > leave:
+            return False
+    return True
+
+
+def _framing_camera(sample: dict[str, Any], aspect: float):
+    pos, look = _xyz(sample["pos"]), _xyz(sample["look"])
+    fov, roll = float(sample["fov"]), float(sample["roll"])
+    if not (0 < fov < 180 and math.isfinite(roll)) or pos == look:
+        raise ValueError("invalid lens, roll, or coincident pos/look")
+    fwd = _vec_norm(_vec_sub(look, pos))
+    right = _vec_cross(fwd, [0.0, 1.0, 0.0])
+    right = [1.0, 0.0, 0.0] if math.hypot(*right) < 1e-10 else _vec_norm(right)
+    up = _vec_cross(right, fwd)
+    c, s = math.cos(roll), math.sin(roll)
+    rx = [r * c + u * s for r, u in zip(right, up)]
+    uy = [u * c - r * s for r, u in zip(right, up)]
+    ty = math.tan(math.radians(fov / 2))
+
+    def project(point: list[float]) -> tuple[float, float, float, float, float]:
+        rel = _vec_sub(point, pos)
+        depth = _vec_dot(rel, fwd)
+        x, y = _vec_dot(rel, rx), _vec_dot(rel, uy)
+        scale_y = max(depth * ty, 1e-12)
+        return x / (scale_y * aspect), y / scale_y, depth, x, y
+
+    return pos, ty, project
+
+
+def _check_story_framing(args: argparse.Namespace) -> None:
+    story_path = Path(args.story_ts).resolve()
+    if not story_path.is_file():
+        fail(f"story.ts not found: {story_path}")
+    if not args.remotion_root and len(story_path.parents) < 4:
+        fail("Use --remotion-root for a story outside src/videos/<slug>.")
+    root = Path(args.remotion_root).resolve() if args.remotion_root else story_path.parents[3]
+    if not (math.isfinite(args.aspect) and args.aspect > 0 and math.isfinite(args.min_margin) and args.min_margin >= 0):
+        fail("Framing requires a positive finite aspect and a non-negative finite margin.")
+    data = _eval_story_cam_samples(story_path, root, framing=True)
+    samples_by_id: dict[Any, list[dict[str, Any]]] = {s["id"]: [] for s in data["shots"]}
+    for sample in data["samples"]:
+        samples_by_id[sample["sid"]].append(sample)
+
+    plan_shots: dict[Any, dict[str, Any]] = {}
+    plan_issues: list[str] = []
+    if args.plan:
+        plan = Path(args.plan).resolve()
+        words = Path(args.words_json).resolve() if args.words_json else plan.parent / "voice" / "words.json"
+        blueprint = _blueprint_report(plan, words if args.words_json or words.is_file() else None)
+        plan_issues.extend(blueprint["issues"])
+        if not plan_issues:
+            if len(blueprint["shots"]) != len(data["shots"]) or blueprint["total_frames"] != data["total"] or data["fps"] != 30:
+                plan_issues.append("SHOTS count, TOTAL, or FPS differs from the locked PLAN.md.")
+            for planned, actual in zip(blueprint["shots"], data["shots"]):
+                if (planned["id"] not in {str(actual["id"]), actual["name"]}
+                    or (planned["a"], planned["b"]) != (actual["a"], actual["b"])
+                    or actual.get("shot_type", planned["shot_type"]) != planned["shot_type"]):
+                    plan_issues.append(f"Shot {actual['name']} differs from PLAN.md in ID, frame range, or scale.")
+                if actual.get("xfade") != planned["xfade"]:
+                    plan_issues.append(f"Shot {actual['name']} XFADE differs from PLAN.md.")
+                keys = actual.get("camera_keys")
+                if keys is not None:
+                    lenses = planned["fov_keys_deg"]
+                    if len(lenses) == 1:
+                        lenses = lenses * len(planned["key_frames"])
+                    if ([key["f"] for key in keys] != planned["key_frames"]
+                        or any(not isinstance(key["fov"], (int, float)) or abs(key["fov"] - lens) > 0.05
+                               for key, lens in zip(keys, lenses))):
+                        plan_issues.append(f"Shot {actual['name']} camera key timing or FOV differs from PLAN.md.")
+                plan_shots[actual["id"]] = planned
+
+    reports = []
+    require_targets = bool(args.require_targets or args.plan or data["hasTargets"])
+    for shot in data["shots"]:
+        samples = samples_by_id[shot["id"]]
+        shot_type = shot.get("shot_type", plan_shots.get(shot["id"], {}).get("shot_type", "full_body"))
+        protect_subtitles = shot_type in {"medium", "closeup", "close_up"}
+        allows_crop = shot_type in {"medium", "closeup", "close_up", "insert"}
+        issues: dict[tuple[str, str, str], dict[str, Any]] = {}
+        extremes: dict[str, dict[str, Any]] = {}
+        num_targets, num_rays = 0, 0
+
+        def record(severity: str, subject: str, reason: str, f: int) -> None:
+            issue = issues.setdefault((severity, subject, reason), {
+                "severity": severity, "subject": subject, "reason": reason, "first_frame": f, "sample_count": 0,
+            })
+            if issue.get("last_frame") != f:
+                issue["last_frame"] = f
+                issue["sample_count"] += 1
+
+        def minimum(metric: str, value: float, f: int, subject: str) -> None:
+            if metric not in extremes or value < extremes[metric]["value"]:
+                extremes[metric] = {"value": value, "frame": f, "subject": subject}
+
+        if not samples:
+            record("ERROR", "camera", "Shot never active in layersAt", shot["a"])
+        for sample in samples:
+            f = sample["f"]
+            try:
+                pos, ty, project = _framing_camera(sample, args.aspect)
+                blockers = [(box["name"], *_bounds(box)) for box in sample["occluders"]]
+            except (ValueError, TypeError, KeyError) as exc:
+                record("ERROR", "camera/occluders", str(exc), f)
+                continue
+            if require_targets and not sample["targets"]:
+                record("ERROR", "shot", "No FRAMING_TARGETS at rendered frame", f)
+            hero_eyes = False
+            for target in sample["targets"]:
+                num_targets += 1
+                name = target.get("name", "target")
+                try:
+                    lo, hi = _bounds(target)
+                    eyes = _target_points(target.get("eyes"))
+                    contacts = _target_points(target.get("contact"))
+                except (ValueError, TypeError, KeyError) as exc:
+                    record("ERROR", name, str(exc), f)
+                    continue
+
+                margins = {"left": math.inf, "right": math.inf, "top": math.inf, "bottom": math.inf}
+                for x in (lo[0], hi[0]):
+                    for y in (lo[1], hi[1]):
+                        for z in (lo[2], hi[2]):
+                            _, _, depth, cx, cy = project([x, y, z])
+                            minimum("near_depth_m", depth, f, name)
+                            if depth < shot.get("near", 0.12) or depth > shot.get("far", 1200):
+                                record("CLIP_ERROR", name, "AABB crosses near/far clip plane", f)
+                            w, h = depth * ty * args.aspect, depth * ty
+                            for edge, margin in (("left", w + cx), ("right", w - cx), ("top", h - cy), ("bottom", h + cy)):
+                                margins[edge] = min(margins[edge], margin)
+                if target.get("allowBottomCrop", allows_crop):
+                    margins.pop("bottom")
+                for edge, margin in margins.items():
+                    minimum(f"{edge}_margin_m", margin, f, name)
+                    if margin < -1e-7:
+                        record("CLIP_ERROR", name, f"AABB crosses {edge} edge", f)
+                    elif margin < args.min_margin:
+                        record("TIGHT_WARNING", name, f"AABB has tight {edge} margin", f)
+                for kind, points in (("eyes", eyes), ("contact", contacts)):
+                    hero_eyes |= kind == "eyes" and bool(points)
+                    for point in points:
+                        px, py, depth, _, _ = project(point)
+                        if depth < shot.get("near", 0.12) or depth > shot.get("far", 1200) or abs(px) > 1 or abs(py) > 1:
+                            record("CLIP_ERROR", name, f"Critical {kind} point outside frustum", f)
+                        if protect_subtitles and kind == "eyes":
+                            minimum("eyes_y_ndc", py, f, name)
+                            if py < -0.35:
+                                record("SUBTITLE_ERROR", name, "Eyes below subtitle-safe NDC y=-0.35", f)
+                        num_rays += 1
+                        for blocker, blocker_lo, blocker_hi in blockers:
+                            if _segment_hits_box(pos, point, blocker_lo, blocker_hi):
+                                record("OCCLUSION_ERROR", name, f"{blocker} blocks {kind} sightline", f)
+            if require_targets and protect_subtitles and not hero_eyes:
+                record("ERROR", "shot", "Medium/closeup has no explicit eyes point", f)
+
+        failures = any(i["severity"] != "TIGHT_WARNING" for i in issues.values())
+        reports.append({
+            "shot_id": shot["id"], "shot_type": shot_type,
+            "sampled_frames": len(samples), "target_checks": num_targets, "sightline_rays": num_rays,
+            "extremes": extremes, "issues": list(issues.values()),
+            "status": "FAIL" if failures else "WARN" if issues else "PASS" if num_targets else "UNCHECKED",
+        })
+
+    failed_shots = [r["shot_id"] for r in reports if r["status"] == "FAIL"]
+    failed = bool(failed_shots or plan_issues)
+    report = {
+        "mode": "story-ts", "aspect": args.aspect, "min_margin_m": args.min_margin,
+        "overall_status": "FAIL" if failed else "PASS",
+        "sampled_frames": len(data["samples"]), "total_shots": len(reports),
+        "target_checks": sum(r["target_checks"] for r in reports),
+        "has_targets": data["hasTargets"], "has_occluders": data["hasOccluders"],
+        "failed_shots": failed_shots, "plan_issues": plan_issues, "shots": reports,
+    }
+    write_json(Path(args.output), report)
+    print(f"Framing check {report['overall_status']} ({len(data['samples'])} camera samples, "
+          f"{report['target_checks']} target checks, {len(failed_shots)} failed shots). Report: {args.output}")
+    if failed and not args.warn_only:
         sys.exit(1)
 
 
@@ -1077,21 +1451,21 @@ def cmd_check_beats(args: argparse.Namespace) -> None:
 # ---------------------------------------------------------------------------
 # 11. check-camera (Anti-Tripod Cinema Camera Velocity & Burst Auditor!)
 # ---------------------------------------------------------------------------
-def _eval_story_cam_samples(story_ts: Path, remotion_root: Path) -> dict[str, Any]:
+def _eval_story_cam_samples(story_ts: Path, remotion_root: Path, *, framing: bool = False) -> dict[str, Any]:
     """Bundle story.ts in memory with esbuild (from remotion_root/node_modules) and dump per-frame CamState."""
     node_bin = shutil.which("node")
     if not node_bin:
-        fail("Node.js not found on PATH (required for `check-camera --story-ts`).")
+        fail("Node.js not found on PATH (required to evaluate story.ts).")
 
     js_probe = r"""
 const path = require("path");
 const { createRequire } = require("module");
 const remotionRoot = process.argv[1];
 const storyTs = process.argv[2];
+const framing = process.argv[3] === "framing";
 const req = createRequire(path.join(remotionRoot, "package.json"));
 let esbuild;
 try { esbuild = req("esbuild"); } catch (e) {
-  const glob = require("fs").readdirSync(path.join(remotionRoot, "node_modules"));
   throw new Error("Could not resolve esbuild from " + remotionRoot + ": " + e.message);
 }
 const built = esbuild.buildSync({
@@ -1110,21 +1484,61 @@ const exp = mod.exports;
 const fps = Number(exp.FPS || 30);
 const shots = Array.isArray(exp.SHOTS) ? exp.SHOTS : [];
 const total = Number(exp.TOTAL || (shots.length ? shots[shots.length - 1].b : 0));
-if (!total || typeof exp.camAt !== "function") {
-  throw new Error("story.ts must export TOTAL, SHOTS, and camAt(id, f)");
+if (!Number.isInteger(total) || total < 1 || !shots.length || typeof exp.camAt !== "function") {
+  throw new Error("story.ts must export nonempty SHOTS and camAt(id, f); TOTAL defaults to the last shot's b");
+}
+const byId = new Map(shots.map((s) => [s.id, s]));
+if (framing && (byId.size !== shots.length || shots.some((s) =>
+  (typeof s.id !== "number" && typeof s.id !== "string") ||
+  !Number.isInteger(s.a) || !Number.isInteger(s.b) || s.a < 0 || s.b > total || s.a >= s.b ||
+  (s.near !== undefined && !(s.near > 0)) ||
+  (s.far !== undefined && !(s.far > (s.near ?? 0.12)))
+))) throw new Error("SHOTS must have unique IDs, integer ranges within TOTAL, and valid optional near/far planes");
+function at(track, shot, f) {
+  const value = typeof track === "function" ? track(shot.id, f) : track?.[shot.id] ?? track?.[shot.name];
+  const records = typeof value === "function" ? value(f) : value ?? [];
+  if (!Array.isArray(records) || records.some((item) => !item || typeof item !== "object" || typeof item.name !== "string")) {
+    throw new Error("Invalid framing track for shot " + shot.id + " at " + f + ": expected named records");
+  }
+  return records;
 }
 const samples = [];
 for (let f = 0; f < total; f++) {
   const s = typeof exp.shotAt === "function"
     ? exp.shotAt(f)
-    : (shots.find((q) => f >= q.a && f < q.b) || shots[shots.length - 1]);
-  const sid = s ? s.id : 1;
-  const c = exp.camAt(sid, f);
-  samples.push({ f, sid, pos: c.pos, look: c.look, fov: c.fov ?? 40, roll: c.roll ?? 0 });
+    : shots.find((q) => f >= q.a && f < q.b);
+  if (framing && (!s || f < s.a || f >= s.b)) throw new Error("No primary SHOTS range at frame " + f);
+  const visible = framing && typeof exp.layersAt === "function"
+    ? exp.layersAt(f).filter((layer) => layer.alpha > 0).map((layer) => layer.id)
+    : [s?.id ?? shots[shots.length - 1].id];
+  if (!visible.length) throw new Error("No visible shot layer at frame " + f);
+  const animF = typeof exp.framingFrameAt === "function" ? exp.framingFrameAt(f) : f;
+  for (const sid of new Set(visible)) {
+    const shot = byId.get(sid);
+    if (!shot) throw new Error("Unknown active shot " + sid + " at frame " + f);
+    const c = exp.camAt(sid, animF);
+    const sample = { f, sid, pos: c.pos, look: c.look, fov: c.fov ?? 40, roll: c.roll ?? 0 };
+    if (framing) {
+      sample.targets = at(exp.FRAMING_TARGETS, shot, animF);
+      sample.occluders = at(exp.OCCLUDERS, shot, animF);
+    }
+    samples.push(sample);
+  }
 }
-process.stdout.write(JSON.stringify({ fps, total, shots: shots.map((s) => ({ id: s.id, name: s.name || String(s.id), a: s.a, b: s.b })), samples }));
+process.stdout.write(JSON.stringify({
+  fps, total, shots: shots.map((s) => ({
+    id: s.id, name: s.name || String(s.id), a: s.a, b: s.b,
+    shot_type: s.shot_type ?? s.shotType, near: s.near, far: s.far,
+    xfade: framing ? exp.XFADE?.[s.id] ?? 0 : undefined,
+    camera_keys: framing && typeof exp.cameraKeysForShot === "function" ? exp.cameraKeysForShot(s.id) : undefined,
+  })),
+  hasTargets: exp.FRAMING_TARGETS != null, hasOccluders: exp.OCCLUDERS != null, samples,
+}));
 """
-    proc = subprocess.run([node_bin, "-e", js_probe, str(remotion_root), str(story_ts)], capture_output=True, text=True)
+    proc = subprocess.run(
+        [node_bin, "-e", js_probe, str(remotion_root), str(story_ts), "framing" if framing else "motion"],
+        capture_output=True, encoding="utf-8",
+    )
     if proc.returncode != 0:
         fail(f"Failed evaluating story.ts cameras:\n{proc.stderr.strip() or proc.stdout.strip()}")
     return json.loads(proc.stdout)
@@ -1235,7 +1649,7 @@ def cmd_check_camera(args: argparse.Namespace) -> None:
         step_fps = fps
 
         speeds: list[float] = []
-        per_shot: dict[int, list[float]] = {}
+        per_shot: dict[int | str, list[float]] = {}
         for i in range(len(samples) - 1):
             c0, c1 = samples[i], samples[i + 1]
             if c0["sid"] != c1["sid"]:
@@ -1246,10 +1660,10 @@ def cmd_check_camera(args: argparse.Namespace) -> None:
                 speeds.append(-1.0)  # intra-shot hard cut (`cut: true`)
                 continue
             speeds.append(sp)
-            per_shot.setdefault(int(c0["sid"]), []).append(sp)
+            per_shot.setdefault(c0["sid"], []).append(sp)
 
         for sh in data.get("shots", []):
-            sid = int(sh["id"])
+            sid = sh["id"]
             s_sp = sorted(per_shot.get(sid, []))
             s_dur = round((int(sh["b"]) - int(sh["a"])) / fps, 2)
             s_med = round(s_sp[len(s_sp) // 2], 2) if s_sp else 0.0
@@ -1836,12 +2250,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--remotion-root", required=True, help="Path to Remotion workspace root")
     p_init.add_argument("--profile", choices=["cloud-1080p", "local-2k"], default="cloud-1080p", help="Render profile (cloud-1080p sets MSAA=2 for WebGL2-safe swangle, local-2k sets MSAA=4)")
     p_init.add_argument("--bootstrap-remotion", action="store_true", help="Copy starter Remotion package.json/config/Root.tsx for fresh cloud sandboxes")
+    p_init.add_argument("--start-production", action="store_true", help="Write world.ts/story.ts and register episode compositions after PLAN.md passes")
+    p_init.add_argument("--words-json", help="Aligned words for blueprint verification; defaults to projects/<slug>/voice/words.json")
     p_init.add_argument("--output", required=True, help="Path to write JSON manifest")
     p_init.add_argument("--force", action="store_true", help="Overwrite existing starter files")
     p_init.set_defaults(func=cmd_init_episode)
 
+    p_bp = sub.add_parser("check-blueprint", help="Verify the directing table and exact beat anchors before scene authoring")
+    p_bp.add_argument("--plan", required=True, help="Path to episode PLAN.md")
+    p_bp.add_argument("--words-json", help="Aligned words; defaults to voice/words.json next to PLAN.md")
+    p_bp.add_argument("--output", required=True, help="Path to write blueprint JSON report")
+    p_bp.set_defaults(func=cmd_check_blueprint)
+
     p_fr = sub.add_parser("check-framing", help="Mathematically validate 9:16 framing against zero-clipping rules")
-    p_fr.add_argument("--shots-config", required=True, help="Path to shot camera & subject bounds JSON")
+    framing_input = p_fr.add_mutually_exclusive_group(required=True)
+    framing_input.add_argument("--shots-config", help="Legacy shot camera & subject bounds JSON")
+    framing_input.add_argument("--story-ts", help="Evaluate exported shots, cameras, bounds and sightline rays throughout the timeline")
+    p_fr.add_argument("--remotion-root", help="Workspace containing node_modules/esbuild")
+    p_fr.add_argument("--plan", help="Require framing targets and match story shots to the locked PLAN.md")
+    p_fr.add_argument("--words-json", help="Aligned words for --plan; defaults to voice/words.json next to PLAN.md")
+    p_fr.add_argument("--require-targets", action="store_true", help="Fail story mode if any rendered frame lacks an authored target")
     p_fr.add_argument("--output", required=True, help="Path to write framing JSON report")
     p_fr.add_argument("--aspect", type=float, default=0.5625, help="Viewport aspect ratio (default 9/16 = 0.5625)")
     p_fr.add_argument("--min-margin", type=float, default=0.15, help="Minimum safe edge margin in meters")

@@ -1,8 +1,10 @@
 import React from "react";
 import { Composition } from "remotion";
 import { CastSheet3D } from "./videos/{{EPISODE_SLUG}}/CastSheet3D";
+// BEGIN PRODUCTION
 import { EpisodeShort, EpisodeThumb, EPISODE_FRAMES } from "./videos/{{EPISODE_SLUG}}/EpisodeShort";
 import { LookCheck3D, LOOK_FRAMES } from "./videos/{{EPISODE_SLUG}}/LookCheck3D";
+// END PRODUCTION
 
 export const RemotionRoot: React.FC = () => {
   return (
@@ -15,6 +17,7 @@ export const RemotionRoot: React.FC = () => {
         width={1600}
         height={1000}
       />
+      {/* BEGIN PRODUCTION */}
       <Composition
         id="EpisodeLookCheck3D"
         component={LookCheck3D}
@@ -47,6 +50,7 @@ export const RemotionRoot: React.FC = () => {
         width={1440}
         height={2560}
       />
+      {/* END PRODUCTION */}
     </>
   );
 };

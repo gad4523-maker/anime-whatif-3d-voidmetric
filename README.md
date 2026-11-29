@@ -49,7 +49,7 @@ Topic: "What If You Woke Up With [CHARACTER]'s Power?"
 Rules:
 - AI-SCULPTED 3D ANIME RIGS FIRST: Sculpt canonical characters with `rig3d_core.ts` (`buildAnimeHead3D`, `createAnimeFaceController`, `makeAnimeMat`, `sculptCurveTube`, `buildHand3D`, `applyTwoBoneIK`, `bakeSpringChain`) + locked `rig3d_mc.ts` (use `loadAnimeGLB` / `loadVRMCharacter` with outer `delayRender()` + `NOINK` only if I uploaded a `.glb`/`.vrm`).
 - ZERO HARDCODING + STUDIO SAKUGA CEL VFX: Author bespoke painted 3D environments (`makePaintedMat`), custom lighting (`makeLightPreset` + 5-uniform `ANIME_LIGHT`), custom camera paths (`runCamKeys` + `focusOnPoint` + `cInf: 10-15` + `XFADE`), `talk = false` during narration, and sharp layered cel VFX (`createToonVFXMat`, `createSlashArcMesh`, `createBranchingBoltRig`, `three.quarks` `trail`/`mesh`/`star`/`toon`, `HitStop`, `ImpactFrameCue`).
-- Run Stages 1 -> 7 completely nonstop with ZERO pauses. Execute visual self-critique loops (up to 2 iterations) on Stage 4 `CastSheet3D` (`f0..f5`) AND Stage 6 `EpisodeLookCheck3D` (16 tiles), pass `tsc --noEmit`, `check-framing`, `check-camera --story-ts`, and `check-beats`, and deliver `episode_<slug>_pc_bundle.zip` via `package-pc` PLUS copy-paste Tab 4 prompts (Narrator script, 5–8 MOSS-SFX prompts, 1 ACE-Step BGM prompt). Do NOT CPU-render the MP4 in cloud!
+- Run Stages 1 -> 7 completely nonstop with ZERO pauses. Execute visual self-critique loops (up to 2 iterations) on Stage 4 `CastSheet3D` (`f0..f5`) AND Stage 6 `EpisodeLookCheck3D` samples, pass `tsc --noEmit`, `check-framing`, `check-camera --story-ts`, and `check-beats`, and deliver `episode_<slug>_pc_bundle.zip` via `package-pc` PLUS copy-paste Tab 4 prompts (Narrator script, 5–8 MOSS-SFX prompts, 1 ACE-Step BGM prompt). Do NOT CPU-render the MP4 in cloud!
 ```
 
 ### Mode 2: `INTERACTIVE` (Hands-On Approval at Script & Stage 4 3D Cast Showcase Gates)
@@ -63,7 +63,7 @@ Topic: "What If You Woke Up With [CHARACTER]'s Power?"
 Start at Stage 1 & Stage 2:
 1. Run the Full-Canon Lore Fact-Checker (Manga/Manhwa/Light Novels + Official Databooks + Canon Anime — exclude filler/fan myths, flag unadapted spoilers) and draft LORE_FACT_SHEET.md + tight 52–62 s (150–175 words) SCRIPT.md with `On-Screen Named Cast Roster`, ready-to-paste Tab 4 prompts (Kokoro/F5-TTS script, 5 MOSS-SFX prompts, 1 ACE-Step 1.5 instrumental BGM prompt), and Adversarial Lore Audit. PAUSE for my approval / optional voiceover.
 2. HARD STOP AT STAGE 4: Build canonical AI-sculpted rigs via `rig3d_core.ts` + locked `rig3d_mc.ts` (or load any uploaded `.vrm`/`.glb` via outer `delayRender()` + `NOINK`), render turnaround + head close-up + lineup plates (`f0..f5`), and SHOW ME before proceeding to Stages 5–7.
-3. STAGE 5–6 BESPOKE CRAFT: Run `align-voice --script-text SCRIPT.md`, master `-14.5 LUFS` `mix.wav` via `audio_studio.mjs`, build bespoke painted sets, custom lighting, anti-tripod `runCamKeys` + `focusOnPoint`, and sharp Studio Sakuga Cel VFX. Pass `tsc --noEmit`, `check-framing`, `check-camera`, `check-beats`, and verify all 16 Look-Check tiles.
+3. STAGE 5–6 BESPOKE CRAFT: Run `align-voice --script-text SCRIPT.md`, master `-14.5 LUFS` `mix.wav` via `audio_studio.mjs`, build bespoke painted sets, custom lighting, anti-tripod `runCamKeys` + `focusOnPoint`, and sharp Studio Sakuga Cel VFX. Pass `tsc --noEmit`, `check-framing`, `check-camera`, `check-beats`, and verify all Look-Check tiles.
 4. STAGE 7 PC EXPORT: Package `episode_<slug>_pc_bundle.zip` via `whatif_cli.py package-pc` for 1-click Tab 4 audio injection + native 2K PC GPU rendering (DO NOT CPU-render in cloud!).
 ```
 
@@ -72,7 +72,7 @@ Start at Stage 1 & Stage 2:
 ```text
 Clone my workflow pack from https://github.com/gad4523-maker/anime-whatif-3d-voidmetric.git
 Read SKILL.md completely and run Voidmetric v6.5 in MODE: FAST_REDO.
-Reuse the uploaded voiceover, script, and existing character assets, rebuild the worlds, custom lighting, custom camera directing (`runCamKeys` + `focusOnPoint`), bespoke acting, and layered Studio Sakuga Cel VFX strictly following v6.5 zero-hardcoding craft, pass `tsc --noEmit`, `check-framing`, `check-camera`, `check-beats`, visually inspect all 16 Look-Check tiles, and package `episode_<slug>_pc_bundle.zip` via `package-pc` + Tab 4 SFX/BGM prompts with ZERO pauses!
+Reuse the uploaded voiceover, script, and existing character assets, rebuild the worlds, custom lighting, custom camera directing (`runCamKeys` + `focusOnPoint`), bespoke acting, and layered Studio Sakuga Cel VFX strictly following v6.5 zero-hardcoding craft, pass `tsc --noEmit`, `check-framing`, `check-camera`, `check-beats`, visually inspect all Look-Check tiles, and package `episode_<slug>_pc_bundle.zip` via `package-pc` + Tab 4 SFX/BGM prompts with ZERO pauses!
 ```
 
 ---
@@ -90,7 +90,10 @@ Reuse the uploaded voiceover, script, and existing character assets, rebuild the
 python3 scripts/whatif_cli.py init-episode --slug <slug> --title "<Title>" --remotion-root ./workspace-remotion --profile cloud-1080p --bootstrap-remotion --output /tmp/init.json
 python3 scripts/whatif_cli.py align-voice --input ./raw_voice.mp3 --wav-out ./workspace-remotion/projects/<slug>/voice/voice.wav --words-out ./workspace-remotion/projects/<slug>/voice/words.json
 python3 scripts/whatif_cli.py sync-subtitles --words-json ./workspace-remotion/projects/<slug>/voice/words.json --ts-out ./workspace-remotion/src/videos/<slug>/subtitles_data.ts --output /tmp/subs.json
-python3 scripts/whatif_cli.py check-framing --shots-config ./shots_framing.json --output /tmp/framing.json
+# Complete PLAN.md after aligning the words, then unlock scene and story authoring.
+python3 scripts/whatif_cli.py check-blueprint --plan ./workspace-remotion/projects/<slug>/PLAN.md --output /tmp/blueprint.json
+python3 scripts/whatif_cli.py init-episode --slug <slug> --title "<Title>" --remotion-root ./workspace-remotion --start-production --output /tmp/production.json
+python3 scripts/whatif_cli.py check-framing --story-ts ./workspace-remotion/src/videos/<slug>/story.ts --remotion-root ./workspace-remotion --plan ./workspace-remotion/projects/<slug>/PLAN.md --output /tmp/framing.json
 python3 scripts/whatif_cli.py check-camera --story-ts ./workspace-remotion/src/videos/<slug>/story.ts --remotion-root ./workspace-remotion --output /tmp/cam.json
 python3 scripts/whatif_cli.py extract-events --story-ts ./workspace-remotion/src/videos/<slug>/story.ts --remotion-root ./workspace-remotion --output ./workspace-remotion/projects/<slug>/audio/events.json
 node ./workspace-remotion/projects/<slug>/audio/audio_studio.mjs

@@ -40,10 +40,11 @@ HIGH-ROI WORKFLOW RULES (STRICT)
    - If NO voiceover was uploaded yet: author exact word-timed beats + clean `subtitles_data.ts` & `shots.json`, configure `audio_cues.json` naming all Tab 4 SFX slots + `music.wav`, and synthesize physical Node.js fallback SFX/music via `audio_studio.mjs` so `-14.5 LUFS` `mix.wav` works immediately AND upgrades in 1 click when I inject real AI WAVs in PC Studio Tab 4!
 
 4. STAGE 6 — BESPOKE WORLDS, STUDIO SAKUGA CEL VFX & ANTI-TRIPOD CAMERA (ZERO HARDCODING):
+   - Before writing scene or story code, follow the camera and film look guide, lock the shot and beat table in `PLAN.md`, run `check-blueprint`, and run `init-episode --start-production`.
    - Build bespoke painted 3D sets (`makePaintedMat` + `hash01()`), custom lighting (`makeLightPreset` synced to all 5 `ANIME_LIGHT` uniforms), bespoke acting (`talk = false` during off-screen narration!), anti-tripod `runCamKeys` + `focusOnPoint` + `cInf: 10-15` bokeh + `XFADE`.
    - Upgrade visual punch with Studio Sakuga Cel VFX (`vfx3d_core.ts`, `particles3d_core.ts`, `destruct3d_core.ts`, `sakuga_fx.tsx`): layer `createToonVFXMat` (quantized cel bands + sharp ink rim), `createSlashArcMesh`, `createBranchingBoltRig`, `three.quarks` (`trail`/`mesh`/`stretched` + `star`/`toon` sprites), `Voronoi`/`Rapier3D` shatter, `HitStop`, `ImpactFrameCue`, and Kanada speed wedges — zero blurry generic blobs!
 
 5. STAGE 7 — VERIFY & PACKAGE FOR LOCAL 2K PC RENDER:
-   - Pass ALL checks: `npx tsc --noEmit`, `check-framing`, `check-camera --story-ts`, `check-beats`, and inspect all 16 `EpisodeLookCheck3D` tiles (`preview_lookcheck_sheet.jpg`), fixing any flaws (up to 2 iterations).
+   - Pass ALL checks: `npx tsc --noEmit`, `check-framing --story-ts ... --plan ...`, `check-camera --story-ts`, `check-beats`, and inspect all `EpisodeLookCheck3D` tiles (`preview_lookcheck_sheet.jpg`), fixing any flaws (up to 2 iterations).
    - Deliver `./episode_<slug>_pc_bundle.zip` via `package-pc` (DO NOT CPU-render the MP4 in cloud!) alongside `preview_cast_sheet.jpg`, `preview_lookcheck_sheet.jpg`, and the copy-paste **Tab 4 Voice / MOSS-SFX / ACE-Step BGM prompts**!
 ```

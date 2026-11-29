@@ -5,7 +5,8 @@
 //   - Keep daylight shadows bright & colorful (shade/lit ~ 0.46-0.52, pastel-cool or violet-tinted — NEVER crushed black mud!)
 //   - Keep sunset/night/storm shadows chromatic (violet-blue, steel-blue, indigo) so silhouettes & warm practical lights pop!
 //   - Always match `charTint`, `charAmbient`, `charRimTint`, `charRimBoost` to the scene so characters live INSIDE the world!
-import { GradeParams } from "../bridge/grade";
+import { Color } from "three";
+import type { GradeParams } from "../bridge/grade";
 
 export type C3 = [number, number, number];
 export type EpisodeLightName = string;
@@ -64,4 +65,40 @@ export const EPISODE_LIGHTS: Record<EpisodeLightName, EpisodeLightPreset> = {
 
 export function getEpisodeLight(name: EpisodeLightName): EpisodeLightPreset {
   return EPISODE_LIGHTS[name] ?? EPISODE_LIGHTS.base ?? BASE_LIGHT;
+}
+
+export type LightBlend = { from: EpisodeLightName; to: EpisodeLightName; t: number };
+type LightColorKey = "charRimTint" | "fog" | "sunDisc" | "sunCol" | "sky" | "ground";
+export type ResolvedEpisodeLight = Omit<EpisodeLightPreset, LightColorKey | "skyStops"> & {
+  [K in LightColorKey]: string | Color;
+} & { skyStops: { c: (string | Color)[]; e: number[] } };
+
+/** Interpolate spatial lighting independently from the grade for a single continuous set. */
+export function blendEpisodeLight(name: EpisodeLightName, blend?: LightBlend): ResolvedEpisodeLight {
+  if (!blend) return getEpisodeLight(name);
+  const a = getEpisodeLight(blend.from), b = getEpisodeLight(blend.to);
+  if (blend.t <= 0 || a === b) return a;
+  if (blend.t >= 1) return b;
+  const t = blend.t;
+  const mix = (x: number, y: number) => x + (y - x) * t;
+  const rgb = (x: C3, y: C3): C3 => [mix(x[0], y[0]), mix(x[1], y[1]), mix(x[2], y[2])];
+  const color = (x: string, y: string) => new Color(x).lerp(new Color(y), t);
+  const azimuthDelta = ((b.az - a.az + 180) % 360 + 360) % 360 - 180;
+  return {
+    az: a.az + azimuthDelta * t, el: mix(a.el, b.el),
+    lit: rgb(a.lit, b.lit), shade: rgb(a.shade, b.shade), lift: rgb(a.lift, b.lift),
+    lambert: mix(a.lambert, b.lambert), sideK: mix(a.sideK, b.sideK), term: mix(a.term, b.term),
+    charTint: rgb(a.charTint, b.charTint), charShade: mix(a.charShade, b.charShade),
+    charGrad: mix(a.charGrad, b.charGrad), bodyGrad: mix(a.bodyGrad, b.bodyGrad),
+    sideTint: rgb(a.sideTint, b.sideTint), charAmbient: rgb(a.charAmbient, b.charAmbient),
+    charRimTint: color(a.charRimTint, b.charRimTint), charRimBoost: mix(a.charRimBoost, b.charRimBoost),
+    blob: rgb(a.blob, b.blob), actorShadow: t < 0.5 ? a.actorShadow : b.actorShadow,
+    fog: color(a.fog, b.fog), fogNear: mix(a.fogNear, b.fogNear), fogFar: mix(a.fogFar, b.fogFar),
+    sunDisc: color(a.sunDisc, b.sunDisc), sunCol: color(a.sunCol, b.sunCol), sunI: mix(a.sunI, b.sunI),
+    sky: color(a.sky, b.sky), ground: color(a.ground, b.ground), hemiI: mix(a.hemiI, b.hemiI),
+    bias: mix(a.bias, b.bias), normalBias: mix(a.normalBias, b.normalBias),
+    skyStops: { c: a.skyStops.c.map((c, i) => color(c, b.skyStops.c[i])),
+      e: a.skyStops.e.map((e, i) => mix(e, b.skyStops.e[i])) },
+    sat: mix(a.sat, b.sat), bounce: rgb(a.bounce, b.bounce), grade: t < 0.5 ? a.grade : b.grade,
+  };
 }

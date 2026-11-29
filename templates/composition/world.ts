@@ -4,11 +4,13 @@
 import * as THREE from "three";
 import { TONE, CHAR, untone } from "../bridge/shade";
 import { NOINK } from "../bridge/ink";
-import { EpisodeLightName, getEpisodeLight } from "./lights";
-import { FPS, Z_STAGE_A, Z_STAGE_B, camAt, lightForShot } from "./story";
+import { blendEpisodeLight } from "./lights";
+import type { ResolvedEpisodeLight } from "./lights";
+import { camAt, lightForShot } from "./story";
+import * as story from "./story";
+import type { LightBlend } from "./lights";
 import { EpisodeCast } from "./cast";
 import { ANIME_LIGHT } from "./rig3d_core";
-import { hash01, makePaintedMat } from "./env3d_core";
 
 const rad = (d: number) => (d * Math.PI) / 180;
 
@@ -81,30 +83,10 @@ export class EpisodeWorld {
     this.root.add(this.sun);
     this.root.add(this.sun.target);
 
-    // Minimal painted ground pads for the blank scaffold — replace completely with your episode's custom 3D sets!
-    const mStarterGround = makePaintedMat(
-      512,
-      512,
-      (ctx, w, h) => {
-        ctx.fillStyle = "#dfd7ca";
-        ctx.fillRect(0, 0, w, h);
-        for (let i = 0; i < 420; i++) {
-          ctx.fillStyle = i % 2 ? "rgba(255,252,246,0.16)" : "rgba(128,114,98,0.10)";
-          ctx.fillRect(hash01(i * 7 + 1) * w, hash01(i * 11 + 3) * h, 18, 10);
-        }
-      },
-      { repeatX: 4, repeatY: 4 }
-    );
-    for (const zx of [Z_STAGE_A, Z_STAGE_B]) {
-      const ground = new THREE.Mesh(new THREE.BoxGeometry(16, 0.4, 16), mStarterGround);
-      ground.position.set(zx, -0.2, 0);
-      ground.receiveShadow = true;
-      this.root.add(ground);
-    }
+    // Add the episode's sets, props and shaft volumes to this root.
   }
 
-  private applyLight(name: EpisodeLightName, cam: THREE.PerspectiveCamera, look: THREE.Vector3, scene: THREE.Scene) {
-    const L = getEpisodeLight(name);
+  private applyLight(L: ResolvedEpisodeLight, cam: THREE.PerspectiveCamera, look: THREE.Vector3, scene: THREE.Scene) {
     TONE.uLitCol.value.set(...L.lit);
     TONE.uShadeCol.value.set(...L.shade);
     TONE.uShadeLift.value.set(...L.lift);
@@ -146,6 +128,8 @@ export class EpisodeWorld {
     this.sun.target.position.copy(look);
     this.sun.color.set(L.sunCol);
     this.sun.intensity = L.sunI;
+    this.sun.shadow.bias = L.bias;
+    this.sun.shadow.normalBias = L.normalBias;
     this.hemi.color.set(L.sky);
     this.hemi.groundColor.set(L.ground);
     this.hemi.intensity = L.hemiI;
@@ -161,8 +145,7 @@ export class EpisodeWorld {
     return L;
   }
 
-  update(shotId: number, f: number, cam: THREE.PerspectiveCamera, scene: THREE.Scene) {
-    const _t = f / FPS;
+  update(shotId: number, f: number, cam: THREE.PerspectiveCamera, scene: THREE.Scene, presentationFrame = f) {
     const C = camAt(shotId, f);
     cam.position.set(...C.pos);
     cam.up.set(0, 1, 0);
@@ -174,7 +157,9 @@ export class EpisodeWorld {
     cam.updateMatrixWorld();
 
     this.sky.position.copy(cam.position);
-    const L = this.applyLight(lightForShot(shotId, f), cam, look, scene);
+    const lightBlendAt = (story as { lightBlendAt?: (id: number, f: number) => LightBlend | undefined }).lightBlendAt;
+    const light = blendEpisodeLight(lightForShot(shotId, presentationFrame), lightBlendAt?.(shotId, presentationFrame));
+    const L = this.applyLight(light, cam, look, scene);
     this.cast.update(shotId, f, cam, L.actorShadow);
     this.root.updateMatrixWorld(true);
     return look;

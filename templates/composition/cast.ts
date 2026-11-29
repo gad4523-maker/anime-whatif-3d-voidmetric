@@ -6,8 +6,7 @@ import { blobMaterial } from "../bridge/cardshade";
 import { AnimeRig3D } from "./rig3d_core";
 import { buildMCRig3D } from "./rig3d_mc";
 import { buildGuestRig3D } from "./rig3d_guest";
-import { applyPoseSnapshot, createPose } from "./anim3d_core";
-import { EPISODE_POWER_COLOR, FPS, SHOTS, Z_STAGE_A, Z_STAGE_B, clamp01 } from "./story";
+import { EPISODE_POWER_COLOR } from "./story";
 
 const CARD_GEO = new THREE.PlaneGeometry(1, 1);
 
@@ -72,56 +71,10 @@ export class EpisodeCast {
     }
   }
 
-  update(shotId: number, f: number, _cam: THREE.PerspectiveCamera, _actorShadow: boolean) {
-    const t = f / FPS;
-    const sDef = SHOTS[shotId - 1];
-    const p = clamp01((f - sDef.a) / Math.max(1, sDef.b - sDef.a));
-
+  update(_shotId: number, _f: number, _cam: THREE.PerspectiveCamera, _actorShadow: boolean) {
     this.mc.root.visible = false;
     this.guest.root.visible = false;
-    for (const b of this.blobs.values()) b.visible = false;
-
-    const br = Math.sin(t * 2.5) * 0.02;
-    if (shotId === 1) {
-      applyPoseSnapshot(
-        this.mc,
-        createPose(
-          0.94 + Math.sin(t * 2.2) * 0.01,
-          {
-            spine: [0.02, -0.06, 0],
-            chest: [br, -0.04, 0],
-            head: [0.02, 0.08 + Math.sin(t * 1.1) * 0.04, 0],
-            shoulderL: [0.06, 0, 0.18],
-            elbowL: [-0.26, 0, 0],
-            shoulderR: [0.08, 0, -0.18],
-            elbowR: [-0.24, 0, 0],
-          },
-          { handL: "relaxed", handR: "relaxed" }
-        )
-      );
-      this.mc.setExpr?.("normal", t);
-      this.place(this.mc, Z_STAGE_A, 0, 0, 0.14, 1.0, true);
-    } else {
-      applyPoseSnapshot(
-        this.guest,
-        createPose(
-          0.99 + Math.sin(t * 2.4) * 0.012,
-          {
-            spine: [0.02, -0.08, 0],
-            chest: [br, -0.06, 0],
-            head: [0.01, 0.10, 0],
-            shoulderL: [0.06, 0, 0.20],
-            elbowL: [-0.28, 0, 0],
-            shoulderR: [0.08, 0, -0.22],
-            elbowR: [-0.26, 0, 0],
-          },
-          { handL: "relaxed", handR: "relaxed" }
-        )
-      );
-      // Keep talk=false (omit 3rd arg!) during off-screen narrator voiceover!
-      this.guest.setExpr?.(p > 0.55 ? "intense" : "smirk", t);
-      this.guest.setGaze?.(0, 0.05);
-      this.place(this.guest, Z_STAGE_B, 0, 0, -0.1 + p * 0.2, 1.02, true);
-    }
+    for (const blob of this.blobs.values()) blob.visible = false;
+    // Place and pose only the cast called for by the locked shot.
   }
 }

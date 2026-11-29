@@ -78,15 +78,17 @@ pip install -q numpy scipy pillow
 
 *(On local PC with `uv`, use `uv run` and `--profile local-2k`.)*
 
+After voice alignment, lock `projects/<slug>/PLAN.md`, run `check-blueprint --plan ... --output ...`, and repeat the scaffold command with `--start-production`.
+
 ---
 
 ## Utility Scripts (`scripts/whatif_cli.py`)
 
 All subcommands write structured JSON to `--output` and exit `1` on errors:
 
-1. **`init-episode`** — Scaffolds an immediately compilable (`tsc --noEmit` = 0 errors, `check-camera` = `PASS`) zero-hardcoding episode workspace with all pure engine primitives, `filmoptics.ts`, locked `rig3d_mc.ts`, `Subtitles.tsx`, `CastSheet3D.tsx`, `LookCheck3D.tsx`, `EpisodeShort.tsx`, the zero-dependency Node.js Physical Audio Studio (`audio_studio.mjs`, `dsp_core.mjs`, `phys_sfx.mjs`, `phys_inst.mjs`, plus `mix_episode.py`), and doc templates.
+1. **`init-episode` / `check-blueprint`** — Prepare docs, engine primitives, audio, and CastSheet3D. Fill `PLAN.md`, validate the frame-locked directing table, and rerun `init-episode --start-production` to materialize the episode scene and story files.
 2. **`align-voice`** — Converts uploaded voiceover (`.mp3`/`.wav`/`.m4a`) cleanly to 48 kHz 24-bit stereo `voice.wav` and extracts exact Whisper word-level timestamps (`words.json`).
-3. **`check-framing`** — Mathematically checks every shot camera against exact 9:16 vertical frustum bounds (`halfWidth = D * tan(fov/2) * 0.5625`). Supports `"shot_type": "full_body" | "medium" | "closeup" | "insert"` (`allow_bottom_crop`).
+3. **`check-framing`** — Use `--story-ts --remotion-root --plan` to project all target AABB corners, check subtitle safety and declared sightlines, and audit both cameras through dissolves. Legacy `--shots-config` remains available for static planning poses.
 4. **`check-camera`** — **Anti-Tripod Cinema Camera Gate** (`--story-ts` pre-render OR `--video` post-render). Enforces dynamic pacing (`median >= 0.85 px/f`, target `1.5–3.6 px/f`; `hold_pct <= 45%`; `bursts_per_10s >= 2.5`, target `4.5–7.6`) and flags any shot `>= 2.5 s` parked on a static tripod.
 5. **`extract-events`** — Auto-extracts picture-locked `AUDIO_EVENTS`, `SHOCKWAVES`, and `IMPACT_FRAMES` directly from `story.ts` into `projects/<slug>/audio/events.json` so physical SFX and pre-impact silence dips lock cleanly to exact 30 fps animation frames with zero manual drift.
 6. **`sync-subtitles`** & **`export-srt`** — Converts `words.json` into steady 1–3 word karaoke `subtitles_data.ts` & `.srt` with automatic orphan-word avoidance.
@@ -108,7 +110,7 @@ Every run operates in one of **3 modes** (default: `MODE: INTERACTIVE`):
 | Mode | Human Pauses | Autonomous Self-Critique | Best For |
 |---|---|---|---|
 | **`MODE: INTERACTIVE`** *(default)* | **2 Gates:** pauses at **Stage 3** (Lore/Script/Cast Roster approval) AND **Stage 4** (3D Character approval) | Standard pre-gate inspection | Hands-on approval at script & character stages |
-| **`MODE: OVERNIGHT_AUTOPILOT`** *(Sleep Mode)* | **0 pauses** if voiceover + refs are uploaded upfront *(or **1 pause** after Stage 3 ONLY to collect voiceover + refs for all listed named characters, then **0 pauses** Stages 4 → 7!)* | **STRICT Autonomous Gate Loops:** up to 2 visual self-critique + auto-fix passes on Stage 4 `CastSheet3D` (`f0..f5`) AND Stage 6 `LookCheck3D` (16 tiles) before zipping | Overnight hands-off runs — wake up to the finished PC `.zip` |
+| **`MODE: OVERNIGHT_AUTOPILOT`** *(Sleep Mode)* | **0 pauses** if voiceover + refs are uploaded upfront *(or **1 pause** after Stage 3 ONLY to collect voiceover + refs for all listed named characters, then **0 pauses** Stages 4 → 7!)* | **STRICT Autonomous Gate Loops:** up to 2 visual self-critique + auto-fix passes on Stage 4 `CastSheet3D` (`f0..f5`) AND Stage 6 `LookCheck3D` before zipping | Overnight hands-off runs — wake up to the finished PC `.zip` |
 | **`MODE: FAST_REDO`** | **0 pauses** (reuses existing voiceover, script, and/or approved rigs) | **STRICT Autonomous Stage 6 Look-Check Loop** before zipping | Re-directing an existing episode nonstop into a fresh PC `.zip` |
 
 > [!IMPORTANT]
@@ -150,7 +152,8 @@ Every run operates in one of **3 modes** (default: `MODE: INTERACTIVE`):
    - Independently try to **disprove every factual claim** in `SCRIPT.md` against `LORE_FACT_SHEET.md` and official canon. Record `PASS` sign-off.
    - Fill out **`## On-Screen Named Cast Roster & 3D Model Sources`** in `SCRIPT.md` listing **EVERY** named canon anime/manga character appearing on screen and their exact 3D source (`Procedural rig3d_core.ts` | `Locked Channel MC` | optional user-supplied `.vrm`/`.glb`):
      - Match each named character's exact canon visual design from verified official references / model sheets (or user-uploaded 2D refs / `.vrm`/`.glb`). **ZERO surprise unapproved cast additions mid-video!**
-4. **Stage 3 Mode Gate:**
+4. **Directing outline.** Use the [camera and film look guide](references/CAMERA_FILM_LOOK_GUIDE.md) to map visual actions and changes in scale to the script. Leave exact frame timing for aligned voice or a frame-timed script.
+5. **Stage 3 Mode Gate:**
    - **`MODE: INTERACTIVE`:** Present `LORE_FACT_SHEET.md`, flagged spoilers, `SCRIPT.md` (with `On-Screen Named Cast Roster`, ready-to-paste `Kokoro-82M` script, `MOSS-SFX` prompts, and `ACE-Step 1.5` instrumental BGM prompt). **STOP and wait for approval + voiceover (or optional character refs).**
    - **`MODE: OVERNIGHT_AUTOPILOT`:** If user uploaded a voiceover upfront (or asked for self-contained timed pacing + Tab 4 prompts for later PC Studio replacement), run **Stages 1 → 7 nonstop with ZERO pauses**. Only pause once at Stage 3 if the user explicitly asked to supply their own external voiceover before building shots.
 
@@ -173,6 +176,8 @@ Every run operates in one of **3 modes** (default: `MODE: INTERACTIVE`):
 4. Configure `projects/<slug>/audio/audio_cues.json` **including `music_prompt`, `sfx_files`, `sfx_prompts`, and `acts.twist_silence_start_s` / `twist_silence_end_s`** (or `acts.silences`), so users can generate all missing AI BGM & SFX stems in **1 click** inside Tab 4 Batch Studio (or `whatif_cli.py batch-audio`), and run `node projects/<slug>/audio/audio_studio.mjs` (or `python3 mix_episode.py`) to master `mix.wav` (`-14.5 LUFS`, true peak `<= -1.1 dBTP`) with twist-silence automation on **both** AI `music.wav` and procedural scores, dual-band (`340 Hz` de-mud + `2.4 kHz` presence) voice carving, hero-to-bed SFX ducking, active-block SFX leveling, Bark-band stand-out lift, and pre-impact silence dips!
 
 ### Stage 6 — 100% Bespoke Painted 3D Worlds, Custom Lighting, Custom Camera Directing, `.GLB`/`.VRM` Acting & Zero-Clipping Look-Check Gate
+
+**Entry gate.** Follow the [camera and film look guide](references/CAMERA_FILM_LOOK_GUIDE.md). Before authoring `world.ts` or `story.ts`, lock every shot and beat in `PLAN.md`. Measure the staging and ray clearance, record 2–4 camera keys, eye position, FOV, focus and optics transitions, then pass `check-blueprint` and run `init-episode --start-production`. Update the plan before changing locked timing or lens choices. This applies to every execution mode, including FAST_REDO.
 1. **MANDATORY Frame-0 Async Preload Pattern (NEVER Render a Blank Frame 0!):**
    Whenever an episode uses `loadAnimeGLB`, `loadMultiPartGLB`, `loadVRMCharacter`, `loadVRMAnimation`, or `bakeRapierDestruction`, ALWAYS await ALL promises inside the **outer Remotion React component** using `delayRender()` / `continueRender()` and **only mount `<ThreeCanvas>` once `assets !== null`**:
    ```tsx
@@ -201,6 +206,8 @@ Every run operates in one of **3 modes** (default: `MODE: INTERACTIVE`):
    - Keep sunlit shadows bright & colorful (`shade/lit ≈ 0.46–0.52`), compress vivid sky gradient stops into `0°–26°` elevation, drive `sunDisc`, AND always sync ALL 5 `ANIME_LIGHT` uniforms (`uLightDir`, `uKeyColor`, `uAmbientTint`, `uRimTint`, `uRimBoost`) so `.glb`, `.vrm`, and procedural characters live INSIDE every lighting mood! Keep **`FilmOpticsEffect`** enabled at the end of `EffectComposer`.
 4. **100% Custom Multi-Keyframe Camera Directing, Cinema DOF & Pacing (`cam3d_core.ts`, `WhipBlur`, `sakuga_fx.tsx`):**
    - **Custom Angles Every Shot — ZERO Static Tripods:** Chain `2–4` custom `CamKey` keyframes per 3–6 s shot via `runCamKeys(CAMS[id], f)` (targeting `4.5–7.5` moves per 10 s, median `1.5–3.6 px/f`). Use `dollyPush`/`zoomPush` + `pushK`, symmetric `glide` (`18–36 f`), `cut: true` on large reframes, `8–13 f` whips (16-tap `WhipBlur`), `±4°–8°` `rolledCam`, `applyImpactKicks15Hz`, and **`6–8 f` `XFADE`** crossfades on major act/location jumps!
+   - Fit the rolled 9:16 frustum with `compose916Framing`. Author `FRAMING_TARGETS`, `OCCLUDERS`, and focus points from the same rig, set and prop coordinates. Include dissolve handles and add acting/prop extrema to `LOOK_CHECK_FRAMES`.
+   - Drive optional visual envelopes via `opticsAt`, `gradeBlendAt`, and `lightBlendAt`. Use above-1.0 linear highlights for the anamorphic pass, and keep `EFFECT_MSAA >= 2` for depth effects.
    - **True Cinema DOF + `focusOnPoint` + Foreground Parallax:** Use `cInf: 0` on wides and rich bokeh **`cInf: 10–15`** on close-ups/mediums/inserts (NEVER weak `cInf: 2–3`!), locking sharp focus with **`focusDist: focusOnPoint(camAt(id, f), heroPos)`** whenever `cInf >= 8`!
    - **Genre-Matched Sakuga & Engine 1 VFX Punctuation:** Follow [`references/VFX_DESTRUCTION_GUIDE.md`](references/VFX_DESTRUCTION_GUIDE.md) — on combat/supernatural/climax shorts, pair `2–4` crisp `2–3 f` `IMPACT_FRAMES` (`bw_invert` / `bw_chromatic` / `yutapon_wash`), `HIT_STOPS`, `SPEEDLINES`, `KITE_BOLTS`, `SlashScreenCutCue`, and `SHOCKWAVES` rings (`0–2 f` before the punch word) with `createVertexExplosionRig`, `createEnergyBeamRig`, `createEnergyShellMesh`, `createShockwaveDecalRig`, `createLimbSmearRibbon`, `createMultiSliceRig` / `bakeRapierDestruction` (with `impactEvents`), and `createDeterministicQuarksRig` (`cel_smoke_flipbook`, `cel_fire_flipbook`, `spark_needle`).
 5. **Character Acting Across Rig Tiers (Procedural `rig3d_core.ts` & Optional `.VRM` / `.GLB`):**
@@ -208,9 +215,9 @@ Every run operates in one of **3 modes** (default: `MODE: INTERACTIVE`):
    - **Optional Uploaded `.GLB` (`asset3d_core.ts`):** If rigged with embedded animations drive via `asset.setFrame(f, 30)`; if rigged without clips use `asset.resetPose()` + `asset.poseBoneDelta(...)` & `asset.attachPropToBone(...)`; if static unrigged `.glb` use `asset.applySubtleIdle(f, 30)` + expressive camera/staging.
    - **Optional Uploaded `.VRM` (`vrm_core.ts`):** Drive via `playVrma` / `applyProceduralActing`, `setExpr(expr, t)` (`talk = false`!), `setGaze`/`lookAtWorld`, `attachPropToHand`, and `setFrame(f, 30)`.
    - Always call `root.updateMatrixWorld(true)` BEFORE bone-locking VFX or smear ribbons via `bone.localToWorld(...)` on layer `NOINK`.
-6. **Mandatory Automated Gates + 16-Tile Visual Look-Check:**
-   - Pass ALL 4 checks BEFORE packaging: `npx tsc --noEmit` (`0` errors), `whatif_cli.py check-framing` (`PASS`), `whatif_cli.py check-camera --story-ts` (`PASS`), and `whatif_cli.py check-beats` (`PASS`).
-   - Render all 16 frames of `EpisodeLookCheck3D` (`540×960`), tile into `preview_lookcheck_sheet.jpg`, and **visually inspect EVERY tile** — fix any blank frame-0, flipped/floating `.glb`, ghost T-pose outline, clipped limb, out-of-focus hero, untextured surface, or off-model detail!
+6. **Mandatory Automated Gates and Visual Look-Check**
+   - Pass ALL 4 checks BEFORE packaging: `npx tsc --noEmit` (`0` errors), `whatif_cli.py check-framing --story-ts ... --plan ...` (`PASS`), `whatif_cli.py check-camera --story-ts` (`PASS`), and `whatif_cli.py check-beats` (`PASS`).
+   - Render every sampled frame of `EpisodeLookCheck3D` (`540×960`), tile into `preview_lookcheck_sheet.jpg`, and **visually inspect EVERY tile** — fix any blank frame-0, flipped/floating `.glb`, ghost T-pose outline, clipped limb, out-of-focus hero, untextured surface, or off-model detail!
 
 ### Stage 7 — Package `.zip` for Voidmetric PC Render Studio `v6.5` (Primary) & Final Delivery
 1. **DEFAULT CLOUD / CODEX DELIVERY (Codex / Gemini Tasks → Voidmetric PC Render Studio `v6.5` — Native 2K GPU):**
@@ -255,7 +262,7 @@ Every run operates in one of **3 modes** (default: `MODE: INTERACTIVE`):
 5. **Ignoring Uploaded `.GLB` / `.VRM` Models:** If a user *does* voluntarily upload a `.glb`/`.vrm`, NEVER ignore or overwrite it! (When none is uploaded, Priority 1 is AI-sculpted `rig3d_core.ts`.)
 6. **OOM Crash on CPU Cloud Sandboxes:** Always use `--gl=swangle --concurrency=1` and 300-frame chunks (`render-cloud`) if cloud-rendering.
 7. **Floating or Behind-the-Hand VFX:** Call `root.updateMatrixWorld(true)` first, attach via `bone.localToWorld(...)` / `attachPropToBone`, and place VFX strictly on layer `NOINK`.
-8. **9:16 Edge Clipping & NaN Bloom Blackout:** Always pass `check-framing`, visually inspect all 16 tiles of `EpisodeLookCheck3D`, clamp `Math.pow(Math.max(0, x), exp)`, and never put `dispose={null}` on `<primitive object={fx.ink} />`.
+8. **9:16 Edge Clipping & NaN Bloom Blackout:** Always pass `check-framing`, visually inspect every tile of `EpisodeLookCheck3D`, clamp `Math.pow(Math.max(0, x), exp)`, and never put `dispose={null}` on `<primitive object={fx.ink} />`.
 9. **Phantom Lip-Sync & Static Tripod Cameras:** Keep `talk = false` during off-screen narration, chain `2–4` custom `CamKey` moves per shot via `runCamKeys`, and pass `check-camera`.
 10. **Inventing Unlisted Surprise Cast Mid-Video:** ALWAYS list EVERY named canon character in Stage 3's `On-Screen Named Cast Roster`, verify their canonical look in `LORE_FACT_SHEET.md`, and showcase ALL of them in Stage 4 `CastSheet3D`.
 11. **Paper-White Pasted-On Characters, Weak `cInf: 2–3` DOF, or Out-Of-Focus Heroes:** Always sync all 5 `ANIME_LIGHT` uniforms (`uLightDir`, `uKeyColor`, `uAmbientTint`, `uRimTint`, `uRimBoost`) in `world.ts`, use `cInf: 10–15` on CU/MS/Inserts (`0` on wides), and pass `focusDist: focusOnPoint(camAt(id, f), heroPos)` whenever `cInf >= 8`!

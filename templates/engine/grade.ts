@@ -1,8 +1,3 @@
-// Colour grade for the bridge short (post agent): references/grade/GradeEffect.ts (reports/grade.md) verbatim,
-// plus GRADES / GRADE_STRENGTH / gradeFor() so the lead can re-fit the presets after the lighting merge.
-// The presets were fitted to the OLD unlit stills: after the WORLD lighting lands they will over-correct; re-fit
-// (grade.md 5.C) or lower GRADE_STRENGTH. Each Inner (crossfade layer) grades with its own shot's light, so the DOM
-// crossfade at XFADE frames (shots 10->11, 13->14) cross-fades the presets as well.
 // GradeEffect: the fitted reference-style colour grade as a postprocessing 6.37 Effect.
 // Put it LAST in the EffectComposer, after ToneMappingEffect. It works on display-referred values: the input (linear,
 // already tone-mapped to 0..1) is encoded to sRGB, graded exactly like scripts/grade.py (validated on our stills), and
@@ -91,7 +86,6 @@ export type GradeParams = {
   vig: [number, number];                         // strength, start radius
 };
 
-// __GRADES__ (fitted by scripts/fit2.py, written by scripts/emit_ts.py)
 export const GRADE_DAY: GradeParams = {
   ky: [0.0345, 0.1828, 0.3812, 0.6605, 0.8814, 0.9631, 1],   // tangents: [1.4831, 1.4038, 1.2198, 0.9867, 0.6608, 0.4346, 0.3693]
   sat: [0.9831, 1.2727, 1.4573],
@@ -110,6 +104,8 @@ export const GRADE_GOLDEN: GradeParams = {
 //   shadows tint: hue 246 deg, RGB offset (+0.2, -2.6, +25.0)/255
 //   mids tint: hue 245 deg, RGB offset (-0.1, -2.7, +27.6)/255
 //   highlights tint: hue 0 deg, RGB offset (+0.0, -0.0, +0.0)/255
+
+export type GradeBlend = { from: GradeParams; to: GradeParams; t: number };
 
 export class GradeEffect extends Effect {
   constructor(p: GradeParams, amount = 1) {
@@ -147,33 +143,4 @@ export class GradeEffect extends Effect {
   }
   get amount() { return this.uniforms.get("gradeAmount")!.value as number; }
   set amount(v: number) { this.uniforms.get("gradeAmount")!.value = v; }
-}
-
-/** Presets per light (plain objects: edit / re-fit freely). */
-// Round-2 re-fit on the relit world (WORLD agent, 2026-10-31). The fitted presets above brighten (they were fitted to
-// the old dark stills) and washed the new lighting out; these are gentle S-curves at full strength instead.
-//   day: mid knot .60 for median Y' ~.57, darks pressed (.1 -> .085), a hint of violet in shadows.
-//   golden: stronger S (darks .1 -> .09, mids .5 -> .54), blue-violet shadow tint, orange highlight tint, heavier vignette.
-export const GRADE_DAY2: GradeParams = {
-  ky: [0, 0.1, 0.28, 0.6, 0.835, 0.945, 1],
-  sat: [1.0, 1.05, 1.0],
-  tintS: [0.01, 0.002], tintM: [0, 0], tintH: [0.006, 0],
-  vig: [0.12, 0.45],
-};
-export const GRADE_GOLDEN2: GradeParams = {
-  ky: [0, 0.09, 0.245, 0.54, 0.8, 0.93, 1],
-  sat: [1.0, 1.12, 1.15],
-  tintS: [0.02, 0.002], tintM: [0, 0], tintH: [-0.012, 0.006],
-  vig: [0.2, 0.4],
-};
-export const GRADES: Record<"day" | "golden", GradeParams> = { day: GRADE_DAY2, golden: GRADE_GOLDEN2 };
-/** One strength (0..1, the effect's `amount`) per preset, set against the NEW world (bridge_world, 2026-10-31): full-strength
- *  presets overshot (day median Y' .59-.67 vs target .571, golden .58 vs .52); day 0.65 / golden 0.45 land at
- *  .54-.62 / ~.52. Re-fit the presets (grade.md 5.C) after the merge and raise these again. */
-export const GRADE_STRENGTH: Record<"day" | "golden", number> = { day: 1, golden: 1 };
-/** Apply the preset of a light to the effect (only touches uniforms when the light changes). */
-export function gradeFor(fx: GradeEffect, light: "day" | "golden") {
-  const tag = fx as unknown as { _light?: string };
-  if (tag._light !== light) { fx.set(GRADES[light]); tag._light = light; }
-  fx.amount = GRADE_STRENGTH[light];
 }

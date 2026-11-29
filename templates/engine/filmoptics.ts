@@ -19,7 +19,17 @@ export type FilmOpticsOpts = {
   shoulderCeil?: number;
   grainAmount?: number;
   grainCellPx?: number;
+  anamorphicAmt?: number;
+  anamorphicThresh?: number;
+  anamorphicTint?: string;
+  vignettePulse?: number;
+  /** Signed exposure offset in stops, applied in linear space. */
+  exposureBoost?: number;
+  subtleMist?: number;
 };
+
+export type FilmOpticsBlend = { from?: FilmOpticsOpts; to?: FilmOpticsOpts; t: number };
+export type FilmOpticsFrame = FilmOpticsOpts | FilmOpticsBlend;
 
 export type ShockwaveState = {
   /** Normalized screen center [0..1, 0..1] (default [0.5, 0.5]) */
@@ -49,6 +59,9 @@ uniform float uShoulderKnee;
 uniform float uShoulderCeil;
 uniform float uGrainAmt;
 uniform float uGrainCellPx;
+uniform float uVignettePulse;
+uniform float uExposureBoost;
+uniform float uSubtleMist;
 
 uniform vec2 uShockCenter;
 uniform float uShockRadius;
@@ -117,7 +130,7 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
     texture2D(inputBuffer, sampleUv).g,
     texture2D(inputBuffer, uvB).b
   );
-  vec3 c = foEncode(linCol);
+  vec3 c = foEncode(linCol * exp2(uExposureBoost));
 
   // 3. Warm 3-Scale 35mm Film Halation (tight / medium / wide golden-angle highlight scatter)
   if (uHalationAmt > 0.001) {
@@ -149,6 +162,10 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
   }
 
   // 4. Subtle Black-Floor Lift + C1 Tanh Highlight Shoulder Roll-Off
+  float edge = smoothstep(0.32, 1.0, length(uv * 2.0 - 1.0) * 0.70710678);
+  c *= max(0.0, 1.0 - uVignettePulse * edge);
+  float mistMask = edge * smoothstep(0.25, 0.95, dot(c, LUMA));
+  c = mix(c, max(c, sqrt(max(c, vec3(0.0)))), uSubtleMist * mistMask);
   c = uBlackLift + c * (1.0 - uBlackLift);
   float span = max(0.02, uShoulderCeil - uShoulderKnee);
   vec3 over = max(c - vec3(uShoulderKnee), vec3(0.0));
@@ -157,7 +174,7 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
 
   // 5. Luminance-Enveloped Deterministic PCG Film Grain
   if (uGrainAmt > 0.0002) {
-    vec2 gp = uv * resolution / max(0.5, uGrainCellPx * resScale);
+    vec2 gp = uv * resolution / (max(0.5, uGrainCellPx) * resScale);
     ivec2 gi = ivec2(floor(gp));
     vec2 gf = fract(gp);
     gf = gf * gf * (3.0 - 2.0 * gf);
@@ -175,7 +192,46 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
   outputColor = vec4(foDecode(c), inputColor.a);
 }`;
 
+// This companion pass reads the half-float HDR plate before tone mapping and grading compress highlights.
+const streakFrag = /* glsl */ `
+uniform float uAmount;
+uniform float uThreshold;
+uniform vec3 uTint;
+
+vec3 streakSource(vec2 uv) {
+  if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec3(0.0);
+  vec3 src = max(texture2D(inputBuffer, uv).rgb, vec3(0.0));
+  float peak = max(src.r, max(src.g, src.b));
+  return src / max(peak, 0.001) * min(max(peak - uThreshold, 0.0), 4.0);
+}
+
+void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
+  outputColor = inputColor;
+  if (uAmount <= 0.0001) return;
+  vec2 px = texelSize * (resolution.y / 1920.0);
+  vec3 scatter = vec3(0.0);
+  float sumWeights = 0.0;
+  for (int i = 1; i <= 16; ++i) {
+    float k = float(i);
+    float reach = k * (1.5 + 0.32 * k);
+    float weight = exp(-k * 0.105);
+    vec2 tap = vec2(reach * px.x, 0.0);
+    vec2 feather = vec2(0.0, 1.3 * px.y);
+    vec3 pair = 0.60 * (streakSource(uv + tap) + streakSource(uv - tap));
+    pair += 0.20 * (streakSource(uv + tap + feather) + streakSource(uv - tap + feather)
+                  + streakSource(uv + tap - feather) + streakSource(uv - tap - feather));
+    scatter += pair * weight;
+    sumWeights += 2.0 * weight;
+  }
+  outputColor.rgb += uTint * scatter * uAmount / sumWeights;
+}`;
+
 export class FilmOpticsEffect extends Effect {
+  readonly streak: Effect;
+  private readonly base: FilmOpticsOpts;
+  private readonly tintA = new Color();
+  private readonly tintB = new Color();
+
   constructor(opts: FilmOpticsOpts = {}) {
     super("FilmOpticsEffect", frag, {
       blendFunction: BlendFunction.NORMAL,
@@ -191,6 +247,9 @@ export class FilmOpticsEffect extends Effect {
         ["uShoulderCeil", new Uniform(opts.shoulderCeil ?? 0.975)],
         ["uGrainAmt", new Uniform(opts.grainAmount ?? 0.014)],
         ["uGrainCellPx", new Uniform(opts.grainCellPx ?? 1.5)],
+        ["uVignettePulse", new Uniform(0)],
+        ["uExposureBoost", new Uniform(0)],
+        ["uSubtleMist", new Uniform(0)],
         ["uShockCenter", new Uniform(new Vector2(0.5, 0.5))],
         ["uShockRadius", new Uniform(0.25)],
         ["uShockWidth", new Uniform(0.055)],
@@ -200,12 +259,57 @@ export class FilmOpticsEffect extends Effect {
         ["uShockSeed", new Uniform(0.0)],
       ]),
     });
+    this.base = { ...opts };
+    this.streak = new Effect("AnamorphicStreak", streakFrag, {
+      attributes: EffectAttribute.CONVOLUTION,
+      uniforms: new Map<string, Uniform>([
+        ["uAmount", new Uniform(0)],
+        ["uThreshold", new Uniform(1)],
+        ["uTint", new Uniform(new Color())],
+      ]),
+    });
+    this.setFrame(opts);
   }
 
   set seed(v: number) { this.uniforms.get("uSeed")!.value = v; }
   set halationAmount(v: number) { this.uniforms.get("uHalationAmt")!.value = v; }
   set cornerCA(v: number) { this.uniforms.get("uCornerCA")!.value = v; }
   set grainAmount(v: number) { this.uniforms.get("uGrainAmt")!.value = v; }
+  set anamorphicAmt(v: number) { this.streak.uniforms.get("uAmount")!.value = Math.max(0, v); }
+  set anamorphicThresh(v: number) { this.streak.uniforms.get("uThreshold")!.value = Math.max(1, v); }
+  set anamorphicTint(v: string) { this.streak.uniforms.get("uTint")!.value.set(v); }
+  set vignettePulse(v: number) { this.uniforms.get("uVignettePulse")!.value = Math.max(-1, Math.min(1, v)); }
+  set exposureBoost(v: number) { this.uniforms.get("uExposureBoost")!.value = Math.max(-4, Math.min(4, v)); }
+  set subtleMist(v: number) { this.uniforms.get("uSubtleMist")!.value = Math.max(0, Math.min(1, v)); }
+
+  /** Resets omitted controls to the constructor defaults so out-of-order frame renders match. */
+  setFrame(a: FilmOpticsOpts = {}, b = a, blend = 0) {
+    const t = Math.max(0, Math.min(1, blend));
+    const number = (key: keyof Omit<FilmOpticsOpts, "halationTint" | "anamorphicTint">, fallback: number) => {
+      const x = a[key] ?? this.base[key] ?? fallback;
+      const y = b[key] ?? this.base[key] ?? fallback;
+      return x + (y - x) * t;
+    };
+    const color = (key: "halationTint" | "anamorphicTint", fallback: string, out: Color) => {
+      const base = this.base[key] ?? fallback;
+      out.copy(this.tintA.set(a[key] ?? base)).lerp(this.tintB.set(b[key] ?? base), t);
+    };
+    this.halationAmount = number("halationAmount", 0.20);
+    this.uniforms.get("uHalationThresh")!.value = number("halationThreshold", 0.72);
+    color("halationTint", "#ffdfc2", this.uniforms.get("uHalationTint")!.value);
+    this.cornerCA = number("cornerCA", 0.85);
+    this.uniforms.get("uBlackLift")!.value = number("blackLift", 0.012);
+    this.uniforms.get("uShoulderKnee")!.value = number("shoulderKnee", 0.82);
+    this.uniforms.get("uShoulderCeil")!.value = number("shoulderCeil", 0.975);
+    this.grainAmount = number("grainAmount", 0.014);
+    this.uniforms.get("uGrainCellPx")!.value = number("grainCellPx", 1.5);
+    this.anamorphicAmt = number("anamorphicAmt", 0);
+    this.anamorphicThresh = number("anamorphicThresh", 1);
+    color("anamorphicTint", "#ffffff", this.streak.uniforms.get("uTint")!.value);
+    this.vignettePulse = number("vignettePulse", 0);
+    this.exposureBoost = number("exposureBoost", 0);
+    this.subtleMist = number("subtleMist", 0);
+  }
 
   /** Activate or clear the per-frame ragged space-refraction shockwave ring! */
   setShockwave(st: ShockwaveState | null) {

@@ -1,23 +1,23 @@
-// Voidmetric v4.1 Minimal Zero-Hardcoding Episode Timeline Starter
-// Replace shots, custom camera trajectories, lighting moods, Sakuga punctuation, shockwaves, and picture-locked audio events!
-import { EpisodeLightName } from "./lights";
-import { ShockwaveState } from "../bridge/filmoptics";
+import type { EpisodeLightName, LightBlend } from "./lights";
+import type { GradeBlend } from "../bridge/grade";
+import { DIRECTED_SHOTS } from "./directing_data";
+import type { FilmOpticsFrame, ShockwaveState } from "../bridge/filmoptics";
 import {
   CamKey,
   CamState,
   V3,
   applyImpactKicks15Hz,
-  dollyPush,
+  FramingOccluder,
+  FramingTarget,
+  FramingTrack,
   focusOnPoint,
   glide,
-  pushK,
-  rolledCam,
   runCamKeys,
 } from "./cam3d_core";
-import { HitStopCue, ImpactFrameCue, KiteBoltCue, SlashScreenCutCue, SpeedlineCue } from "./sakuga_fx";
+import { applyHitStop, HitStopCue, ImpactFrameCue, KiteBoltCue, SlashScreenCutCue, SpeedlineCue } from "./sakuga_fx";
 
 export const FPS = 30;
-export const TOTAL = 390; // Set to exact voiceover frame count (`Math.ceil(dur_s * 30)`)
+export const TOTAL: number = DIRECTED_SHOTS[DIRECTED_SHOTS.length - 1].b;
 export const EPISODE_POWER_COLOR = "#38d8ff";
 export const EPISODE_POWER_CORE = "#eefcff";
 export { glide };
@@ -25,15 +25,12 @@ export type { CamState, V3 };
 
 export const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
 
-export const Z_STAGE_A = 0;
-export const Z_STAGE_B = 120;
-
 export type ShotDef = {
   id: number;
   name: string;
   a: number;
   b: number;
-  zone: number;
+  shot_type: "full_body" | "medium" | "closeup" | "insert";
   light: EpisodeLightName;
   dof: { cInf: number; focusDist?: number };
 };
@@ -65,14 +62,13 @@ export type AudioEventCue = {
   label?: string;
 };
 
-export const SHOTS: ShotDef[] = [
-  { id: 1, name: "shot_1", a: 0, b: 180, zone: Z_STAGE_A, light: "base", dof: { cInf: 11 } },
-  { id: 2, name: "shot_2", a: 180, b: TOTAL, zone: Z_STAGE_B, light: "base", dof: { cInf: 10 } },
-];
+export const SHOTS: ShotDef[] = DIRECTED_SHOTS.map((s, index) => ({
+  id: index + 1, name: s.id, a: s.a, b: s.b, shot_type: s.shot_type, light: s.light, dof: { cInf: s.cInf },
+}));
 
-export const XFADE: Record<number, number> = { 2: 6 };
-export const FLASHES: { f: number; dur: number; tint?: string }[] = [{ f: 186, dur: 4, tint: "#e0f6ff" }];
-export const KICKS: [number, number][] = [[184, 1.2]];
+export const XFADE: Record<number, number> = Object.fromEntries(DIRECTED_SHOTS.map((s, i) => [i + 1, s.xfade]));
+export const FLASHES: { f: number; dur: number; tint?: string }[] = [];
+export const KICKS: [number, number][] = [];
 export const IMPACT_FRAMES: ImpactFrameCue[] = [];
 export const SPEEDLINES: SpeedlineCue[] = [];
 export const KITE_BOLTS: KiteBoltCue[] = [];
@@ -83,9 +79,7 @@ export const USE_CHROMAO = false; // Set true to enable chromatic N8AO architect
 export const KUWAHARA: { a: number; b: number; strength: number; radius?: number }[] = []; // Optional painterly brush pass!
 
 // Picture-locked audio cues extracted automatically via `whatif_cli.py extract-events` into `audio/events.json`!
-export const AUDIO_EVENTS: AudioEventCue[] = [
-  { f: 184, kind: "shock_ring", lane: "hero", gain: 0.78, duckDb: 4.0, riseFrames: 8, label: "Act transition pulse" },
-];
+export const AUDIO_EVENTS: AudioEventCue[] = [];
 
 export const kuwaharaAt = (f: number): { strength: number; radius: number } => {
   for (const k of KUWAHARA) {
@@ -97,14 +91,12 @@ export const kuwaharaAt = (f: number): { strength: number; radius: number } => {
 export const shotAt = (f: number) => SHOTS.find((s) => f >= s.a && f < s.b) ?? SHOTS[SHOTS.length - 1];
 
 export const layersAt = (f: number): { id: number; alpha: number }[] => {
-  for (const s of SHOTS) {
+  for (let i = 1; i < SHOTS.length; i++) {
+    const s = SHOTS[i];
     const x = XFADE[s.id];
-    if (x && f >= s.a - x / 2 && f < s.a + x / 2) {
-      return [
-        { id: s.id - 1, alpha: 1 },
-        { id: s.id, alpha: (f - (s.a - x / 2) + 1) / (x + 1) },
-      ];
-    }
+    if (!x || f < s.a - x / 2 || f >= s.a + x / 2) continue;
+    const alpha = glide((f - (s.a - x / 2)) / x);
+    return [{ id: SHOTS[i - 1].id, alpha: 1 }, { id: s.id, alpha }];
   }
   return [{ id: shotAt(f).id, alpha: 1 }];
 };
@@ -139,38 +131,41 @@ export const shockwaveAt = (f: number): ShockwaveState | null => {
   return null;
 };
 
-export const lightForShot = (id: number, _f: number): EpisodeLightName => SHOTS[id - 1].light;
+const shotById = new Map(SHOTS.map((shot) => [shot.id, shot]));
+export const lightForShot = (id: number, _f: number): EpisodeLightName => shotById.get(id)!.light;
+export const framingFrameAt = (f: number) => applyHitStop(f, HIT_STOPS);
 
-// Author 100% custom multi-keyframe camera angles, heights, orbits, cranes & trajectories per shot!
-const S1a = (f: number) => dollyPush([Z_STAGE_A + 0.55, 1.48, 3.6], [Z_STAGE_A, 1.38, 0], pushK(f, 0, 0.0028), { fov: 42 });
-const S1b = (f: number) => dollyPush([Z_STAGE_A - 0.35, 1.54, 2.35], [Z_STAGE_A, 1.46, 0], pushK(f, 52, 0.0024, 0.006, 30), { fov: 39, roll: -0.05 });
-const S1c = (f: number) => dollyPush([Z_STAGE_A + 0.25, 1.56, 1.95], [Z_STAGE_A, 1.50, 0], pushK(f, 118, 0.0026), { fov: 37, roll: 0.05 });
-
-const S2a = (f: number) => dollyPush([Z_STAGE_B - 0.85, 0.95, 4.9], [Z_STAGE_B, 1.28, 0], pushK(f, 180, 0.0028, 0.006, 34), { fov: 42, roll: -0.06 });
-const S2b = (f: number) => dollyPush([Z_STAGE_B + 0.65, 1.48, 2.75], [Z_STAGE_B, 1.44, 0], pushK(f, 255, 0.0025), { fov: 38, roll: 0.05 });
-
-const CAMS: Record<number, CamKey[]> = {
-  1: [
-    { f: 0, s: S1a },
-    { f: 52, dur: 26, s: S1b },
-    { f: 118, dur: 24, s: S1c },
-  ],
-  2: [
-    { f: 180, s: S2a },
-    { f: 255, dur: 28, s: S2b },
-    { f: 340, dur: 22, s: rolledCam(S2b, -0.06) },
-  ],
-};
+// Author these tracks against the locked shot IDs, including overlap handles.
+// Use bounds for every visible critical subject and prop, with explicit eyes/contact points.
+export const FRAMING_TARGETS: FramingTrack<FramingTarget> = {};
+export const OCCLUDERS: FramingTrack<FramingOccluder> = {};
+const CAMS: Partial<Record<number, CamKey[]>> = {};
+const FOCUS_POINTS: Partial<Record<number, (f: number) => V3>> = {};
 
 export const camAt = (id: number, f: number): CamState => {
-  const keys = CAMS[id] ?? CAMS[1];
+  const keys = CAMS[id];
+  if (!keys?.length) throw new Error("Author camera keys for shot " + shotById.get(id)?.name);
   return applyImpactKicks15Hz(runCamKeys(keys, f), f, KICKS);
 };
 
+export const cameraCutBetween = (id: number, a: number, b: number) =>
+  CAMS[id]?.some((key) => key.cut && a < key.f && key.f <= b) ?? false;
+
+export const cameraKeysForShot = (id: number) =>
+  CAMS[id]?.map((key) => ({ f: key.f, fov: key.s(key.f).fov ?? 40 })) ?? [];
+
 export const dofAt = (id: number, f: number): { cInf: number; focusDist?: number } => {
-  const s = SHOTS[id - 1];
-  return {
-    cInf: s.dof.cInf,
-    focusDist: s.dof.focusDist ?? focusOnPoint(camAt(id, f), [s.zone, 1.42, 0]),
-  };
+  const { cInf, focusDist } = shotById.get(id)!.dof;
+  const point = FOCUS_POINTS[id]?.(f);
+  return { cInf, focusDist: focusDist ?? (point && focusOnPoint(camAt(id, f), point)) };
 };
+
+// Use global presentation frame f for lighting and optics. Use framingFrameAt for held camera/action.
+export const opticsAt = (_id: number, _f: number): FilmOpticsFrame | undefined => undefined;
+export const gradeBlendAt = (_id: number, _f: number): GradeBlend | undefined => undefined;
+export const lightBlendAt = (_id: number, _f: number): LightBlend | undefined => undefined;
+
+// Midpoints, camera keys and beat anchors supplement any authored LookCheck extremes.
+export const LOOK_CHECK_FRAMES: number[] = DIRECTED_SHOTS.flatMap((s) => [
+  Math.floor((s.a + s.b - 1) / 2), ...s.key_frames, ...s.anchors.map((cue) => cue.action_frame),
+]);

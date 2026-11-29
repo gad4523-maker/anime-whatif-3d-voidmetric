@@ -6,6 +6,87 @@ import { Tree } from "@dgreenheck/ez-tree";
 import { Text as TroikaText } from "troika-three-text";
 import { MeshLineGeometry, MeshLineMaterial } from "meshline";
 import { NOINK } from "../bridge/ink";
+
+export type LightShaftOptions = {
+  origin: THREE.Vector3;
+  /** Direction from the emitting window/light into the scene. Use -sunDir for the sun's incident rays. */
+  direction: THREE.Vector3;
+  length: number;
+  endRadius: number;
+  color: THREE.ColorRepresentation;
+  intensity: number;
+  /** Optional independent opaque-only perspective depth capture. Never bind the active drawing target. */
+  depth?: { texture: THREE.DepthTexture; viewport: THREE.Vector2; fadeM: number };
+};
+
+/** Open additive cone with axial/edge falloff and optional soft intersection against opaque depth. */
+export function createLightShaftCone(opts: LightShaftOptions): THREE.Mesh<THREE.ConeGeometry, THREE.ShaderMaterial> {
+  if (!(opts.length > 0 && opts.endRadius > 0 && opts.direction.lengthSq() > 0)
+    || (opts.depth && !(opts.depth.fadeM > 0))) {
+    throw new RangeError("A light shaft requires positive dimensions, a direction, and a positive optional depth fade");
+  }
+  const direction = opts.direction.clone().normalize();
+  const material = new THREE.ShaderMaterial({
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthTest: true,
+    depthWrite: false,
+    toneMapped: false,
+    uniforms: {
+      uLength: { value: opts.length },
+      uTint: { value: new THREE.Color(opts.color) },
+      uIntensity: { value: opts.intensity },
+      uDepth: { value: opts.depth?.texture ?? null },
+      uViewport: { value: opts.depth?.viewport ?? new THREE.Vector2(1, 1) },
+      uFadeM: { value: opts.depth?.fadeM ?? 0 },
+      uClip: { value: new THREE.Vector2() },
+    },
+    defines: opts.depth ? { USE_SHAFT_DEPTH: 1 } : {},
+    vertexShader: /* glsl */ `
+      uniform float uLength;
+      varying float vAxial;
+      varying vec3 vView, vNormal;
+      void main() {
+        vec4 point = modelViewMatrix * vec4(position, 1.0);
+        vView = point.xyz;
+        vNormal = normalMatrix * normal;
+        vAxial = 0.5 - position.y / uLength;
+        gl_Position = projectionMatrix * point;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uTint;
+      uniform float uIntensity;
+      #ifdef USE_SHAFT_DEPTH
+        uniform sampler2D uDepth;
+        uniform vec2 uViewport, uClip;
+        uniform float uFadeM;
+      #endif
+      varying float vAxial;
+      varying vec3 vView, vNormal;
+      void main() {
+        float axial = smoothstep(0.0, 0.14, vAxial) * (1.0 - smoothstep(0.41, 1.0, vAxial));
+        float silhouette = abs(dot(normalize(vNormal), normalize(-vView)));
+        float fade = axial * smoothstep(0.0, 0.55, silhouette);
+        #ifdef USE_SHAFT_DEPTH
+          float d = texture2D(uDepth, gl_FragCoord.xy / uViewport).r;
+          float opaqueDistance = uClip.x * uClip.y / (uClip.y - d * (uClip.y - uClip.x));
+          fade *= smoothstep(0.0, uFadeM, opaqueDistance + vView.z);
+        #endif
+        gl_FragColor = vec4(uTint * max(uIntensity, 0.0), fade);
+      }
+    `,
+  });
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(opts.endRadius, opts.length, 40, 1, true), material);
+  cone.layers.set(NOINK);
+  cone.position.copy(opts.origin).addScaledVector(direction, opts.length / 2);
+  cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), direction);
+  if (opts.depth) cone.onBeforeRender = (_renderer, _scene, camera) => {
+    const perspective = camera as THREE.PerspectiveCamera;
+    material.uniforms.uClip.value.set(perspective.near, perspective.far);
+  };
+  return cone;
+}
 import { hash01 } from "./env3d_core";
 
 // =========================================================================
