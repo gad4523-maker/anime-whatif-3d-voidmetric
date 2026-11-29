@@ -341,18 +341,18 @@ export function createToonVFXMat(opts: {
 
       vec2 suv = vUv * uNoiseScale + uScroll * uTime;
       float n = fbm3(vec3(suv, uTime * 0.65));
-      float shape = clamp(mix(n, fres, 0.38) * 1.18, 0.0, 1.0);
+      float shape = clamp(mix(n, fres, 0.42) * 1.15, 0.0, 1.0);
 
-      // uProgress = 0 -> thin wisps, 0.5 -> bold cel burst, 1.0 -> dissolved open holes
-      float cut = smoothstep(0.0, 0.45, uProgress) * 0.92 - smoothstep(0.55, 1.0, uProgress) * 0.96;
-      float energy = shape + cut - 0.35;
+      // Balanced cel erosion envelope: uProgress 0 -> hidden, 0.5 -> sharp ink rim + deep mid/outer + crisp core streaks, 1 -> dissolved
+      float lifeEnv = sin(clamp(uProgress, 0.0, 1.0) * 3.14159265);
+      float energy = shape * (0.52 + 0.56 * lifeEnv) - (1.0 - lifeEnv) * 0.58 - 0.22;
 
       float outerMask = smoothstep(0.0, uSoft, energy);
       if (outerMask < 0.02) discard;
 
-      float midMask = smoothstep(uInkWidth, uInkWidth + uSoft, energy);
-      float coreMask = smoothstep(uInkWidth + 0.30, uInkWidth + 0.30 + uSoft, energy);
-      float hotMask = smoothstep(uInkWidth + 0.54, uInkWidth + 0.54 + uSoft, energy);
+      float midMask = smoothstep(uInkWidth * 0.65, uInkWidth * 0.65 + uSoft, energy);
+      float coreMask = smoothstep(uInkWidth + 0.22, uInkWidth + 0.22 + uSoft, energy);
+      float hotMask = smoothstep(uInkWidth + 0.48, uInkWidth + 0.48 + uSoft, energy);
 
       vec3 col = mix(uInkColor, uColorB, midMask);
       col = mix(col, uColorA, coreMask);
