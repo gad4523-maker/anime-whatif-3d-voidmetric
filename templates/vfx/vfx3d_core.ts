@@ -613,3 +613,84 @@ export function createBranchingBoltRig(opts: {
     },
   };
 }
+
+export type FlipbookVFXRig = {
+  mesh: THREE.Mesh;
+  material: THREE.MeshBasicMaterial;
+  /** Deterministically set sprite sheet cell index from progress `p` in `[0..1]` (or raw integer frame). */
+  update: (progress: number, opacity?: number, cam?: THREE.Camera, loop?: boolean) => void;
+  dispose: () => void;
+};
+
+/**
+ * Pure Studio Blender/NPR Flipbook Sprite Sheet VFX Player (`createFlipbookVFX`):
+ * Plays ANY `cols x rows` RGBA sprite sheet (e.g., Blender EEVEE Next `Shader to RGB` cel explosions,
+ * Ichigo Cero plasma bursts, lightning sheets) deterministically inside Three.js on layer `NOINK`.
+ */
+export function createFlipbookVFX(
+  texture: THREE.Texture,
+  opts: {
+    cols?: number;
+    rows?: number;
+    totalFrames?: number;
+    size?: number;
+    aspect?: number;
+    billboard?: boolean;
+    additive?: boolean;
+    tint?: THREE.ColorRepresentation;
+  } = {}
+): FlipbookVFXRig {
+  const cols = Math.max(1, opts.cols ?? 4);
+  const rows = Math.max(1, opts.rows ?? 4);
+  const total = Math.max(1, opts.totalFrames ?? cols * rows);
+  const w = (opts.size ?? 3.2) * (opts.aspect ?? 1.0);
+  const h = opts.size ?? 3.2;
+
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.repeat.set(1 / cols, 1 / rows);
+
+  const geo = new THREE.PlaneGeometry(w, h);
+  const material = new THREE.MeshBasicMaterial({
+    map: texture,
+    color: opts.tint ?? "#ffffff",
+    transparent: true,
+    depthWrite: false,
+    alphaTest: 0.04,
+    blending: opts.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+    side: THREE.DoubleSide,
+  });
+
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.frustumCulled = false;
+  setNoInkTree(mesh);
+
+  return {
+    mesh,
+    material,
+    update(progress: number, opacity = 1.0, cam?: THREE.Camera, loop = false) {
+      const p = loop ? ((progress % 1) + 1) % 1 : THREE.MathUtils.clamp(progress, 0, 1);
+      if (opacity <= 0.01 || (!loop && (progress < 0 || progress > 1.0))) {
+        mesh.visible = false;
+        return;
+      }
+      const idx = Math.min(total - 1, Math.max(0, Math.floor(p * total)));
+      const c = idx % cols;
+      const r = Math.floor(idx / cols);
+      // Top-left cell (r=0) maps to Three.js UV bottom-up `v = (rows - 1 - r) / rows`!
+      texture.offset.set(c / cols, (rows - 1 - r) / rows);
+      material.opacity = THREE.MathUtils.clamp(opacity, 0, 1);
+      mesh.visible = true;
+      if ((opts.billboard ?? true) && cam) {
+        mesh.quaternion.copy(cam.quaternion);
+      }
+    },
+    dispose() {
+      geo.dispose();
+      material.dispose();
+    },
+  };
+}
