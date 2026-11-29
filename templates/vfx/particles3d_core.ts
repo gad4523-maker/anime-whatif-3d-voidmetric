@@ -14,9 +14,12 @@ import {
   DonutEmitter,
   Gradient,
   IntervalValue,
+  Noise,
+  OrbitOverLife,
   ParticleSystem,
   PointEmitter,
   RenderMode,
+  RotationOverLife,
   SizeOverLife,
   SphereEmitter,
   PiecewiseBezier,
@@ -39,10 +42,18 @@ export type QuarksEmitterConfig = {
   position?: [number, number, number];
   /** Local emitter Euler rotation in radians. */
   rotation?: [number, number, number];
-  /** `"billboard"` (soft motes/embers/smoke) or `"stretched"` (anime speed sparks / impact shards!). */
-  renderMode?: "billboard" | "stretched";
+  /** Quarks render mode: `"billboard"`, `"stretched"` (speed sparks), `"trail"` (curving ribbon trails), `"mesh"` (3D shards), `"horizontal"`, `"vertical"`. */
+  renderMode?: "billboard" | "stretched" | "trail" | "mesh" | "horizontal" | "vertical";
   /** Speed stretch factor when `renderMode === "stretched"` (default `0.32`). */
   speedFactor?: number;
+  /** Trail ribbon length when `renderMode === "trail"` (default `12`). */
+  trailLength?: number;
+  /** Optional 3D BufferGeometry when `renderMode === "mesh"` (e.g. Octahedron/Tetrahedron glass/stone shard). */
+  instancingGeometry?: THREE.BufferGeometry;
+  /** Built-in sprite generator: `"glow"` (soft aura), `"star"` (4-point anime sparkle!), or `"toon"` (hard ink-rimmed cel puff!). */
+  spriteStyle?: "glow" | "star" | "toon";
+  /** Dark outline color when `spriteStyle === "toon"` (default `#0d0718`). */
+  toonInkColor?: THREE.ColorRepresentation;
   /** Primary & secondary particle colors `[r,g,b,a]` or hex strings. */
   colorA?: THREE.ColorRepresentation;
   colorB?: THREE.ColorRepresentation;
@@ -54,6 +65,12 @@ export type QuarksEmitterConfig = {
   speedRange?: [number, number];
   /** Initial size `[min, max]` meters (default `[0.06, 0.16]`). */
   sizeRange?: [number, number];
+  /** Spin angular velocity range `[min, max]` rad/s (`RotationOverLife`). */
+  spinRange?: [number, number];
+  /** Swirl/vortex orbit speed around Y axis rad/s (`OrbitOverLife`). */
+  orbitSpeed?: number;
+  /** Curl turbulence `{ freq, power }` (`Noise` behavior). */
+  turbulence?: { freq?: number; power?: number };
   /** Continuous particles emitted per second (default `45`; set `0` for pure burst). */
   rate?: number;
   /** Optional one-shot burst count at emitter `t = 0` (e.g. `40` impact sparks on hit frame!). */
@@ -80,6 +97,96 @@ export type DeterministicQuarksRig = {
   setFrame: (f: number, fps?: number) => void;
   dispose: () => void;
 };
+
+const _customSpriteCache = new Map<string, THREE.CanvasTexture>();
+
+/** Crisp 4-point needle anime star sparkle / blade glint texture (`getAnimeStarTex`). */
+export function getAnimeStarTex(color: THREE.ColorRepresentation = "#ffffff"): THREE.CanvasTexture {
+  const c = new THREE.Color(color);
+  const key = `star:${c.getHexString()}`;
+  const cached = _customSpriteCache.get(key);
+  if (cached) return cached;
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 256;
+  const ctx = cv.getContext("2d")!;
+  const cx = 128, cy = 128;
+  const rgb = `${Math.round(c.r * 255)},${Math.round(c.g * 255)},${Math.round(c.b * 255)}`;
+
+  // Soft outer halo
+  const halo = ctx.createRadialGradient(cx, cy, 2, cx, cy, 78);
+  halo.addColorStop(0.0, "rgba(255,255,255,0.95)");
+  halo.addColorStop(0.22, `rgba(${rgb},0.65)`);
+  halo.addColorStop(1.0, `rgba(${rgb},0)`);
+  ctx.fillStyle = halo;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Razor 4-point diamond flare
+  const drawSpike = (rx: number, ry: number, fill: string) => {
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - ry);
+    ctx.quadraticCurveTo(cx + rx * 0.14, cy - ry * 0.14, cx + rx, cy);
+    ctx.quadraticCurveTo(cx + rx * 0.14, cy + ry * 0.14, cx, cy + ry);
+    ctx.quadraticCurveTo(cx - rx * 0.14, cy + ry * 0.14, cx - rx, cy);
+    ctx.quadraticCurveTo(cx - rx * 0.14, cy - ry * 0.14, cx, cy - ry);
+    ctx.closePath();
+    ctx.fill();
+  };
+  drawSpike(120, 118, `rgba(${rgb},0.85)`);
+  drawSpike(94, 92, "#ffffff");
+
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  _customSpriteCache.set(key, t);
+  return t;
+}
+
+/** Hard-edged ink-rimmed anime cel puff / smoke / spirit splat sprite (`getToonCellTex`). */
+export function getToonCellTex(
+  color: THREE.ColorRepresentation = "#f4f6ff",
+  inkColor: THREE.ColorRepresentation = "#120a1f"
+): THREE.CanvasTexture {
+  const c = new THREE.Color(color);
+  const ink = new THREE.Color(inkColor);
+  const key = `toon:${c.getHexString()}:${ink.getHexString()}`;
+  const cached = _customSpriteCache.get(key);
+  if (cached) return cached;
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 256;
+  const ctx = cv.getContext("2d")!;
+  const lobes: [number, number, number][] = [
+    [128, 128, 72],
+    [86, 118, 48],
+    [168, 122, 46],
+    [124, 84, 48],
+    [122, 166, 44],
+  ];
+  // Outer dark ink silhouette
+  ctx.fillStyle = `#${ink.getHexString()}`;
+  for (const [x, y, r] of lobes) {
+    ctx.beginPath();
+    ctx.arc(x, y, r + 9, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Inner solid shaded fill + bright top-left cel lobe
+  const sh = c.clone().multiplyScalar(0.76);
+  ctx.fillStyle = `#${sh.getHexString()}`;
+  for (const [x, y, r] of lobes) {
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = `#${c.getHexString()}`;
+  for (const [x, y, r] of lobes) {
+    ctx.beginPath();
+    ctx.arc(x - 6, y - 8, r * 0.86, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  _customSpriteCache.set(key, t);
+  return t;
+}
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -141,12 +248,22 @@ export function createDeterministicQuarksRig(
     const colA = new THREE.Color(cfg.colorA ?? "#38d8ff");
     const colB = new THREE.Color(cfg.colorB ?? "#ffffff");
     const colEnd = new THREE.Color(cfg.colorEnd ?? colA);
-    const tex = cfg.texture ?? getGlowSpriteTex(colA);
+    const tex =
+      cfg.texture ??
+      (cfg.spriteStyle === "star"
+        ? getAnimeStarTex(colA)
+        : cfg.spriteStyle === "toon"
+          ? getToonCellTex(colA, cfg.toonInkColor ?? "#120a1f")
+          : getGlowSpriteTex(colA));
     const mat = new THREE.MeshBasicMaterial({
-      map: tex,
+      map: cfg.renderMode === "mesh" && !cfg.texture ? null : tex,
+      color: cfg.renderMode === "mesh" ? colA : 0xffffff,
       transparent: true,
-      depthWrite: false,
-      blending: cfg.additive === false ? THREE.NormalBlending : THREE.AdditiveBlending,
+      depthWrite: cfg.renderMode === "mesh",
+      blending:
+        cfg.additive === false || cfg.spriteStyle === "toon"
+          ? THREE.NormalBlending
+          : THREE.AdditiveBlending,
       side: THREE.DoubleSide,
     });
     materials.push(mat);
@@ -179,6 +296,44 @@ export function createDeterministicQuarksRig(
     if (forceMag > 1e-5) {
       behaviors.push(new ApplyForce(forceDir, new ConstantValue(forceMag)));
     }
+    if (cfg.spinRange) {
+      behaviors.push(new RotationOverLife(new IntervalValue(cfg.spinRange[0], cfg.spinRange[1])));
+    }
+    if (cfg.orbitSpeed && Math.abs(cfg.orbitSpeed) > 1e-4) {
+      behaviors.push(new OrbitOverLife(new ConstantValue(cfg.orbitSpeed)));
+    }
+    if (cfg.turbulence) {
+      behaviors.push(
+        new Noise(
+          new ConstantValue(cfg.turbulence.freq ?? 1.2),
+          new ConstantValue(cfg.turbulence.power ?? 1.4)
+        )
+      );
+    }
+
+    const rMode =
+      cfg.renderMode === "stretched"
+        ? RenderMode.StretchedBillBoard
+        : cfg.renderMode === "trail"
+          ? RenderMode.Trail
+          : cfg.renderMode === "mesh"
+            ? RenderMode.Mesh
+            : cfg.renderMode === "horizontal"
+              ? RenderMode.HorizontalBillBoard
+              : cfg.renderMode === "vertical"
+                ? RenderMode.VerticalBillBoard
+                : RenderMode.BillBoard;
+
+    const emitterSettings =
+      cfg.renderMode === "trail"
+        ? { startLength: new ConstantValue(cfg.trailLength ?? 12), followLocalOrigin: false }
+        : cfg.renderMode === "mesh"
+          ? {
+              startRotationX: new IntervalValue(0, Math.PI * 2),
+              startRotationY: new IntervalValue(0, Math.PI * 2),
+              startRotationZ: new IntervalValue(0, Math.PI * 2),
+            }
+          : undefined;
 
     const ps = new ParticleSystem({
       duration: cfg.duration ?? 3.0,
@@ -194,7 +349,9 @@ export function createDeterministicQuarksRig(
         : [],
       shape: buildEmitterShape(cfg),
       material: mat,
-      renderMode: cfg.renderMode === "stretched" ? RenderMode.StretchedBillBoard : RenderMode.BillBoard,
+      instancingGeometry: cfg.instancingGeometry,
+      renderMode: rMode,
+      rendererEmitterSettings: emitterSettings,
       speedFactor: cfg.renderMode === "stretched" ? cfg.speedFactor ?? 0.32 : 0,
       behaviors,
       layers: noInkLayers,

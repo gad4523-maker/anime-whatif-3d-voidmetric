@@ -294,3 +294,322 @@ export function createAfterImageMat(opts: {
   mat.uniforms.uIntensity.value = opts.opacity ?? 0.82;
   return mat;
 }
+
+// =========================================================================
+// STUDIO SAKUGA CEL VFX PRIMITIVES (ZERO PRESETS — PURE PARAMETERIZED GLSL!)
+// Hard-edged quantized anime bands + black ink rims + swept slash arcs + 3D jagged lightning/cracks.
+// =========================================================================
+
+/**
+ * Pure Hard-Edged Toon Erosion & Ink-Rim ShaderMaterial (`createToonVFXMat`):
+ * Replaces blurry game-engine glows with crisp UFOTABLE/MAPPA-grade stepped cel bands,
+ * scrolling FBM noise erosion (`uProgress`), white-hot inner core, and sharp ink border!
+ */
+export function createToonVFXMat(opts: {
+  colorCore?: THREE.ColorRepresentation;
+  colorMid?: THREE.ColorRepresentation;
+  colorOuter?: THREE.ColorRepresentation;
+  inkColor?: THREE.ColorRepresentation;
+  inkThreshold?: number;
+  noiseScale?: number;
+  scrollSpeed?: [number, number];
+  edgeSoftness?: number;
+  fresnelPower?: number;
+  additive?: boolean;
+  doubleSide?: boolean;
+} = {}): THREE.ShaderMaterial {
+  const mat = createCustomVFXMat({
+    colorA: opts.colorMid ?? "#38d8ff",
+    colorB: opts.colorOuter ?? "#1948b8",
+    additive: opts.additive ?? false,
+    doubleSide: opts.doubleSide ?? true,
+    extraUniforms: {
+      uCoreColor: { value: new THREE.Color(opts.colorCore ?? "#ffffff") },
+      uInkColor: { value: new THREE.Color(opts.inkColor ?? "#0d0718") },
+      uProgress: { value: 0.5 },
+      uInkWidth: { value: opts.inkThreshold ?? 0.14 },
+      uNoiseScale: { value: opts.noiseScale ?? 6.5 },
+      uScroll: { value: new THREE.Vector2(...(opts.scrollSpeed ?? [1.8, -0.9])) },
+      uSoft: { value: Math.max(0.005, opts.edgeSoftness ?? 0.025) },
+      uFresnelPow: { value: opts.fresnelPower ?? 1.4 },
+    },
+    fragmentBody: /* glsl */ `
+      vec3 N = normalize(vNormal);
+      vec3 V = normalize(vViewDir);
+      float ndv = abs(dot(N, V));
+      float fres = pow(clamp(ndv, 0.0, 1.0), uFresnelPow);
+
+      vec2 suv = vUv * uNoiseScale + uScroll * uTime;
+      float n = fbm3(vec3(suv, uTime * 0.65));
+      float shape = clamp(mix(n, fres, 0.38) * 1.18, 0.0, 1.0);
+
+      // uProgress = 0 -> thin wisps, 0.5 -> bold cel burst, 1.0 -> dissolved open holes
+      float cut = smoothstep(0.0, 0.45, uProgress) * 0.92 - smoothstep(0.55, 1.0, uProgress) * 0.96;
+      float energy = shape + cut - 0.35;
+
+      float outerMask = smoothstep(0.0, uSoft, energy);
+      if (outerMask < 0.02) discard;
+
+      float midMask = smoothstep(uInkWidth, uInkWidth + uSoft, energy);
+      float coreMask = smoothstep(uInkWidth + 0.30, uInkWidth + 0.30 + uSoft, energy);
+      float hotMask = smoothstep(uInkWidth + 0.54, uInkWidth + 0.54 + uSoft, energy);
+
+      vec3 col = mix(uInkColor, uColorB, midMask);
+      col = mix(col, uColorA, coreMask);
+      col = mix(col, uCoreColor, hotMask);
+      gl_FragColor = vec4(col, outerMask * uIntensity);
+    `,
+  });
+  return mat;
+}
+
+export type SlashArcMesh = {
+  mesh: THREE.Mesh;
+  material: THREE.ShaderMaterial;
+  /** Drive slash sweep `progress` in `[0..1]` (`0.1..0.5` = razor whip-in, `0.5..1.0` = cel erosion fade). */
+  update: (progress: number, time?: number, opacity?: number) => void;
+  dispose: () => void;
+};
+
+/**
+ * Pure 3D Swept Crescent Slash Ribbon Primitive (`createSlashArcMesh`):
+ * Builds a tapered, curved 3D blade-arc mesh with hard-edged cel erosion along the swing direction.
+ */
+export function createSlashArcMesh(opts: {
+  innerRadius?: number;
+  outerRadius?: number;
+  sweepAngle?: number;
+  arcCurlY?: number;
+  tiltAngle?: number;
+  segments?: number;
+  colorCore?: THREE.ColorRepresentation;
+  colorMid?: THREE.ColorRepresentation;
+  colorOuter?: THREE.ColorRepresentation;
+  inkColor?: THREE.ColorRepresentation;
+  additive?: boolean;
+} = {}): SlashArcMesh {
+  const rIn = opts.innerRadius ?? 0.72;
+  const rOut = opts.outerRadius ?? 1.55;
+  const sweep = opts.sweepAngle ?? Math.PI * 1.15;
+  const curlY = opts.arcCurlY ?? 0.18;
+  const tilt = opts.tiltAngle ?? 0.28;
+  const segs = Math.max(12, opts.segments ?? 42);
+
+  const positions = new Float32Array((segs + 1) * 2 * 3);
+  const normals = new Float32Array((segs + 1) * 2 * 3);
+  const uvs = new Float32Array((segs + 1) * 2 * 2);
+  const indices: number[] = [];
+
+  for (let i = 0; i <= segs; i++) {
+    const u = i / segs;
+    const ang = (u - 0.5) * sweep;
+    // Taper both tips sharply into needle anime points (`sin^0.75`)
+    const widthEnv = Math.pow(Math.max(0, Math.sin(u * Math.PI)), 0.72);
+    const curIn = THREE.MathUtils.lerp(rOut * 0.98, rIn, widthEnv);
+    const curOut = rOut * (0.94 + 0.08 * widthEnv);
+    const cy = Math.sin(u * Math.PI) * curlY;
+    const cosA = Math.cos(ang), sinA = Math.sin(ang);
+
+    positions[i * 6 + 0] = cosA * curIn;
+    positions[i * 6 + 1] = cy - Math.sin(tilt) * (curOut - curIn) * 0.25;
+    positions[i * 6 + 2] = sinA * curIn;
+
+    positions[i * 6 + 3] = cosA * curOut;
+    positions[i * 6 + 4] = cy + Math.sin(tilt) * (curOut - curIn) * 0.25;
+    positions[i * 6 + 5] = sinA * curOut;
+
+    normals[i * 6 + 0] = 0; normals[i * 6 + 1] = 1; normals[i * 6 + 2] = 0;
+    normals[i * 6 + 3] = 0; normals[i * 6 + 4] = 1; normals[i * 6 + 5] = 0;
+
+    uvs[i * 4 + 0] = u; uvs[i * 4 + 1] = 0;
+    uvs[i * 4 + 2] = u; uvs[i * 4 + 3] = 1;
+
+    if (i < segs) {
+      const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+
+  const material = createCustomVFXMat({
+    colorA: opts.colorMid ?? "#46e0ff",
+    colorB: opts.colorOuter ?? "#0b1a4a",
+    additive: opts.additive ?? false,
+    doubleSide: true,
+    extraUniforms: {
+      uCoreColor: { value: new THREE.Color(opts.colorCore ?? "#ffffff") },
+      uInkColor: { value: new THREE.Color(opts.inkColor ?? "#0c0618") },
+      uProgress: { value: 0.4 },
+    },
+    fragmentBody: /* glsl */ `
+      float bristle = fbm3(vec3(vUv.y * 16.0, vUv.x * 5.0 - uTime * 2.5, uTime * 1.4));
+      // Whip leading edge forward along vUv.x from 0 -> 1, then erode tail away
+      float headCut = smoothstep(clamp(uProgress * 1.45, 0.0, 1.05), clamp(uProgress * 1.45 - 0.10, -0.1, 1.0), vUv.x);
+      float tailStart = clamp((uProgress - 0.18) * 1.35, 0.0, 1.0);
+      float tailCut = smoothstep(tailStart - 0.14 + (bristle - 0.5) * 0.22, tailStart + 0.04, vUv.x);
+      float radialCore = smoothstep(0.32, 0.72, vUv.y) * smoothstep(1.0, 0.86, vUv.y);
+      float alpha = headCut * tailCut * smoothstep(0.03, 0.18, vUv.y) * (1.0 - smoothstep(0.95, 1.0, vUv.y));
+      if (alpha < 0.04) discard;
+
+      // Hard stepped anime bands: ink outline edge -> outer accent -> mid color -> hot core
+      float rimInk = smoothstep(0.84, 0.90, vUv.y) + smoothstep(0.14, 0.06, vUv.y) * 0.65;
+      float brightBand = smoothstep(0.56, 0.62, vUv.y + (bristle - 0.5) * 0.18);
+      vec3 col = mix(uColorB, uColorA, brightBand);
+      col = mix(col, uCoreColor, radialCore * smoothstep(0.45, 0.85, tailCut));
+      col = mix(col, uInkColor, clamp(rimInk, 0.0, 1.0));
+      gl_FragColor = vec4(col, alpha * uIntensity);
+    `,
+  });
+
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.frustumCulled = false;
+  setNoInkTree(mesh);
+
+  return {
+    mesh,
+    material,
+    update(progress: number, time = 0, opacity = 1.0) {
+      const p = THREE.MathUtils.clamp(progress, 0, 1);
+      mesh.visible = p > 0.005 && p < 0.995 && opacity > 0.01;
+      material.uniforms.uProgress.value = p;
+      material.uniforms.uTime.value = time;
+      material.uniforms.uIntensity.value = opacity;
+    },
+    dispose() {
+      geo.dispose();
+      material.dispose();
+    },
+  };
+}
+
+export type BranchingBoltRig = {
+  group: THREE.Group;
+  /** Reveal jagged arcs smoothly or snap all visible at once (`progress` in `[0..1]`, `opacity` in `[0..1]`). */
+  update: (progress?: number, opacity?: number) => void;
+  dispose: () => void;
+};
+
+/**
+ * Pure 3D Jagged Anime Lightning / Reality-Crack Bolt Builder (`createBranchingBoltRig`):
+ * Builds deterministic seeded multi-branch 3D jagged shards with bright white inner core
+ * and razor dark-inked colored outer silhouette on layer `NOINK`.
+ */
+export function createBranchingBoltRig(opts: {
+  start: [number, number, number];
+  end: [number, number, number];
+  branches?: number;
+  segments?: number;
+  jitter?: number;
+  radius?: number;
+  colorCore?: THREE.ColorRepresentation;
+  colorRim?: THREE.ColorRepresentation;
+  inkColor?: THREE.ColorRepresentation;
+  seed?: number;
+}): BranchingBoltRig {
+  const seed0 = opts.seed ?? 77;
+  let s = seed0 >>> 0;
+  const rand = () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+
+  const p0 = new THREE.Vector3(...opts.start);
+  const p1 = new THREE.Vector3(...opts.end);
+  const segs = Math.max(4, opts.segments ?? 10);
+  const jitter = opts.jitter ?? 0.24;
+  const baseR = opts.radius ?? 0.032;
+  const branchCount = Math.max(0, opts.branches ?? 3);
+
+  const buildJaggedPts = (a: THREE.Vector3, b: THREE.Vector3, nSeg: number, jit: number): THREE.Vector3[] => {
+    const dir = b.clone().sub(a);
+    const len = Math.max(1e-4, dir.length());
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i <= nSeg; i++) {
+      const t = i / nSeg;
+      const p = a.clone().lerp(b, t);
+      if (i > 0 && i < nSeg) {
+        const env = Math.sin(t * Math.PI);
+        p.x += (rand() - 0.5) * 2 * jit * len * env;
+        p.y += (rand() - 0.5) * 2 * jit * len * env;
+        p.z += (rand() - 0.5) * 2 * jit * len * env;
+      }
+      pts.push(p);
+    }
+    return pts;
+  };
+
+  const group = new THREE.Group();
+  const geos: THREE.BufferGeometry[] = [];
+  const coreMat = new THREE.MeshBasicMaterial({ color: opts.colorCore ?? "#ffffff", transparent: true, opacity: 1 });
+  const rimMat = new THREE.MeshBasicMaterial({ color: opts.colorRim ?? "#38d8ff", side: THREE.BackSide, transparent: true, opacity: 0.95 });
+  const inkMat = new THREE.MeshBasicMaterial({ color: opts.inkColor ?? "#0c0618", side: THREE.BackSide, transparent: true, opacity: 0.92 });
+
+  const addChain = (pts: THREE.Vector3[], rad: number) => {
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1];
+      const d = b.clone().sub(a);
+      const h = d.length();
+      if (h < 1e-4) continue;
+      const t = i / (pts.length - 1);
+      const rTop = rad * (1 - t * 0.72);
+      const rBot = rad * (1 - ((i + 1) / (pts.length - 1)) * 0.72);
+      const segG = new THREE.CylinderGeometry(rBot, rTop, h, 4, 1);
+      geos.push(segG);
+
+      const segGroup = new THREE.Group();
+      segGroup.position.copy(a.clone().add(b).multiplyScalar(0.5));
+      segGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+
+      const mCore = new THREE.Mesh(segG, coreMat);
+      const mRim = new THREE.Mesh(segG, rimMat);
+      mRim.scale.set(1.65, 1.03, 1.65);
+      const mInk = new THREE.Mesh(segG, inkMat);
+      mInk.scale.set(2.2, 1.05, 2.2);
+      segGroup.add(mInk, mRim, mCore);
+      segGroup.userData.t = t;
+      group.add(segGroup);
+    }
+  };
+
+  const mainPts = buildJaggedPts(p0, p1, segs, jitter);
+  addChain(mainPts, baseR);
+
+  for (let b = 0; b < branchCount; b++) {
+    const idx = Math.max(1, Math.min(mainPts.length - 2, Math.floor((0.2 + rand() * 0.6) * (mainPts.length - 1))));
+    const origin = mainPts[idx];
+    const bTarget = origin.clone().add(
+      new THREE.Vector3((rand() - 0.5) * 0.85, (rand() - 0.35) * 0.85, (rand() - 0.5) * 0.85)
+    );
+    const bPts = buildJaggedPts(origin, bTarget, Math.max(3, Math.floor(segs * 0.55)), jitter * 1.15);
+    addChain(bPts, baseR * 0.58);
+  }
+
+  setNoInkTree(group);
+  return {
+    group,
+    update(progress = 1, opacity = 1) {
+      const p = THREE.MathUtils.clamp(progress, 0, 1);
+      const op = THREE.MathUtils.clamp(opacity, 0, 1);
+      group.visible = p > 0.01 && op > 0.01;
+      coreMat.opacity = op;
+      rimMat.opacity = op * 0.95;
+      inkMat.opacity = op * 0.92;
+      for (const ch of group.children) {
+        const t = Number(ch.userData.t ?? 0);
+        ch.visible = t <= p;
+      }
+    },
+    dispose() {
+      for (const g of geos) g.dispose();
+      coreMat.dispose();
+      rimMat.dispose();
+      inkMat.dispose();
+    },
+  };
+}
