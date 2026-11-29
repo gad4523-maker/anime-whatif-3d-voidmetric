@@ -39,3 +39,10 @@ Lock the exact on-screen names and their asset sources before building. Add ever
 
 ### B. Bespoke 48 kHz ACE-Step Instrumental Prompt
 - [Episode-specific instruments, dynamics, space and silence around narration and the reveal]
+
+## Stage 3 Gate — User Assets & Visual Reference Request
+*(In `MODE: INTERACTIVE`, explicitly list and ask the user for ALL required references below BEFORE starting Stage 4 sculpting!)*
+- [ ] **Spoilers & Script Approval:** Confirm which flagged unadapted manga/novel spoilers to keep vs. omit, and approve `SCRIPT.md`.
+- [ ] **Named Character 2D Refs (or Optional `.vrm`/`.glb`):** List every named guest character + outfit/variant from `On-Screen Named Cast Roster` — ask user to attach 2D face/costume screenshots (or confirm canon sculpting via `rig3d_core.ts`).
+- [ ] **Signature Prop / Weapon / World Style Refs (Optional):** List key episode artifacts/weapons/settings (e.g., signature blade, cloak, island/city look) to match visually.
+- [ ] **Narration Audio:** User attaches `.wav`/`.mp3` narration OR confirms `Kokoro-82M` / PC Tab 4 batch replacement later.

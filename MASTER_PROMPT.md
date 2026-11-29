@@ -25,8 +25,9 @@ HIGH-ROI WORKFLOW RULES (STRICT)
    - Write a 52–62s (150–175 word) script. Open with a power-specific paradox in 16 words or fewer and two distinct visual changes by f84. Map every sentence to visible action and earn the final payoff through the canon mechanic.
    - Include:
      * `On-Screen Named Cast Roster` (keep visible named cast tightly focused and accurate to canon!)
+     * **Explicit Stage 3 Asset Request Checklist (in `MODE: INTERACTIVE`):** before moving to Stage 4, explicitly ask me to confirm spoilers/script AND attach any 2D reference images (or optional `.vrm`/`.glb`) for **every named guest character**, signature weapon/prop, world style, and narration `.wav`/`.mp3` (or confirm sculpting from canon refs + Tab 4 audio later)!
      * Ready-to-copy-paste **Voidmetric Studio Tab 4 Prompts**:
-       1) Clean Narrator Script (`Kokoro-82M` / `F5-TTS`)
+       1) Clean Narrator Script (`Kokoro-82M` or rights-cleared recording — do not use stock `F5-TTS` weights for commercial releases)
        2) 5–8 bespoke `MOSS-SoundEffect-v2.0` SFX prompts (with target cue filenames & timestamps)
        3) 1 bespoke `ACE-Step 1.5 Turbo` instrumental BGM prompt (with BPM & duration)
      * Adversarial Lore Audit `PASS`.

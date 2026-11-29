@@ -148,8 +148,14 @@ Every run operates in one of **3 modes** (default: `MODE: INTERACTIVE`):
 3. Try to disprove each factual clause against the chosen continuity and review exceptions, translations and disabled spoilers. Update the claim matrix after any rewrite and record the adversarial audit `PASS`. Lock every visible named character and model source in `## On-Screen Named Cast Roster` using verified reference material.
 4. Run `whatif_cli.py check-script --script-md SCRIPT.md --lore-md LORE_FACT_SHEET.md --strict --output script-draft-qa.json` before cast production or the first final voice pass.
 5. **Stage 3 Mode Gate:**
-   - **`MODE: INTERACTIVE`:** Present `LORE_FACT_SHEET.md`, flagged spoilers, `SCRIPT.md` (with `On-Screen Named Cast Roster`, ready-to-paste `Kokoro-82M` script, `MOSS-SFX` prompts, and `ACE-Step 1.5` instrumental BGM prompt). **STOP and wait for approval + voiceover (or optional character refs).**
-   - **`MODE: OVERNIGHT_AUTOPILOT`:** If user uploaded a voiceover upfront (or asked for self-contained timed pacing + Tab 4 prompts for later PC Studio replacement), run **Stages 1 → 7 nonstop with ZERO pauses**. Only pause once at Stage 3 if the user explicitly asked to supply their own external voiceover before building shots.
+   - **`MODE: INTERACTIVE` (MANDATORY EXPLICIT USER ASK BEFORE STAGE 4!):**
+     Present `LORE_FACT_SHEET.md`, flagged spoilers, `SCRIPT.md` (with `## On-Screen Named Cast Roster`, ready-to-paste `Kokoro-82M` script, `MOSS-SFX` prompts, and `ACE-Step 1.5` instrumental BGM prompt), and **ALWAYS explicitly ask the user for ALL required episode inputs/references BEFORE sculpting or building anything in Stage 4**:
+     - **1. Spoiler & Script Sign-Off:** Confirm flagged unadapted manga/novel spoilers to keep vs. hold back, and confirm `SCRIPT.md` + locked `On-Screen Named Cast Roster`.
+     - **2. Every Named Character's 2D Reference Images (or optional `.vrm`/`.glb`):** List **every named guest character + outfit/variant** in `On-Screen Named Cast Roster` and ask the user to attach 2D face/costume reference screenshots (or optional `.vrm`/`.glb`) — OR say *"sculpt from canon refs"* if they want Stage 4 to sculpt directly via `rig3d_core.ts`.
+     - **3. Signature Props / World Style References (if applicable):** List any iconic weapon, artifact, or visual setting style (e.g., *Kikoku* sword, cloak, signature harbor/temple look) so the user can drop matching 2D refs if desired.
+     - **4. Voiceover Audio Choice:** Ask them either to attach their recorded/generated `.wav`/`.mp3` narration, OR confirm generating via Tab 4 (`Kokoro-82M`) / proceeding with timed beats + fallback mix for later PC Studio replacement.
+     **STOP and wait for their reply & uploads before moving to Stage 4.**
+   - **`MODE: OVERNIGHT_AUTOPILOT`:** If user uploaded a voiceover + refs upfront (or asked for self-contained timed pacing + Tab 4 prompts for later PC Studio replacement), run **Stages 1 → 7 nonstop with ZERO pauses**. Only pause once at Stage 3 if the user explicitly asked to supply their own external voiceover/refs before Stage 4 starts.
 
 ### Stage 4 — 3D Cast & Imported `.GLB` / `.VRM` Showcase (**HARD STOP IN `INTERACTIVE` | AUTONOMOUS SELF-CRITIQUE IN `OVERNIGHT_AUTOPILOT`**)
 > [!CAUTION]
