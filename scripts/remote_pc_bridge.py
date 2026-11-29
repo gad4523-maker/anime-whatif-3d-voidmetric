@@ -161,17 +161,32 @@ def cmd_render(args: argparse.Namespace) -> int:
         if status == "done":
             outs = st.get("outputs", {})
             downloaded: list[str] = []
-            for key in ("video", "thumb"):
-                rel = outs.get(key)
-                if rel:
-                    dst = out_dir / Path(rel).name
-                    _download_file(f"{url}/api/jobs/{jid}/file/{urllib.parse.quote(rel)}?download=1", tok, dst)
-                    downloaded.append(str(dst))
-            for rel in outs.get("qa_sheets", []):
+            # Skip downloading massive multi-hundred-MB 2K MP4 back over ngrok by default (it's already on user's PC!).
+            # Download cover thumb + sampled QA sheets + QA report so the cloud agent can verify visually in ~2 seconds.
+            if args.download_video and outs.get("video"):
+                rel = outs["video"]
                 dst = out_dir / Path(rel).name
                 _download_file(f"{url}/api/jobs/{jid}/file/{urllib.parse.quote(rel)}?download=1", tok, dst)
                 downloaded.append(str(dst))
-            print(f"[Remote PC] RENDER DONE! Downloaded {len(downloaded)} files -> {out_dir}", flush=True)
+            if outs.get("thumb"):
+                rel = outs["thumb"]
+                dst = out_dir / Path(rel).name
+                _download_file(f"{url}/api/jobs/{jid}/file/{urllib.parse.quote(rel)}?download=1", tok, dst)
+                downloaded.append(str(dst))
+            sheets = outs.get("qa_sheets", [])
+            if len(sheets) > 8:
+                step = max(1, len(sheets) // 8)
+                sampled = [sheets[i] for i in range(0, len(sheets), step)][:7] + [sheets[-1]]
+                sheets = list(dict.fromkeys(sampled))
+            for rel in sheets:
+                dst = out_dir / Path(rel).name
+                _download_file(f"{url}/api/jobs/{jid}/file/{urllib.parse.quote(rel)}?download=1", tok, dst)
+                downloaded.append(str(dst))
+            pc_video = outs.get("video_path") or outs.get("video") or ""
+            print(f"[Remote PC] RENDER DONE on PC! Final 2K MP4: {pc_video} ({outs.get('video_size_mb', '?')} MB)", flush=True)
+            if st.get("qa_summary"):
+                print("[Remote PC] QA SUMMARY:\n" + str(st["qa_summary"]), flush=True)
+            print(f"[Remote PC] Downloaded {len(downloaded)} verification files -> {out_dir}", flush=True)
             for d in downloaded:
                 print(f"  - {d}", flush=True)
             return 0
@@ -235,6 +250,7 @@ def main() -> int:
     p_ren.add_argument("--crf", type=int, default=16)
     p_ren.add_argument("--concurrency", type=int, default=4)
     p_ren.add_argument("--skip-qa", action="store_true")
+    p_ren.add_argument("--download-video", action="store_true", help="Also pull the full 2K MP4 back to cloud (disabled by default to avoid 500+ MB tunnel hangs)")
     p_ren.set_defaults(func=cmd_render)
 
     p_plist = sub.add_parser("pull-list", help="List .zip/.glb/.vrm/.fbx files available in user's allowlisted PC folders")
