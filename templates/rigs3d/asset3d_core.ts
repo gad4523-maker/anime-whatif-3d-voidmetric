@@ -51,8 +51,12 @@ export type LoadedAnimeGLB = {
   setFrame: (f: number, fps?: number, loop?: boolean) => void;
   /** Find a bone by exact name or case-insensitive substring/RegExp (works across Mixamo, Hunyuan3D, Sketchfab & Blender rigs). */
   getBone: (nameOrPattern: string | RegExp) => THREE.Bone | null;
-  /** Rotate a named/matched skeleton bone in radians (for custom shot acting on rigged Hunyuan/Mixamo `.glb` characters). */
+  /** Rotate a named/matched skeleton bone in radians (absolute local Euler). */
   poseBone: (nameOrPattern: string | RegExp, rx: number, ry: number, rz: number) => boolean;
+  /** Rotate a bone by delta Euler ON TOP OF its captured bind/rest quaternion (safe for AccuRIG `CC_Base_*` & Mixamo!). */
+  poseBoneDelta: (nameOrPattern: string | RegExp, drx: number, dry: number, drz: number) => boolean;
+  /** Reset all skeleton bones back to their initial rest pose (call at start of each frame/shot before incremental posing). */
+  resetPose: () => void;
   /** Socket any 3D prop (sword, flask, weapon) directly onto a matched skeleton bone. */
   attachPropToBone: (nameOrPattern: string | RegExp, prop: THREE.Object3D, offset?: [number, number, number], rot?: [number, number, number]) => boolean;
   /** Subtle deterministic breathing & weight-shift motion for static unrigged Hunyuan3D `.glb` models so they stay alive on camera. */
@@ -305,6 +309,26 @@ export async function loadAnimeGLB(url: string, opts: AnimeGLBOpts = {}): Promis
   const baseSceneScale = scene.scale.clone();
   const baseScenePos = scene.position.clone();
   const boneEntries = Object.entries(bones);
+  const restQuats = new Map<string, THREE.Quaternion>(boneEntries.map(([k, b]) => [k, b.quaternion.clone()]));
+  const BONE_ALIASES: Record<string, string[]> = {
+    hips: ["cc_base_hip", "cc_base_pelvis", "mixamorighips", "hips", "pelvis"],
+    spine: ["cc_base_spine01", "cc_base_waist", "mixamorigspine", "spine"],
+    chest: ["cc_base_spine02", "mixamorigspine2", "upperchest", "chest"],
+    neck: ["cc_base_necktwist01", "mixamorigneck", "neck"],
+    head: ["cc_base_head", "mixamorighead", "head"],
+    leftarm: ["cc_base_l_upperarm", "mixamorigleftarm", "leftupperarm", "upperarm_l"],
+    rightarm: ["cc_base_r_upperarm", "mixamorigrightarm", "rightupperarm", "upperarm_r"],
+    leftforearm: ["cc_base_l_forearm", "mixamorigleftforearm", "leftlowerarm", "lowerarm_l"],
+    rightforearm: ["cc_base_r_forearm", "mixamorigrightforearm", "rightlowerarm", "lowerarm_r"],
+    lefthand: ["cc_base_l_hand", "mixamoriglefthand", "lefthand", "hand_l"],
+    righthand: ["cc_base_r_hand", "mixamorigrighthand", "righthand", "hand_r"],
+    leftthigh: ["cc_base_l_thigh", "mixamorigleftupleg", "leftupperleg", "thigh_l"],
+    rightthigh: ["cc_base_r_thigh", "mixamorigrightupleg", "rightupperleg", "thigh_r"],
+    leftcalf: ["cc_base_l_calf", "mixamorigleftleg", "leftlowerleg", "calf_l"],
+    rightcalf: ["cc_base_r_calf", "mixamorigrightleg", "rightlowerleg", "calf_r"],
+    leftfoot: ["cc_base_l_foot", "mixamorigleftfoot", "leftfoot", "foot_l"],
+    rightfoot: ["cc_base_r_foot", "mixamorigrightfoot", "rightfoot", "foot_r"],
+  };
 
   const findBone = (nameOrPattern: string | RegExp): THREE.Bone | null => {
     if (typeof nameOrPattern === "string") {
@@ -312,6 +336,14 @@ export async function loadAnimeGLB(url: string, opts: AnimeGLBOpts = {}): Promis
       const needle = nameOrPattern.toLowerCase();
       for (const [k, b] of boneEntries) {
         if (k.toLowerCase().includes(needle)) return b;
+      }
+      const aliases = BONE_ALIASES[needle.replace(/[^a-z0-9]/g, "")];
+      if (aliases) {
+        for (const al of aliases) {
+          for (const [k, b] of boneEntries) {
+            if (k.toLowerCase().includes(al)) return b;
+          }
+        }
       }
       return null;
     }
@@ -345,6 +377,22 @@ export async function loadAnimeGLB(url: string, opts: AnimeGLBOpts = {}): Promis
       b.rotation.set(rx, ry, rz);
       root.updateMatrixWorld(true);
       return true;
+    },
+    poseBoneDelta(nameOrPattern: string | RegExp, drx: number, dry: number, drz: number) {
+      const b = findBone(nameOrPattern);
+      if (!b) return false;
+      const base = restQuats.get(b.name) ?? b.quaternion;
+      const dq = new THREE.Quaternion().setFromEuler(new THREE.Euler(drx, dry, drz, "XYZ"));
+      b.quaternion.copy(base).multiply(dq);
+      root.updateMatrixWorld(true);
+      return true;
+    },
+    resetPose() {
+      for (const [k, b] of boneEntries) {
+        const q = restQuats.get(k);
+        if (q) b.quaternion.copy(q);
+      }
+      root.updateMatrixWorld(true);
     },
     attachPropToBone(
       nameOrPattern: string | RegExp,
