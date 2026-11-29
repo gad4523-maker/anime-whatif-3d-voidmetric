@@ -1706,6 +1706,126 @@ def cmd_forge_audio(args: argparse.Namespace) -> None:
     print(f"Audio forge ({args.engine}) complete -> {out_wav}")
 
 
+def _extract_script_voice_text(script_md: Path) -> str:
+    if not script_md.exists():
+        return ""
+    raw = script_md.read_text(encoding="utf-8", errors="ignore")
+    m = re.search(r"##\s*Voiceover\s*Script[^\n]*\n+```[^\n]*\n([\s\S]*?)\n```", raw, re.I)
+    if m:
+        return re.sub(r"\s+", " ", m.group(1)).strip()
+    return ""
+
+
+def cmd_batch_audio(args: argparse.Namespace) -> None:
+    lab_root = Path(args.lab_dir or os.environ.get("VOIDMETRIC_AI_LAB", r"F:\burgess\voidmetric-ai-lab")).resolve()
+    audio_dir = lab_root / "audio_lab"
+    audio_py = audio_dir / ".venv" / "Scripts" / "python.exe"
+    forge_py = audio_dir / "audio_forge.py"
+    if not audio_py.exists() or not forge_py.exists():
+        fail(f"Local Audio Lab not configured at {audio_dir}")
+
+    cues_path = Path(args.cues).resolve()
+    if not cues_path.exists():
+        fail(f"audio_cues.json not found: {cues_path}")
+    cfg = json.loads(cues_path.read_text(encoding="utf-8"))
+    ep_audio_dir = cues_path.parent
+    proj_dir = ep_audio_dir.parent
+
+    fps = float(cfg.get("fps", 30))
+    total_frames = int(cfg.get("total_frames") or 0)
+    dur_s = round(total_frames / fps, 2) if total_frames > 0 else float(cfg.get("duration_s", 60.0))
+
+    items: list[dict[str, Any]] = []
+    voice_dst = proj_dir / "voice" / "voice.wav"
+    if args.include_voice:
+        vs = cfg.get("voice_spec") or {}
+        v_text = str(vs.get("text") or _extract_script_voice_text(proj_dir / "SCRIPT.md") or "").strip()
+        if v_text:
+            items.append({
+                "engine": str(vs.get("engine") or "kokoro"),
+                "text": v_text,
+                "voice": str(vs.get("voice") or "am_michael"),
+                "speed": float(vs.get("speed") or 1.08),
+                "ref_audio": vs.get("ref_audio", ""),
+                "ref_text": vs.get("ref_text", ""),
+                "output": str(voice_dst),
+                "skip_existing": args.skip_existing,
+            })
+
+    if args.include_bgm and str(cfg.get("music_prompt") or "").strip():
+        music_rel = str(cfg.get("music_wav") or "music.wav")
+        music_dst = Path(music_rel) if Path(music_rel).is_absolute() else (ep_audio_dir / music_rel)
+        items.append({
+            "engine": "acestep",
+            "prompt": str(cfg["music_prompt"]).strip(),
+            "lyrics": str(cfg.get("music_lyrics") or "[Instrumental]"),
+            "bpm": int(cfg.get("bpm") or 124),
+            "duration": float(cfg.get("music_duration_s") or dur_s),
+            "steps": int(cfg.get("music_steps") or 8),
+            "cfg": float(cfg.get("music_cfg") or 1.0),
+            "seed": int(cfg.get("music_seed") if cfg.get("music_seed") is not None else 42),
+            "output": str(music_dst),
+            "skip_existing": args.skip_existing,
+        })
+
+    if args.include_sfx:
+        sfx_files = cfg.get("sfx_files") or {}
+        sfx_prompts = cfg.get("sfx_prompts") or {}
+        for key, spec in sfx_prompts.items():
+            if isinstance(spec, str):
+                spec = {"prompt": spec}
+            prompt = str((spec or {}).get("prompt") or "").strip()
+            if not prompt:
+                continue
+            rel = sfx_files.get(key) or f"sfx/{key}.wav"
+            sfx_dst = Path(rel) if Path(rel).is_absolute() else (ep_audio_dir / rel)
+            items.append({
+                "engine": "moss-sfx",
+                "prompt": prompt,
+                "negative_prompt": str(spec.get("negative_prompt") or "low quality, muffled, speech, voices, music"),
+                "duration": float(spec.get("dur") or spec.get("duration") or 3.0),
+                "steps": int(spec.get("steps") or 50),
+                "cfg": float(spec.get("cfg") or 4.5),
+                "seed": int(spec.get("seed") if spec.get("seed") is not None else 42),
+                "output": str(sfx_dst),
+                "skip_existing": args.skip_existing,
+            })
+
+    if not items:
+        fail("No voice_spec, music_prompt, or sfx_prompts entries found in audio_cues.json.")
+
+    manifest_path = ep_audio_dir / "_batch_audio_manifest.json"
+    write_json(manifest_path, {"items": items})
+
+    env = os.environ.copy()
+    env["HF_HOME"] = str(lab_root / ".cache" / "hf")
+    env["TORCH_HOME"] = str(lab_root / ".cache" / "torch")
+    proc = subprocess.run(
+        [str(audio_py), "-u", str(forge_py), "batch", "--manifest", str(manifest_path)],
+        cwd=str(audio_dir), env=env, text=True,
+    )
+    if proc.returncode != 0:
+        fail(f"Batch audio generation failed with exit {proc.returncode}")
+
+    if args.include_voice and voice_dst.exists() and args.align_voice:
+        script_md = proj_dir / "SCRIPT.md"
+        al_args = [
+            sys.executable, str(Path(__file__).resolve()), "align-voice",
+            "--input", str(voice_dst), "--wav-out", str(voice_dst),
+            "--words-out", str(proj_dir / "voice" / "words.json"), "--fps", str(int(fps)),
+        ]
+        if script_md.exists():
+            al_args += ["--script-text", str(script_md)]
+        subprocess.run(al_args, check=False)
+
+    if args.remaster and (ep_audio_dir / "audio_studio.mjs").exists():
+        node_bin = shutil.which("node")
+        if node_bin:
+            subprocess.run([node_bin, str(ep_audio_dir / "audio_studio.mjs")], cwd=str(ep_audio_dir), check=True)
+
+    print(f"Batch episode audio complete ({len(items)} items processed) -> {ep_audio_dir}")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="whatif_cli.py", description="Voidmetric Anime What-If 3D Short CLI")
     sub = p.add_subparsers(dest="command", required=True)
@@ -1865,6 +1985,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_fa.add_argument("--lab-dir", default="", help="Optional override for voidmetric-ai-lab root")
     p_fa.add_argument("--output", default="", help="Optional JSON report path")
     p_fa.set_defaults(func=cmd_forge_audio)
+
+    p_ba = sub.add_parser("batch-audio", help="1-click batch Voice + ACE-Step BGM + MOSS-SFX generation & mix.wav mastering from audio_cues.json")
+    p_ba.add_argument("--cues", required=True, help="Path to projects/<slug>/audio/audio_cues.json")
+    p_ba.add_argument("--include-voice", action="store_true", help="Generate narrator voiceover if voice_spec.text or SCRIPT.md script is present")
+    p_ba.add_argument("--include-bgm", action="store_true", default=True, help="Generate music.wav from music_prompt (default true)")
+    p_ba.add_argument("--no-bgm", dest="include_bgm", action="store_false", help="Skip BGM generation")
+    p_ba.add_argument("--include-sfx", action="store_true", default=True, help="Generate all sfx_prompts entries (default true)")
+    p_ba.add_argument("--no-sfx", dest="include_sfx", action="store_false", help="Skip SFX generation")
+    p_ba.add_argument("--skip-existing", action="store_true", help="Skip stems whose WAV already exists cleanly")
+    p_ba.add_argument("--align-voice", action="store_true", default=True, help="Run stable-ts alignment when voice is generated")
+    p_ba.add_argument("--remaster", action="store_true", default=True, help="Run audio_studio.mjs to master mix.wav afterward")
+    p_ba.add_argument("--lab-dir", default="", help="Optional override for voidmetric-ai-lab root")
+    p_ba.set_defaults(func=cmd_batch_audio)
 
     return p
 

@@ -29,13 +29,13 @@ Design a natural, high-retention ~52–62 s (`150–175` words) narrative tailor
 [Write clean, punchy, spoken-rhythm 150-175 word (~52-62 s) script here]
 ```
 
-## Voidmetric `v6.5` Local AI Audio Studio Prompts (Give to User at Intake / Stage 3)
-### A. 5 Bespoke 48 kHz AI SFX Prompts (`MOSS-SoundEffect-v2.0` — Tab 4)
+## Voidmetric `v6.5` Local AI Audio Studio Prompts (Also Populate in `audio/audio_cues.json` for 1-Click Tab 4 Batch!)
+### A. Bespoke 48 kHz AI SFX Prompts (`MOSS-SoundEffect-v2.0` -> `sfx_files` + `sfx_prompts` in `audio_cues.json`)
 1. `sfx_power_hum.wav` — `[Tailored acoustic description for signature aura/charge hum]`
 2. `sfx_power_trigger.wav` — `[Tailored acoustic description for crisp activation/snap/tap]`
 3. `sfx_power_impact.wav` — `[Tailored acoustic description for signature ability effect]`
 4. `sfx_catastrophe_boom.wav` — `[Tailored acoustic description for mid-video escalation shockwave]`
 5. `sfx_twist_finale.wav` — `[Tailored acoustic description for twist/safeguard shatter]`
 
-### B. 1 Bespoke 48 kHz Stereo Instrumental Soundtrack Prompt (`ACE-Step 1.5 Turbo` — Tab 4)
+### B. 1 Bespoke 48 kHz Stereo Instrumental Soundtrack Prompt (`ACE-Step 1.5 Turbo` -> `music_prompt` in `audio_cues.json`)
 - `music.wav` (`[Instrumental]`, `60 s`, BPM `[e.g. 126]`): `[Tailored instruments, genre, dynamics, tension build & climax matching this anime's world]`

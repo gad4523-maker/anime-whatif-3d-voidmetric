@@ -639,6 +639,71 @@ export function measureLUFS(stereo) {
   return -0.691 + 10 * Math.log10(sum / cnt);
 }
 
+// Active-block LUFS (ignores silent gaps < floorLufs so sparse SFX stems measure true hit intensity)
+export function measureActiveLUFS(stereo, floorLufs = -44) {
+  const n = stereo.n;
+  if (n < 480) return -70;
+  const kl = kWeight(stereo.l);
+  const kr = kWeight(stereo.r);
+  const blockLen = Math.round(0.2 * SR);
+  const hop = Math.round(0.05 * SR);
+  const active = [];
+  for (let o = 0; o + blockLen <= n; o += hop) {
+    let e = 0;
+    for (let i = o; i < o + blockLen; i++) e += kl[i] * kl[i] + kr[i] * kr[i];
+    const z = e / blockLen;
+    const lufs = -0.691 + 10 * Math.log10(Math.max(1e-12, z));
+    if (lufs > floorLufs) active.push(z);
+  }
+  if (!active.length) return measureLUFS(stereo);
+  const mean = active.reduce((a, b) => a + b, 0) / active.length;
+  return -0.691 + 10 * Math.log10(Math.max(1e-12, mean));
+}
+
+// Non-destructive transparent voice hygiene (subsonic plosive HPF + gentle sibilance tame + crest soft-knee)
+export function conditionVoice(stereo, { hpfHz = 68, deEssDb = 2.4, softKneeDb = -4.0, ceilDb = -2.2 } = {}) {
+  const n = stereo.n;
+  if (hpfHz > 20) {
+    hp(stereo.l, hpfHz, 0.707);
+    hp(stereo.r, hpfHz, 0.707);
+  }
+  if (deEssDb > 0.05) {
+    const [b0, b1, b2, a1, a2] = biquadCoef("bp", 7600, 1.4);
+    const [m0, m1, m2, ma1, ma2] = biquadCoef("bp", 1200, 0.7);
+    const kf = 1 - Math.exp(-1 / (0.002 * SR));
+    const kr = 1 - Math.exp(-1 / (0.045 * SR));
+    const maxCut = 1 - dbToLin(-deEssDb);
+    let es = 0, em = 0;
+    for (const ch of [stereo.l, stereo.r]) {
+      let zs1 = 0, zs2 = 0, zm1 = 0, zm2 = 0;
+      for (let i = 0; i < n; i++) {
+        const v = ch[i];
+        const sib = b0 * v + zs1; zs1 = b1 * v - a1 * sib + zs2; zs2 = b2 * v - a2 * sib;
+        const mid = m0 * v + zm1; zm1 = m1 * v - ma1 * mid + zm2; zm2 = m2 * v - ma2 * mid;
+        es = Math.abs(sib) > es ? es + (Math.abs(sib) - es) * kf : es + (Math.abs(sib) - es) * kr;
+        em = Math.abs(mid) > em ? em + (Math.abs(mid) - em) * kf : em + (Math.abs(mid) - em) * kr;
+        const ratio = clamp((es / (em + 1e-5)) - 0.55, 0, 1);
+        if (ratio > 0.01) ch[i] = v - sib * maxCut * smooth01(ratio);
+      }
+    }
+  }
+  if (softKneeDb < -0.1) {
+    const knee = dbToLin(softKneeDb);
+    const ceil = dbToLin(ceilDb);
+    const span = Math.max(1e-4, ceil - knee);
+    for (const ch of [stereo.l, stereo.r]) {
+      for (let i = 0; i < n; i++) {
+        const a = Math.abs(ch[i]);
+        if (a > knee) {
+          const sign = ch[i] >= 0 ? 1 : -1;
+          ch[i] = sign * (knee + span * Math.tanh((a - knee) / span));
+        }
+      }
+    }
+  }
+  return stereo;
+}
+
 // 4x Catmull-Rom cubic true-peak envelope per sample (dBTP safe)
 export function truePeakEnvelope(x) {
   const n = x.length;

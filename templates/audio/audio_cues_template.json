@@ -7,11 +7,21 @@
   "fps": 30,
   "target_lufs": -14.5,
   "true_peak_db": -1.1,
+  "music_wav": "music.wav",
+  "music_prompt": "",
+  "music_lyrics": "[Instrumental]",
+  "voice_spec": {
+    "engine": "kokoro",
+    "voice": "am_michael",
+    "speed": 1.08,
+    "text": ""
+  },
   "acts": {
     "hook_end_s": 9.5,
     "escalation_end_s": 31.0,
     "twist_silence_start_s": 31.0,
     "twist_silence_end_s": 33.2,
+    "twist_silence_depth_db": -52.0,
     "climax_end_s": 54.0
   },
   "default_space": {
@@ -23,5 +33,6 @@
   },
   "rises": [],
   "sfx_files": {},
+  "sfx_prompts": {},
   "cues": []
 }

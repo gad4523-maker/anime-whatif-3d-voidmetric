@@ -14,8 +14,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   SR, ns, clamp, smooth01, dbToLin, linToDb, StereoBuf, mixInto,
-  biquadCoef, hp, createSpaceIR, convolveStereo, measureStandOutDb,
-  measureLUFS, measureTruePeakDb, truePeakEnvelope, readAudio48k, writeWav,
+  biquadCoef, hp, fadeEnds, createSpaceIR, convolveStereo, measureStandOutDb,
+  measureLUFS, measureActiveLUFS, conditionVoice, measureTruePeakDb, truePeakEnvelope, readAudio48k, writeWav,
 } from "./dsp_core.mjs";
 import { renderPhysicalSfx } from "./phys_sfx.mjs";
 import { renderParametricScore } from "./phys_inst.mjs";
@@ -47,19 +47,96 @@ function envelopeFollower(stereo, atkSec = 0.012, relSec = 0.16) {
   return y;
 }
 
-// Dynamic spectral voice-presence carving (ducks only 1.9-3.0 kHz clarity band when narrator speaks!)
-function carveVoicePresence(target, voiceEnv, refLin, maxCutDb = 4.5, freqHz = 2350, q = 0.65) {
-  const cutDepth = 1 - dbToLin(-maxCutDb);
-  const [b0, b1, b2, a1, a2] = biquadCoef("bp", freqHz, q);
+// Dynamic spectral voice-presence carving (dual-band: de-muds ~340 Hz warmth + opens ~2.4 kHz presence pocket)
+function carveVoicePresence(target, voiceEnv, refLin, maxCutDb = 4.5, freqHz = 2350, q = 0.65, mudCutDb = 2.8) {
+  const cutHi = 1 - dbToLin(-maxCutDb);
+  const cutLo = mudCutDb > 0.05 ? 1 - dbToLin(-mudCutDb) : 0;
+  const [bh0, bh1, bh2, ah1, ah2] = biquadCoef("bp", freqHz, q);
+  const [bl0, bl1, bl2, al1, al2] = biquadCoef("bp", 340, 0.85);
   for (const ch of [target.l, target.r]) {
-    let z1 = 0, z2 = 0;
+    let zh1 = 0, zh2 = 0, zl1 = 0, zl2 = 0;
     for (let i = 0; i < target.n; i++) {
       const v = ch[i];
-      const bpVal = b0 * v + z1;
-      z1 = b1 * v - a1 * bpVal + z2;
-      z2 = b2 * v - a2 * bpVal;
+      const hiVal = bh0 * v + zh1;
+      zh1 = bh1 * v - ah1 * hiVal + zh2;
+      zh2 = bh2 * v - ah2 * hiVal;
+      const loVal = bl0 * v + zl1;
+      zl1 = bl1 * v - al1 * loVal + zl2;
+      zl2 = bl2 * v - al2 * loVal;
       const amt = smooth01(voiceEnv[i] / Math.max(1e-6, refLin));
-      if (amt > 0.001) ch[i] = v - bpVal * cutDepth * amt;
+      if (amt > 0.001) ch[i] = v - (hiVal * cutHi + loVal * cutLo) * amt;
+    }
+  }
+}
+
+// Twist silence automation for BOTH AI music_wav & procedural scores
+function collectSilences(acts, durS) {
+  const out = [];
+  if (Array.isArray(acts?.silences)) {
+    for (const s of acts.silences) {
+      if (s && s.start_s != null && s.end_s != null && Number(s.end_s) > Number(s.start_s) + 0.04) {
+        out.push({
+          start_s: clamp(Number(s.start_s), 0, durS),
+          end_s: clamp(Number(s.end_s), 0, durS),
+          fade_out_s: Number(s.fade_out_s ?? 0.045),
+          fade_in_s: Number(s.fade_in_s ?? 0.03),
+          depth_db: Number(s.depth_db ?? acts.twist_silence_depth_db ?? -52),
+          duck_sfx_db: Number(s.duck_sfx_db ?? -18),
+        });
+      }
+    }
+  } else if (acts?.twist_silence_start_s != null && acts?.twist_silence_end_s != null) {
+    const a = Number(acts.twist_silence_start_s);
+    const b = Number(acts.twist_silence_end_s);
+    if (b > a + 0.04 && a < durS) {
+      out.push({
+        start_s: clamp(a, 0, durS),
+        end_s: clamp(b, 0, durS),
+        fade_out_s: Number(acts.twist_silence_fade_out_s ?? 0.045),
+        fade_in_s: Number(acts.twist_silence_fade_in_s ?? 0.03),
+        depth_db: Number(acts.twist_silence_depth_db ?? -52),
+        duck_sfx_db: Number(acts.twist_silence_sfx_db ?? -18),
+      });
+    }
+  }
+  return out;
+}
+
+function applyGainEnvelope(buf, iA, iB, fadeOutN, fadeInN, floorLin) {
+  const fStart = Math.max(0, iA - fadeOutN);
+  for (let i = fStart; i < iA; i++) {
+    const u = smooth01((i - fStart) / Math.max(1, iA - fStart));
+    const g = 1 - (1 - floorLin) * u;
+    buf.l[i] *= g;
+    buf.r[i] *= g;
+  }
+  for (let i = iA; i < iB; i++) {
+    buf.l[i] *= floorLin;
+    buf.r[i] *= floorLin;
+  }
+  const fEnd = Math.min(buf.n, iB + fadeInN);
+  for (let i = iB; i < fEnd; i++) {
+    const u = smooth01((i - iB) / Math.max(1, fEnd - iB));
+    const g = floorLin + (1 - floorLin) * u;
+    buf.l[i] *= g;
+    buf.r[i] *= g;
+  }
+}
+
+function applyTwistSilences(music, sfxBed, silences) {
+  if (!silences.length) return;
+  for (const s of silences) {
+    const iA = Math.max(0, Math.round(s.start_s * SR));
+    // Release right before end_s so climax hits at end_s land cleanly with full force
+    const iB = Math.min(music.n, Math.round((s.end_s - 0.012) * SR));
+    if (iB <= iA) continue;
+    const fOut = Math.max(48, Math.round(s.fade_out_s * SR));
+    const fIn = Math.max(32, Math.round(s.fade_in_s * SR));
+    const floorM = s.depth_db <= -65 ? 0 : dbToLin(s.depth_db);
+    applyGainEnvelope(music, iA, iB, fOut, fIn, floorM);
+    if (sfxBed && s.duck_sfx_db < -0.5) {
+      const floorS = dbToLin(s.duck_sfx_db);
+      applyGainEnvelope(sfxBed, iA, iB, fOut, Math.max(24, Math.round(0.015 * SR)), floorS);
     }
   }
 }
@@ -262,13 +339,43 @@ function main() {
 
   const voice = new StereoBuf(n);
   if (rawVoice) voice.addStereo(rawVoice, { at: 0, g: 1.0 });
+  const voiceUntouched = cfg.voice_untouched === true || cfg.voice_conditioning === false;
+  if (hasVoice && !voiceUntouched) {
+    const vc = typeof cfg.voice_conditioning === "object" && cfg.voice_conditioning ? cfg.voice_conditioning : {};
+    conditionVoice(voice, {
+      hpfHz: Number(vc.hpfHz ?? 68),
+      deEssDb: Number(vc.deEssDb ?? 2.4),
+      softKneeDb: Number(vc.softKneeDb ?? -4.0),
+      ceilDb: Number(vc.ceilDb ?? -2.2),
+    });
+  }
 
-  // 1. Music stem: custom WAV if supplied, otherwise clean-room physical-instrument score!
+  // 1. Music stem: custom WAV (with boundary smoothing) if supplied, else procedural physical-instrument score!
   let music = new StereoBuf(n);
+  let musicSource = "procedural_phys_inst";
   if (cfg.music_wav) {
     const mp = path.isAbsolute(cfg.music_wav) ? cfg.music_wav : path.join(HERE, cfg.music_wav);
     if (fs.existsSync(mp)) {
-      music.addStereo(readAudio48k(mp), { at: 0, g: 1.0 });
+      const rawMusic = readAudio48k(mp);
+      music.addStereo(rawMusic, { at: 0, g: 1.0 });
+      // If supplied track is slightly shorter than episode, fill remainder cleanly via crossfaded tail repeat
+      if (rawMusic.n > SR * 2 && rawMusic.n < n - SR * 0.25) {
+        const xf = Math.min(ns(0.8), Math.floor(rawMusic.n * 0.25));
+        let pos = rawMusic.n - xf;
+        while (pos < n) {
+          const sliceN = Math.min(rawMusic.n, n - pos);
+          for (let i = 0; i < sliceN; i++) {
+            const w = i < xf ? smooth01(i / xf) : 1;
+            const prevFade = i < xf && pos + i < rawMusic.n ? 1 - w : 1;
+            music.l[pos + i] = music.l[pos + i] * prevFade + rawMusic.l[i] * w;
+            music.r[pos + i] = music.r[pos + i] * prevFade + rawMusic.r[i] * w;
+          }
+          pos += rawMusic.n - xf;
+        }
+      }
+      fadeEnds(music.l, 0.012, 0.14);
+      fadeEnds(music.r, 0.012, 0.14);
+      musicSource = path.basename(mp);
     } else {
       music = renderParametricScore(cfg, durS);
     }
@@ -276,22 +383,22 @@ function main() {
     music = renderParametricScore(cfg, durS);
   }
 
-  // 1b. Pre-level music stem against narrator loudness so Bark-band stand-out measurements compare against final music level!
+  // 1b. Pre-level music stem against narrator loudness so Bark-band stand-out checks match final balance!
   const voiceLufs = hasVoice ? measureLUFS(voice) : -18.0;
+  const targetMusicOffset = Number(cfg.music_offset_db ?? -10.5);
   if (words.length) {
     const duck = buildSpeechDuckCurve(words, n);
     for (let i = 0; i < n; i++) { music.l[i] *= duck[i]; music.r[i] *= duck[i]; }
   }
   const mLufs = measureLUFS(music);
-  if (mLufs > -65) music.gain(dbToLin((voiceLufs - 10.5) - mLufs));
+  if (mLufs > -65) music.gain(dbToLin((voiceLufs + targetMusicOffset) - mLufs));
 
   // 2. Merge explicit audio_cues.json cues + auto-extracted picture events from story.ts!
   const allCues = [];
   for (const c of (cfg.cues ?? [])) allCues.push({ source: "cues_json", ...c });
   for (const ev of picEvents) {
     const t = ev.t ?? (Number(ev.f ?? 0) / fps);
-    // Avoid duplicating a manual cue within 2 frames of the same kind
-    const dup = allCues.some((c) => Math.abs((c.t ?? 0) - t) < 2.2 / fps && c.kind === ev.kind);
+    const dup = allCues.some((c) => Math.abs((c.t ?? 0) - t) < 2.2 / fps && (c.kind === ev.kind || c.file === ev.kind));
     if (!dup) {
       allCues.push({
         source: "story_event",
@@ -312,13 +419,16 @@ function main() {
   }
   allCues.sort((a, b) => (a.t ?? 0) - (b.t ?? 0));
 
-  // 3. Render SFX cues + optional parametric acoustic room IR convolution + Bark stand-out check!
-  const sfx = new StereoBuf(n);
+  // 3. Render SFX cues into lane buses (hero, hits, amb) + room IR convolution + Bark stand-out check!
+  const sfxHero = new StereoBuf(n);
+  const sfxHits = new StereoBuf(n);
+  const sfxAmb = new StereoBuf(n);
   const sfxMap = cfg.sfx_files ?? {};
   const loadedFiles = new Map();
   const irCache = new Map();
   const defaultSpace = cfg.default_space ?? null;
   const ducks = [];
+  const heroDucks = [];
   const rises = Array.isArray(cfg.rises) ? [...cfg.rises] : [];
   const cueLog = [];
 
@@ -344,8 +454,12 @@ function main() {
       if (fs.existsSync(fp)) {
         if (!loadedFiles.has(fp)) loadedFiles.set(fp, readAudio48k(fp));
         const raw = loadedFiles.get(fp);
-        const maxN = Math.min(raw.n, ns(Number(c.dur ?? 2.2)));
+        const durCap = Number(c.dur ?? Math.min(3.5, raw.n / SR));
+        const maxN = Math.min(raw.n, ns(durCap));
         sig = raw.slice(0, maxN / SR);
+        const fOut = Math.min(0.18, Math.max(0.02, (sig.n / SR) * 0.14));
+        fadeEnds(sig.l, 0.003, fOut);
+        fadeEnds(sig.r, 0.003, fOut);
       } else {
         sig = renderPhysicalSfx(fKey.includes("boom") ? "boom" : "whoosh", { dur: c.dur ?? 1.1, pan: c.pan ?? 0 }, 300 + idx);
       }
@@ -376,42 +490,69 @@ function main() {
 
     // Soft per-cue peak safety
     const pk = sig.peak() * gain;
-    if (pk > 0.95) gain *= 0.95 / pk;
+    if (pk > 0.92) gain *= 0.92 / pk;
 
-    sfx.addStereo(sig, { at: t0, g: gain });
+    const targetBus = lane === "hero" ? sfxHero : lane === "amb" ? sfxAmb : sfxHits;
+    targetBus.addStereo(sig, { at: t0, g: gain });
+
     if (c.duckDb || lane === "hero") {
       const dk = Number(c.duckDb ?? (lane === "hero" ? 4.5 : 0));
       if (dk > 0.2) ducks.push([t0, dk, dk >= 4 ? 0.24 : 0.15, 0.06]);
+    }
+    if (lane === "hero" || Number(c.duckDb ?? 0) >= 4.0) {
+      heroDucks.push([t0, 3.6, 0.16, 0.04]);
     }
     if (c.riseFrames && Number(c.riseFrames) > 0) {
       rises.push({ t: t0, rampFrames: Number(c.riseFrames), shutFrames: 2.5, holdDb: -10, shutDb: -19, liftDb: 2.5 });
     }
     cueLog.push(
-      `- \`${t0.toFixed(2).padStart(5)}s\` (f${String(Math.round(t0 * fps)).padStart(4)}) | \`${kind.padEnd(14)}\` | lane \`${lane}\` | lift \`+${liftDb.toFixed(1)} dB\` | ${c.label ?? c.source}`
+      `- \`${t0.toFixed(2).padStart(5)}s\` (f${String(Math.round(t0 * fps)).padStart(4)}) | \`${(c.file ?? kind).padEnd(18)}\` | lane \`${lane.padEnd(4)}\` | lift \`+${liftDb.toFixed(1)} dB\` | ${c.label ?? c.source}`
     );
   }
 
-  // 4. Studio Re-Recording Balance, Presence Carving, Impact Ducking & Pre-Impact Rises
-  const sLufs = measureLUFS(sfx);
-  if (sLufs > -65) sfx.gain(dbToLin((voiceLufs - 7.5) - sLufs));
+  // Hero-to-bed sidechain ducking so climax hits cut clean through ambience & layered impacts
+  if (heroDucks.length) {
+    applyImpactDucks(sfxAmb, heroDucks, 1.15, true);
+    applyImpactDucks(sfxHits, heroDucks, 0.8, false);
+  }
+  const sfx = new StereoBuf(n);
+  sfx.addStereo(sfxAmb);
+  sfx.addStereo(sfxHits);
+  sfx.addStereo(sfxHero);
+
+  // 4. Active-block SFX Leveling, Dual-Band Voice Clarity Carving, Twist Silence & Pre-Impact Rises
+  const sActLufs = measureActiveLUFS(sfx, -44);
+  if (sActLufs > -60) {
+    const sfxOffset = Number(cfg.sfx_offset_db ?? -8.0);
+    let sfxTrimDb = clamp((voiceLufs + sfxOffset) - sActLufs, -8.5, 5.0);
+    // Keep high-crest SFX transients clean relative to voice headroom before master limiter
+    const maxSfxPk = dbToLin(voiceLufs + 10.5);
+    const curPk = sfx.peak() * dbToLin(sfxTrimDb);
+    if (curPk > maxSfxPk && curPk > 1e-6) sfxTrimDb += linToDb(maxSfxPk / curPk);
+    sfx.gain(dbToLin(sfxTrimDb));
+  }
 
   if (hasVoice) {
     const vEnv = envelopeFollower(voice, 0.012, 0.16);
-    const vRef = dbToLin(voiceLufs + 3.0);
-    carveVoicePresence(music, vEnv, vRef, 4.2, 2300, 0.68);
-    carveVoicePresence(sfx, vEnv, vRef, 5.0, 2800, 0.58);
+    const vRef = dbToLin(voiceLufs + 2.5);
+    carveVoicePresence(music, vEnv, vRef, 4.5, 2350, 0.68, 3.2);
+    carveVoicePresence(sfx, vEnv, vRef, 5.2, 2750, 0.58, 2.4);
   }
   tameSustainHarsh(sfx, 4.5);
   applyImpactDucks(music, ducks, 1.0, true);
   applyPreImpactRises(music, sfx, rises, fps);
+
+  // Explicit twist silence drops enforced identically on AI `music_wav` AND procedural score!
+  const silences = collectSilences(cfg.acts ?? {}, durS);
+  applyTwistSilences(music, sfx, silences);
 
   // 5. Master Bus Sum, Subsonic HPF, Glue Compression & Iterative BS.1770-4 LUFS Mastering
   const master = new StereoBuf(n);
   master.addStereo(voice);
   master.addStereo(music);
   master.addStereo(sfx);
-  hp(master.l, 24);
-  hp(master.r, 24);
+  hp(master.l, 26);
+  hp(master.r, 26);
 
   const targetLufs = Number(cfg.target_lufs ?? -14.5);
   const ceilDb = Number(cfg.true_peak_db ?? -1.1);
@@ -431,11 +572,10 @@ function main() {
     if (cur <= -65 || Math.abs(cur - targetLufs) < 0.08) break;
     trim *= dbToLin(targetLufs - cur);
   }
-  // Final safety true-peak check
   const tpCheck = measureTruePeakDb(master);
   if (tpCheck > ceilDb) master.gain(dbToLin(ceilDb - 0.02 - tpCheck));
 
-  // Smooth 15ms tail fade-out
+  // Smooth 20ms tail fade-out
   const tailN = Math.min(n, ns(0.02));
   for (let i = 0; i < tailN; i++) {
     const g = i / tailN;
@@ -444,26 +584,34 @@ function main() {
   }
 
   writeWav(OUT_MIX, master, 24);
-  if (hasVoice) writeWav(path.join(HERE, "stem_voice.wav"), voice.clone().gain(preGain * trim), 24);
-  writeWav(path.join(HERE, "stem_music.wav"), music.clone().gain(preGain * trim), 24);
-  writeWav(path.join(HERE, "stem_sfx.wav"), sfx.clone().gain(preGain * trim), 24);
+  const stemScale = preGain * trim;
+  if (hasVoice) writeWav(path.join(HERE, "stem_voice.wav"), voice.clone().gain(stemScale), 24);
+  writeWav(path.join(HERE, "stem_music.wav"), music.clone().gain(stemScale), 24);
+  writeWav(path.join(HERE, "stem_sfx.wav"), sfx.clone().gain(stemScale), 24);
 
   const finalLufs = measureLUFS(master);
   const finalTp = measureTruePeakDb(master);
+  const finalMusicLufs = measureLUFS(music.clone().gain(stemScale));
+  const finalSfxAct = measureActiveLUFS(sfx.clone().gain(stemScale), -44);
+  const finalVoiceLufs = hasVoice ? measureLUFS(voice.clone().gain(stemScale)) : -70;
+  const silenceDesc = silences.length
+    ? silences.map((s) => `${s.start_s.toFixed(2)}s–${s.end_s.toFixed(2)}s (${s.depth_db} dB)`).join(", ")
+    : "none";
   const report = [
-    `# Voidmetric v4.1 Physical Audio Studio Report`,
+    `# Voidmetric v4.2 Physical Audio Studio Report`,
     ``,
     `- **Master Mix:** \`${finalLufs.toFixed(2)} LUFS\` | True Peak: \`${finalTp.toFixed(2)} dBTP\` | Duration: \`${durS.toFixed(3)} s\``,
     `- **Bus Glue Max GR:** \`-${glueGr.toFixed(2)} dB\` | **Limiter Max GR:** \`${limWorst.toFixed(2)} dB\``,
-    `- **Cues Placed:** \`${allCues.length}\` (auto-snapped from \`events.json\`: \`${picEvents.length}\`) | **Pre-Impact Rises:** \`${rises.length}\``,
-    `- **Voiceover Stem:** ${hasVoice ? `\`${measureLUFS(voice.clone().gain(preGain * trim)).toFixed(2)} LUFS\` (100% original untouched + 1.9-3.0 kHz clarity carve)` : "*(instrumental / SFX test render — no voice.wav)*"}`,
+    `- **Music Source:** \`${musicSource}\` (\`${finalMusicLufs.toFixed(2)} LUFS\`) | **Twist Silences:** \`${silenceDesc}\``,
+    `- **SFX Stem (Active):** \`${finalSfxAct.toFixed(2)} LUFS\` | **Cues Placed:** \`${allCues.length}\` (auto-snapped from \`events.json\`: \`${picEvents.length}\`) | **Pre-Impact Rises:** \`${rises.length}\``,
+    `- **Voiceover Stem:** ${hasVoice ? `\`${finalVoiceLufs.toFixed(2)} LUFS\` (${voiceUntouched ? "untouched" : "subsonic HPF + gentle sibilance/crest guard"} + dual-band 340Hz/2.4kHz bed carve)` : "*(instrumental / SFX test render — no voice.wav)*"}`,
     ``,
     `## Cue Sheet`,
     ...(cueLog.length ? cueLog : ["- *(no SFX cues configured yet)*"]),
     ``,
   ].join("\n");
   fs.writeFileSync(path.join(HERE, "cues_report.md"), report, "utf-8");
-  console.log(`Mastered ${OUT_MIX} | ${finalLufs.toFixed(2)} LUFS | ${finalTp.toFixed(2)} dBTP | cues=${allCues.length}`);
+  console.log(`Mastered ${OUT_MIX} | ${finalLufs.toFixed(2)} LUFS | ${finalTp.toFixed(2)} dBTP | lim=${limWorst.toFixed(2)}dB | silences=${silences.length} | cues=${allCues.length}`);
 }
 
 main();
