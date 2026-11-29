@@ -250,6 +250,8 @@ python3 scripts/remote_pc_bridge.py ping
 
 | Heavy step | Remote command (stdlib-only client) |
 |---|---|
+| List user's local `.zip` / `.glb` / `.vrm` | `python3 scripts/remote_pc_bridge.py pull-list [--query <name>]` |
+| Pull a local `.zip` / `.glb` / `.vrm` from user's PC | `python3 scripts/remote_pc_bridge.py pull --path "<PC path>" --out <local_file>` (or `--name <file>`) |
 | Narration (`Kokoro-82M` / `F5-TTS`) | `python3 scripts/remote_pc_bridge.py audio --engine kokoro --voice am_michael --text "<script>" --out projects/<slug>/voice/voice.wav` |
 | AI SFX (`MOSS-SoundEffect-v2.0`) | `python3 scripts/remote_pc_bridge.py audio --engine moss-sfx --prompt "<bespoke sfx>" --duration 3.5 --out projects/<slug>/audio/sfx/<name>.wav` |
 | BGM (`ACE-Step 1.5 Turbo`) | `python3 scripts/remote_pc_bridge.py audio --engine acestep --prompt "<bespoke score>" --duration 62 --out projects/<slug>/audio/music.wav` |

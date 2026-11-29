@@ -21,7 +21,7 @@ VOIDMETRIC_PC_TOKEN=[paste]
 
 STEP 0 — REMOTE PC BRIDGE
 Run `python3 scripts/remote_pc_bridge.py ping`.
-- If it returns my RTX 4060, use the bridge for ALL heavy work: voiceover, SFX, BGM, and the final 2K render.
+- If it returns my RTX 4060, use the bridge for pulling local PC files (`pull-list` / `pull` if I referenced a PC path instead of uploading), voiceover, SFX, BGM, and the final 2K render.
 - If it fails, say so plainly and fall back to building the `package-pc` .zip for me to render locally. Never fake a remote result. Never print or commit the token.
 
 STAGES 1-7 (follow SKILL.md; do not skip gates for the chosen MODE)

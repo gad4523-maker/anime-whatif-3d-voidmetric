@@ -179,6 +179,31 @@ def cmd_render(args: argparse.Namespace) -> int:
             raise SystemExit(f"ERROR: Remote render job {jid} failed: {st.get('stage')} | logs={st.get('logs', [])[-5:]}")
 
 
+def cmd_pull_list(args: argparse.Namespace) -> int:
+    url, tok = _env_cfg(args)
+    q = f"?q={urllib.parse.quote(args.query)}" if args.query else ""
+    res = _req_json(f"{url}/api/remote/files{q}", tok, timeout=30)
+    print(json.dumps(res, indent=2))
+    return 0
+
+
+def cmd_pull(args: argparse.Namespace) -> int:
+    url, tok = _env_cfg(args)
+    params: dict[str, str] = {}
+    if args.path:
+        params["path"] = args.path
+    if args.name:
+        params["name"] = args.name
+    if not params:
+        raise SystemExit("ERROR: Pass --path '<PC path>' or --name '<filename>'")
+    out_path = Path(args.out).resolve()
+    dl_url = f"{url}/api/remote/pull?{urllib.parse.urlencode(params)}"
+    print(f"[Remote PC] Pulling file from user's PC -> {out_path}...", flush=True)
+    _download_file(dl_url, tok, out_path)
+    print(f"[Remote PC] Downloaded {out_path} ({round(out_path.stat().st_size / 1048576, 2)} MB)", flush=True)
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Voidmetric v6.5 Remote PC Bridge Client")
     ap.add_argument("--url", help="Override VOIDMETRIC_PC_URL")
@@ -211,6 +236,16 @@ def main() -> int:
     p_ren.add_argument("--concurrency", type=int, default=4)
     p_ren.add_argument("--skip-qa", action="store_true")
     p_ren.set_defaults(func=cmd_render)
+
+    p_plist = sub.add_parser("pull-list", help="List .zip/.glb/.vrm/.fbx files available in user's allowlisted PC folders")
+    p_plist.add_argument("--query", default="", help="Optional substring filter")
+    p_plist.set_defaults(func=cmd_pull_list)
+
+    p_pull = sub.add_parser("pull", help="Pull an allowed .zip/.glb/.vrm/.fbx directly from the user's PC (no manual upload needed!)")
+    p_pull.add_argument("--path", default="", help="Exact local path on user's PC inside allowlisted folders")
+    p_pull.add_argument("--name", default="", help="Filename to search across allowlisted PC folders")
+    p_pull.add_argument("--out", required=True, help="Destination path in workspace")
+    p_pull.set_defaults(func=cmd_pull)
 
     args = ap.parse_args()
     return args.func(args)
