@@ -1,22 +1,23 @@
 // AAA 3D Anime Character Rig Core Engine (Studio Cel-Shaded 3D Pipeline)
 // Provides:
 //   1. Custom GLSL 3-Band Anime Cel Shader (`makeAnimeMat`):
-//      - Hard anime terminator with cool violet-shifted chromatic shadow (never muddy grey!)
-//      - Secondary deep AO / bounce floor fill
-//      - Anisotropic/crisp specular highlight band (skin sheen, hair halo, metallic gold!)
+//      - Hard anime terminator with cool chromatic shadow (never muddy grey!)
+//      - Warm translucent skin subsurface scatter (SSS) band along terminator (`sssStrength`, `sssColor`)
+//      - Procedural Multi-Zone 2D SDF Face Shadow Threshold Map (`buildAnimeFaceSdfTex` / `isFace: true`)
+//      - Kajiya-Kay Anisotropic "Angel Ring" hair specular highlight (`isHair: true`)
+//      - Optional view-space MatCap (`matcapMap`) & selective HDR `emissiveMap` (feeds Bloom!)
 //      - View-dependent Fresnel anime rim light (color-tintable for ANY anime power aura!)
-//      - Supports Canvas2D / high-res painted albedo + inner-line (IL) detail maps + HDR emissive boost!
-//   2. Inverted-Hull 3D Anime Ink Outline Mesh (`addInkHull`):
-//      - Smooth-normal back-face extrusion giving crisp dark-plum `#14091e` anime lineart at every 3D angle!
-//   3. Anatomical Sculpting Geometry Kit:
-//      - `loftRings`: Watertight multi-ring cross-sectional contour lofter (heads, torsos, limbs, pleated pants, boots, ears)
-//      - `sculptCurveTube`: Curved tapered 3D tube along CatmullRom spline with optional star/fluted cross-section (multi-lock hair, capes, tails!)
-//      - `buildHand3D`: Articulated 5-finger 3D hand with opposable thumb + optional claws & 9 expressive anime hand gestures!
+//      - Supports GPU skeletal skinning (`THREE.SkinnedMesh`) seamlessly alongside group rigs!
+//   2. Chromatic Inverted-Hull 3D Anime Ink Outline Mesh (`getHullMat`, `deriveInkColor`, `addPart`):
+//      - Screen-space stabilized smooth-normal back-face extrusion + Z-bias anti-artifact suppression
+//   3. Anatomical Sculpting Geometry Kit & Hand/Cloth/Hair Primitives:
+//      - `loftRings`, `sculptCurveTube`, `sculptLimbGeo`, `sculptHairRibbon`, `sculptGarmentShell`
+//      - `paintHairStrandTex`, `paintClothFoldTex`, `buildSkinnedLimb`
+//      - `buildHand3D`: 3-phalanx articulated 5-finger 3D hand + optional claws & 9 gestures!
 //   4. Studio 3D Anime Head, Archetypes, Eye-Gaze & Live Expression Engine:
-//      - `buildAnimeHead3D`: 14-ring shield-head (`shonen_male`, `female_anime`, `muscular_boss`, `chibi_kid`) + 3D nose + 3D ears + planar front UVs
-//      - `createAnimeFaceController`: 10 live expressions + deterministic eye-blink + lip-flap + live iris `setGaze(gx, gy)`!
-//   5. Hierarchical Articulated 3D Skeleton Rig (`RigJoints` + `attachBoneVisualizer`):
-//      - Real nested joint `THREE.Group` hierarchy for smooth 3D FK posing & animation + X-ray skeleton inspector!
+//      - `buildAnimeHead3D`: 14-ring shield-head + multi-facet nose + helix/concha ears + planar front UVs
+//      - `createAnimeFaceController`: 10 live expressions + deterministic blink + lip-flap + 0.1-step gaze
+//   5. Hierarchical Articulated 3D Skeleton Rig (`RigJoints` + `attachBoneVisualizer`)
 import * as THREE from "three";
 import { NOINK } from "../bridge/ink";
 
@@ -32,6 +33,18 @@ export type AnimeMatOpts = {
   map?: THREE.Texture | null;
   emissive?: THREE.ColorRepresentation;
   emissiveIntensity?: number;
+  /** Optional grayscale/RGB emissive mask texture (only bright mask pixels glow via `emissive`!) */
+  emissiveMap?: THREE.Texture | null;
+  /** Warm skin/translucent terminator scatter color (Hoyoverse style; defaults to `#f27456` on `isFace: true`) */
+  sssColor?: THREE.ColorRepresentation;
+  /** Strength of warm terminator SSS scatter band (0..1; defaults to `0.22` when `isFace: true`, else `0`) */
+  sssStrength?: number;
+  /** Width of terminator SSS band in N·L space (default `0.16`) */
+  sssWidth?: number;
+  /** Optional view-space MatCap sphere reflection texture for silk, leather, armor, or metallic cloth */
+  matcapMap?: THREE.Texture | null;
+  /** Blend strength of view-space MatCap highlight (default `0.35` when `matcapMap` is provided) */
+  matcapStrength?: number;
   metalness?: number;
   side?: THREE.Side;
   transparent?: boolean;
@@ -39,21 +52,115 @@ export type AnimeMatOpts = {
   outline?: boolean;
   outlineWidth?: number;
   outlineColor?: THREE.ColorRepresentation;
-  /** Enable clean DBFZ/Genshin flat-face cel shading + analytic 2D SDF face shadow map! */
+  /** Mix factor (0..1) harmonizing ink outline toward a darkened base albedo when `outlineColor` is omitted on `addPart` */
+  outlineColorMix?: number;
+  /** Enable clean DBFZ/Genshin flat-face cel shading + procedural 2D SDF face shadow map! */
   isFace?: boolean;
-  /** Enable analytic 2D SDF face shadow contours (default true whenever `isFace: true`) */
+  /** Enable 2D SDF face shadow contours (default true whenever `isFace: true`) */
   faceSdf?: boolean;
-  /** Optional custom 2D SDF face shadow threshold texture (overrides analytic SDF contour) */
+  /** Optional custom 2D SDF face shadow threshold texture (overrides procedural multi-zone SDF map) */
   faceSdfMap?: THREE.Texture | null;
   /** Enable Kajiya-Kay anisotropic "Angel Ring" anime hair specular highlight! */
   isHair?: boolean;
   /** Angel-Ring hair highlight color (default warm-white `#fff5ec`) */
   hairRingColor?: THREE.ColorRepresentation;
-  /** Angel-Ring hair highlight strength (default 0.42 when `isHair: true`) */
+  /** Angel-Ring hair highlight strength (default 0.44 when `isHair: true`) */
   hairRingStrength?: number;
   /** Vertical tangent shift of the Angel-Ring halo along hair locks (-0.4..0.4, default 0.08) */
   hairRingShift?: number;
 };
+
+/** Derive a rich darkened chromatic ink hex from any base surface color (never dead gray/harsh black unless requested!). */
+export function deriveInkColor(
+  baseColor: THREE.ColorRepresentation,
+  inkBase: THREE.ColorRepresentation = "#170b22",
+  mixToBase = 0.32
+): string {
+  const base = new THREE.Color(baseColor);
+  const dark = new THREE.Color(inkBase);
+  const darkened = base.clone().multiplyScalar(0.32);
+  darkened.r *= 0.88;
+  darkened.g *= 0.82;
+  darkened.b = Math.min(1, darkened.b * 1.04);
+  dark.lerp(darkened, Math.max(0, Math.min(1, mixToBase)));
+  return `#${dark.getHexString()}`;
+}
+
+let cachedDefaultFaceSdfTex: THREE.DataTexture | null = null;
+
+/**
+ * Generates a smooth Hoyoverse-grade 256x256 Multi-Zone 2D SDF Face Shadow Threshold Map calibrated 1:1
+ * to `buildAnimeHead3D` planar front-face UVs (bottom `v=0` = chin, top `v=1` = crown, `u=0` shadow side -> `u=1` lit side).
+ * Evaluated purely mathematically into a linear `RGBAFormat` DataTexture so it works in zero ms in any browser/headless context.
+ */
+export function buildAnimeFaceSdfTex(size = 256): THREE.DataTexture {
+  const data = new Uint8Array(size * size * 4);
+  const clamp01Local = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
+  const smooth = (e0: number, e1: number, x: number) => {
+    const t = clamp01Local((x - e0) / Math.max(1e-6, e1 - e0));
+    return t * t * (3 - 2 * t);
+  };
+  const g2 = (v: number, c: number, s: number) => Math.exp(-Math.pow((v - c) / s, 2));
+
+  for (let py = 0; py < size; py++) {
+    // DataTexture row 0 maps to v=0 (chin) -> row size-1 maps to v=1 (crown)
+    const v = py / (size - 1);
+    const yC = 1.0 - v; // Canvas-top-down landmark coordinate matching paintAnimeFaceTex (eye ~0.565, nose ~0.705, mouth ~0.815)
+    for (let px = 0; px < size; px++) {
+      const u = px / (size - 1); // 0 = shadow side, 0.5 = midline, 1 = lit side
+
+      // Base lateral sweep across head width with clean anime facial plane contours:
+      // 1) Convex forehead & temple curve so brow shadows arch gracefully
+      const foreheadArch = 0.085 * g2(yC, 0.34, 0.14) * (1.0 - 0.35 * g2(u, 0.5, 0.32));
+      // 2) Crisp eyebrow-ridge overhang + eye pocket openness (keeps sclera clean until dramatic side/rim lighting)
+      const eyeOpenPocket = 0.065 * g2(yC, 0.555, 0.055) * g2(u, 0.34, 0.11);
+      const browOverhang = -0.055 * g2(yC, 0.47, 0.032) * g2(u, 0.40, 0.12);
+      // 3) Signature Hoyoverse triangular cheekbone shadow wedge & malar light crest
+      const cheekShadowCut = -0.095 * g2(yC, 0.655, 0.065) * g2(u, 0.37, 0.12);
+      const malarHighlight = 0.055 * g2(yC, 0.625, 0.055) * g2(u, 0.25, 0.09);
+      // 4) Razor anime nose-bridge shadow line along shadow side of nasal dorsal ridge
+      const noseShadowWall = -0.105 * g2(yC, 0.585, 0.13) * g2(u, 0.462, 0.036);
+      const noseBridgeLit = 0.078 * g2(yC, 0.585, 0.12) * g2(u, 0.528, 0.036);
+      // 5) Sub-nasal & upper-lip / chin dramatic side-taper shadow
+      const subNasal = -0.06 * g2(yC, 0.745, 0.032) * g2(u, 0.47, 0.07);
+      const chinTaper = -0.12 * smooth(0.79, 0.98, yC) * (0.45 + 0.55 * g2(u, 0.38, 0.24));
+
+      // Gentle compressed outer silhouette drop so outer edge catches side rim shadows smoothly
+      const thresh = clamp01Local(
+        u +
+          foreheadArch +
+          eyeOpenPocket +
+          browOverhang +
+          cheekShadowCut +
+          malarHighlight +
+          noseShadowWall +
+          noseBridgeLit +
+          subNasal +
+          chinTaper
+      );
+      const byte = Math.round(thresh * 255);
+      const idx = (py * size + px) * 4;
+      data[idx] = byte;
+      data[idx + 1] = byte;
+      data[idx + 2] = byte;
+      data[idx + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function getDefaultAnimeFaceSdfTex(): THREE.DataTexture {
+  if (!cachedDefaultFaceSdfTex) {
+    cachedDefaultFaceSdfTex = buildAnimeFaceSdfTex(256);
+  }
+  return cachedDefaultFaceSdfTex;
+}
 
 // Shared studio/scene lighting direction for all 3D anime rigs (updatable per shot!)
 export const ANIME_LIGHT = {
@@ -65,6 +172,7 @@ export const ANIME_LIGHT = {
 };
 
 const ANIME_VERT = /* glsl */ `
+#include <skinning_pars_vertex>
 varying vec3 vWorldNormal;
 varying vec3 vWorldPos;
 varying vec2 vUv;
@@ -74,9 +182,16 @@ varying vec3 vObjUp;
 
 void main() {
   vUv = uv;
-  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vec3 transformed = position;
+  vec3 objectNormal = normal;
+  #ifdef USE_SKINNING
+    #include <skinbase_vertex>
+    #include <skinnormal_vertex>
+    #include <skinning_vertex>
+  #endif
+  vec4 wp = modelMatrix * vec4(transformed, 1.0);
   vWorldPos = wp.xyz;
-  vWorldNormal = normalize(mat3(modelMatrix) * normal);
+  vWorldNormal = normalize(mat3(modelMatrix) * objectNormal);
   vObjRight = normalize(mat3(modelMatrix) * vec3(1.0, 0.0, 0.0));
   vObjUp = normalize(mat3(modelMatrix) * vec3(0.0, 1.0, 0.0));
   vObjFwd = normalize(mat3(modelMatrix) * vec3(0.0, 0.0, 1.0));
@@ -95,6 +210,14 @@ uniform float uSpecStrength;
 uniform float uSpecSize;
 uniform vec3 uEmissive;
 uniform float uEmissiveIntensity;
+uniform float uHasEmissiveMap;
+uniform sampler2D uEmissiveMap;
+uniform vec3 uSssColor;
+uniform float uSssStrength;
+uniform float uSssWidth;
+uniform float uHasMatcapMap;
+uniform sampler2D uMatcapMap;
+uniform float uMatcapStrength;
 uniform float uMetalness;
 uniform float uOpacity;
 uniform float uHasMap;
@@ -121,12 +244,10 @@ varying vec3 vObjFwd;
 varying vec3 vObjRight;
 varying vec3 vObjUp;
 
-// Analytic 2D Anime Face Shadow Threshold Map (Hoyoverse / ArcSys technique):
-// Returns shadow threshold in [0..1] across planar front face UV (u = 0..1 mirrored by light side, v = 0 chin..1 crown).
+// Fallback analytic 2D Anime Face Shadow Threshold Map (Hoyoverse / ArcSys technique)
 float evalAnalyticFaceSdf(vec2 uv) {
   float x = clamp(uv.x, 0.0, 1.0);
   float y = clamp(uv.y, 0.0, 1.0);
-  // Crisp anime shadow curve: recedes around cheek/temple, bends cleanly around nose bridge, sharpens at chin!
   float cheekCurve = 0.09 * exp(-pow((y - 0.44) / 0.16, 2.0));
   float noseRidge = -0.07 * exp(-pow((y - 0.36) / 0.09, 2.0)) * exp(-pow((x - 0.5) / 0.14, 2.0));
   float browCut = 0.06 * exp(-pow((y - 0.66) / 0.10, 2.0));
@@ -147,7 +268,7 @@ void main() {
   float texLuma = dot(tex.rgb, vec3(0.299, 0.587, 0.114));
   float inkMask = uHasMap > 0.5 ? smoothstep(0.14, 0.28, texLuma) : 1.0;
 
-  // 1) Arc System Works / Hoyoverse 3-Band Cel Shading + Optional 2D SDF Face Shadow Threshold Map!
+  // 1) Arc System Works / Hoyoverse 3-Band Cel Shading + Multi-Zone 2D SDF Face Shadow Threshold Map!
   float rawNdl = dot(N, L);
   float ndl = mix(rawNdl, rawNdl * 0.78 + 0.22, uIsFace);
   float lit = smoothstep(mix(-0.04, -0.02, uIsFace), mix(0.08, 0.04, uIsFace), ndl);
@@ -164,7 +285,8 @@ void main() {
       : evalAnalyticFaceSdf(sdfUv);
     // Remap horizontal light yaw into [0..1] shadow sweep (keeps front-lit faces cleanly open, dramatic side/rim shadow!)
     float lightSweep = clamp(0.5 - 0.52 * fDotL, 0.0, 1.0);
-    float sdfLit = smoothstep(lightSweep - 0.035, lightSweep + 0.035, sdfThresh);
+    float sdfFeather = uHasFaceSdfMap > 0.5 ? 0.022 : 0.032;
+    float sdfLit = smoothstep(lightSweep - sdfFeather, lightSweep + sdfFeather, sdfThresh);
     // Keep front-facing pixels under clean SDF face shadow while back-of-head uses normal cel shading
     float frontFaceMask = smoothstep(-0.05, 0.25, dot(N, normalize(vObjFwd)));
     lit = mix(lit, sdfLit, frontFaceMask);
@@ -175,6 +297,14 @@ void main() {
   vec3 deepCol = mix(shadowCol * vec3(0.76, 0.72, 0.84), shadowCol * vec3(0.90, 0.86, 0.92), uIsFace);
   vec3 col = mix(deepCol, shadowCol, deepSh);
   col = mix(col, albedo * uKeyColor, lit);
+
+  // 1b) Warm Subsurface Scattering (SSS) Band along the Cel/SDF Terminator (Hoyoverse translucent anime skin!)
+  if (uSssStrength > 0.002) {
+    float termEdge = pow(clamp(4.0 * lit * (1.0 - lit), 0.0, 1.0), 0.72);
+    float wideTerm = smoothstep(uSssWidth, 0.0, abs(rawNdl - 0.02)) * (1.0 - uIsFace * 0.55);
+    float sssBand = max(termEdge, wideTerm * 0.65) * smoothstep(-0.35, 0.15, rawNdl + uIsFace * 0.4);
+    col += uSssColor * albedo * sssBand * uSssStrength * inkMask;
+  }
 
   // Subtle upward sky-hemisphere lift so undersides have rich anime bounce color
   float hemi = N.y * 0.5 + 0.5;
@@ -202,14 +332,25 @@ void main() {
     col += uHairRingColor * (ringPrimary + ringSecondary) * uHairRingStrength * hairGate * inkMask;
   }
 
+  // 2b) Optional View-Space MatCap Reflection (MToon formula for armor, silk, leather or metallic sheen!)
+  if (uHasMatcapMap > 0.5 && uMatcapStrength > 0.002) {
+    vec3 camUpWorld = normalize(vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]) + vec3(0.0, 1e-5, 0.0));
+    vec3 mcRight = normalize(cross(camUpWorld, V) + vec3(1e-5, 0.0, 0.0));
+    vec3 mcUp = normalize(cross(V, mcRight));
+    vec2 mcUv = vec2(dot(mcRight, N), dot(mcUp, N)) * 0.495 + 0.5;
+    vec3 mcTex = texture2D(uMatcapMap, clamp(mcUv, 0.01, 0.99)).rgb;
+    col += mcTex * (0.45 + 0.55 * albedo) * uMatcapStrength * inkMask;
+  }
+
   // 3) View-Dependent Fresnel Anime Rim Light (bright razor rim on lit/grazing silhouette edge!)
   float fresnel = pow(1.0 - max(dot(N, V), 0.0), uRimPower);
   float rimGate = smoothstep(-0.25, 0.35, ndl * 0.55 + 0.45);
   float rimStep = smoothstep(0.38, 0.62, fresnel) * uRimStrength * uRimBoost * rimGate * inkMask;
   col += (uRimColor * uRimTint) * rimStep;
 
-  // 4) HDR Emissive (feeds 6-level Mipmap Bloom!)
-  col += uEmissive * uEmissiveIntensity;
+  // 4) HDR Selective Emissive (feeds 6-level Mipmap Bloom!)
+  vec3 emMask = uHasEmissiveMap > 0.5 ? texture2D(uEmissiveMap, vUv).rgb : vec3(1.0);
+  col += uEmissive * uEmissiveIntensity * emMask;
 
   gl_FragColor = vec4(col, uOpacity * tex.a);
 }
@@ -221,8 +362,17 @@ export function makeAnimeMat(opts: AnimeMatOpts = {}): THREE.ShaderMaterial {
   const rim = new THREE.Color(opts.rimColor ?? "#e8d8ff");
   const spec = new THREE.Color(opts.specColor ?? "#ffffff");
   const emissive = new THREE.Color(opts.emissive ?? "#000000");
+  const sssCol = new THREE.Color(opts.sssColor ?? "#f27456");
 
-  return new THREE.ShaderMaterial({
+  const useFaceSdf = opts.faceSdf === false ? 0.0 : opts.isFace ? 1.0 : 0.0;
+  const resolvedFaceSdfMap =
+    opts.faceSdfMap !== undefined
+      ? opts.faceSdfMap
+      : useFaceSdf > 0.5
+        ? getDefaultAnimeFaceSdfTex()
+        : null;
+
+  const mat = new THREE.ShaderMaterial({
     vertexShader: ANIME_VERT,
     fragmentShader: ANIME_FRAG,
     side: opts.side ?? THREE.FrontSide,
@@ -239,14 +389,22 @@ export function makeAnimeMat(opts: AnimeMatOpts = {}): THREE.ShaderMaterial {
       uSpecSize: { value: opts.specSize ?? 0.94 },
       uEmissive: { value: emissive },
       uEmissiveIntensity: { value: opts.emissiveIntensity ?? 0.0 },
+      uHasEmissiveMap: { value: opts.emissiveMap ? 1.0 : 0.0 },
+      uEmissiveMap: { value: opts.emissiveMap ?? null },
+      uSssColor: { value: sssCol },
+      uSssStrength: { value: opts.sssStrength ?? (opts.isFace ? 0.22 : 0.0) },
+      uSssWidth: { value: opts.sssWidth ?? 0.16 },
+      uHasMatcapMap: { value: opts.matcapMap ? 1.0 : 0.0 },
+      uMatcapMap: { value: opts.matcapMap ?? null },
+      uMatcapStrength: { value: opts.matcapStrength ?? (opts.matcapMap ? 0.35 : 0.0) },
       uMetalness: { value: opts.metalness ?? 0.0 },
       uOpacity: { value: opts.opacity ?? 1.0 },
       uHasMap: { value: opts.map ? 1.0 : 0.0 },
       uMap: { value: opts.map ?? null },
       uIsFace: { value: opts.isFace ? 1.0 : 0.0 },
-      uFaceSdf: { value: opts.faceSdf === false ? 0.0 : opts.isFace ? 1.0 : 0.0 },
-      uHasFaceSdfMap: { value: opts.faceSdfMap ? 1.0 : 0.0 },
-      uFaceSdfMap: { value: opts.faceSdfMap ?? null },
+      uFaceSdf: { value: useFaceSdf },
+      uHasFaceSdfMap: { value: resolvedFaceSdfMap ? 1.0 : 0.0 },
+      uFaceSdfMap: { value: resolvedFaceSdfMap },
       uIsHair: { value: opts.isHair ? 1.0 : 0.0 },
       uHairRingColor: { value: new THREE.Color(opts.hairRingColor ?? "#fff6ee") },
       uHairRingStrength: { value: opts.hairRingStrength ?? (opts.isHair ? 0.44 : 0.0) },
@@ -258,19 +416,35 @@ export function makeAnimeMat(opts: AnimeMatOpts = {}): THREE.ShaderMaterial {
       uRimBoost: ANIME_LIGHT.uRimBoost,
     },
   });
+
+  if (opts.outlineColor != null) {
+    mat.userData.outlineColor = `#${new THREE.Color(opts.outlineColor).getHexString()}`;
+  } else if ((opts.outlineColorMix ?? 0) > 0) {
+    mat.userData.outlineColor = deriveInkColor(base, "#170b22", opts.outlineColorMix);
+  }
+  return mat;
 }
 
-// Inverted-Hull BackSide Anime Ink Outline Shader (extrudes along averaged smooth vertex normals!)
+// Inverted-Hull BackSide Anime Ink Outline Shader (screen-space stabilized + GPU skinning aware + anti-z-fighting bias!)
 const HULL_VERT = /* glsl */ `
+#include <skinning_pars_vertex>
 uniform float uOutlineWidth;
 void main() {
-  vec4 wp = modelMatrix * vec4(position, 1.0);
-  vec3 wn = normalize(mat3(modelMatrix) * normal);
-  // Subtle distance scaling so outlines stay crisp in close-ups AND readable at full-body scale
+  vec3 transformed = position;
+  vec3 objectNormal = normal;
+  #ifdef USE_SKINNING
+    #include <skinbase_vertex>
+    #include <skinnormal_vertex>
+    #include <skinning_vertex>
+  #endif
+  vec4 wp = modelMatrix * vec4(transformed, 1.0);
+  vec3 wn = normalize(mat3(modelMatrix) * objectNormal);
+  // Screen-space distance clamping so outlines stay hair-thin in face close-ups AND readable in wide shots
   float dist = length(cameraPosition - wp.xyz);
-  float w = uOutlineWidth * clamp(dist * 0.28, 0.55, 2.2);
+  float w = uOutlineWidth * clamp(dist * 0.28, 0.46, 2.05);
   wp.xyz += wn * w;
   gl_Position = projectionMatrix * viewMatrix * wp;
+  gl_Position.z += 1.5e-5 * gl_Position.w;
 }
 `;
 
@@ -346,7 +520,7 @@ export function addPart(
     pos?: [number, number, number];
     rot?: [number, number, number];
     scale?: [number, number, number];
-    outline?: number; // 0 = no hull outline, default 0.0048
+    outline?: number; // 0 = no hull outline, default 0.0046
     outlineColor?: string;
     noInkPass?: boolean; // default true (character uses inverted-hull outlines cleanly without double-inking)
     castShadow?: boolean;
@@ -366,8 +540,9 @@ export function addPart(
 
   const ow = opts.outline ?? 0.0046;
   if (ow > 0) {
+    const resolvedInk = opts.outlineColor ?? (mat.userData?.outlineColor as string | undefined) ?? "#13091d";
     const hullGeo = buildSmoothOutlineGeo(geo);
-    const hull = new THREE.Mesh(hullGeo, getHullMat(ow, opts.outlineColor ?? "#13091d"));
+    const hull = new THREE.Mesh(hullGeo, getHullMat(ow, resolvedInk));
     hull.name = (opts.name ?? "part") + "_ink";
     hull.layers.set(NOINK);
     hull.castShadow = false;
@@ -491,7 +666,7 @@ export function loftRings(
  * fluted swirl hairstyles, S-curving tails, capes, and sculpted draped sashes!
  */
 export function sculptCurveTube(
-  points: [number, number, number][],
+  points: (THREE.Vector3 | [number, number, number])[],
   radiusFn: (t: number) => [number, number], // [rx, ry] elliptical radius along length t in [0..1]
   opts: {
     tubularSegs?: number;
@@ -503,7 +678,7 @@ export function sculptCurveTube(
     capEnd?: boolean;
   } = {}
 ): THREE.BufferGeometry {
-  const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p)));
+  const curve = new THREE.CatmullRomCurve3(points.map((p) => (Array.isArray(p) ? new THREE.Vector3(...p) : p.clone())));
   const tSegs = opts.tubularSegs ?? 24;
   const rSegs = opts.radialSegs ?? 14;
   const flutes = opts.flutes ?? 0;
@@ -611,8 +786,664 @@ export function sculptLimbGeo(
   return loftRings(rings, 22);
 }
 
+/** Deterministic [0..1) hash for procedural fabric grains & combed hair strands (zero Math.random flicker!). */
+export function hash01(seed: number, index: number): number {
+  const s = Math.sin(seed * 127.1 + index * 311.7) * 43758.5453123;
+  return s - Math.floor(s);
+}
+
+/**
+ * Parallel-transport (Rotation Minimizing Frame) sweep frames along any spline so hair ribbons
+ * and garment tails NEVER flip 180 deg at vertical inflection points!
+ */
+function computeParallelFrames(
+  curve: THREE.CatmullRomCurve3,
+  tSegs: number,
+  refUp: THREE.Vector3 = new THREE.Vector3(0, 0, 1)
+): { pts: THREE.Vector3[]; tangents: THREE.Vector3[]; side: THREE.Vector3[]; normal: THREE.Vector3[] } {
+  const pts = curve.getPoints(tSegs);
+  const tangents: THREE.Vector3[] = [];
+  const side: THREE.Vector3[] = [];
+  const normal: THREE.Vector3[] = [];
+
+  for (let i = 0; i <= tSegs; i++) {
+    tangents.push(curve.getTangent(i / tSegs).normalize());
+  }
+
+  // Initial orthogonal frame at root using refUp (or fallback axis if parallel to initial tangent)
+  const T0 = tangents[0];
+  let N0 = refUp.clone();
+  if (Math.abs(T0.dot(N0)) > 0.92) N0.set(1, 0, 0);
+  const S0 = new THREE.Vector3().crossVectors(N0, T0).normalize();
+  N0 = new THREE.Vector3().crossVectors(T0, S0).normalize();
+  side.push(S0);
+  normal.push(N0);
+
+  const q = new THREE.Quaternion();
+  for (let i = 1; i <= tSegs; i++) {
+    q.setFromUnitVectors(tangents[i - 1], tangents[i]);
+    const si = side[i - 1].clone().applyQuaternion(q).normalize();
+    const ni = new THREE.Vector3().crossVectors(tangents[i], si).normalize();
+    si.crossVectors(ni, tangents[i]).normalize();
+    side.push(si);
+    normal.push(ni);
+  }
+  return { pts, tangents, side, normal };
+}
+
+/**
+ * Japanese Anime Beveled Crescent/Diamond Hair Ribbon Builder (zero Frenet twist!).
+ * Produces crisp outer blade ink edges + central front crest (`ridge`) + optional swallowtail `forkAt` tip split.
+ * UVs: `v = 0` root -> `v = 1` tip, `u = 0..1` around perimeter (pairs 1:1 with `paintHairStrandTex` & `isHair: true`).
+ */
+export function sculptHairRibbon(
+  rawPoints: (THREE.Vector3 | [number, number, number])[],
+  widthFn: (t: number) => number,
+  opts: {
+    curveSegs?: number;
+    thickRatio?: number; // front-to-back depth relative to width (default 0.28)
+    ridgeCrest?: number; // central crest sharpness (default 0.35)
+    twistEnd?: number; // optional subtle spiral roll along tip in radians
+    forkAt?: number; // optional split point in [0.55..0.9] creating twin swallowed tips
+    forkSpread?: number; // tip separation distance in meters (default 0.022)
+    refNormal?: THREE.Vector3; // surface outward direction at hair root (default +Z/+radial)
+  } = {}
+): THREE.BufferGeometry {
+  const points = rawPoints.map((p) => (Array.isArray(p) ? new THREE.Vector3(...p) : p.clone()));
+  const tSegs = Math.max(6, opts.curveSegs ?? 14);
+  const thickRatio = opts.thickRatio ?? 0.28;
+  const ridgeCrest = opts.ridgeCrest ?? 0.35;
+  const twistEnd = opts.twistEnd ?? 0;
+
+  // Cross-section perimeter (8 crisp vertices forming cambered diamond/crescent sheet, closed modulo 8)
+  const profile: Array<[number, number]> = [
+    [-1.0, 0.0],                       // 0: left razor blade edge
+    [-0.5, 0.68],                      // 1: left front bevel
+    [0.0, 1.0 + ridgeCrest],           // 2: front central ridge (catches Angel Ring!)
+    [0.5, 0.68],                       // 3: right front bevel
+    [1.0, 0.0],                        // 4: right razor blade edge
+    [0.5, -0.34],                      // 5: right inner concave bevel
+    [0.0, -0.44],                      // 6: back core
+    [-0.5, -0.34],                     // 7: left inner concave bevel
+  ];
+  const rSegs = profile.length;
+  const cols = rSegs + 1;
+
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  const appendBranch = (
+    branchPts: THREE.Vector3[],
+    bSegs: number,
+    bWidth: (bt: number) => number,
+    tStart: number,
+    tEnd: number
+  ) => {
+    const curve = new THREE.CatmullRomCurve3(branchPts);
+    const refUp =
+      opts.refNormal?.clone() ??
+      new THREE.Vector3(branchPts[0].x, 0.15, branchPts[0].z).normalize();
+    if (refUp.lengthSq() < 1e-4) refUp.set(0, 0, 1);
+    const frames = computeParallelFrames(curve, bSegs, refUp);
+    const baseVertOffset = positions.length / 3;
+    const p = new THREE.Vector3();
+
+    for (let i = 0; i <= bSegs; i++) {
+      const bt = i / bSegs;
+      const gt = tStart + (tEnd - tStart) * bt;
+      const w = Math.max(0.0004, bWidth(bt));
+      const d = w * thickRatio;
+      const ang = twistEnd * gt;
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      const S0 = frames.side[i];
+      const N0 = frames.normal[i];
+      const P = frames.pts[i];
+
+      for (let j = 0; j <= rSegs; j++) {
+        const [px, py] = profile[j % rSegs];
+        const rx = px * w;
+        const ry = py * d;
+        const sx = rx * ca - ry * sa;
+        const ny = rx * sa + ry * ca;
+        p.copy(P).addScaledVector(S0, sx).addScaledVector(N0, ny);
+        positions.push(p.x, p.y, p.z);
+        uvs.push(j / rSegs, gt);
+      }
+    }
+
+    for (let i = 0; i < bSegs; i++) {
+      for (let j = 0; j < rSegs; j++) {
+        const a = baseVertOffset + i * cols + j;
+        const b = a + 1;
+        const c = baseVertOffset + (i + 1) * cols + j;
+        const d = c + 1;
+        indices.push(a, c, b);
+        indices.push(b, c, d);
+      }
+    }
+
+    // Cap root cleanly
+    const rootCenter = positions.length / 3;
+    positions.push(frames.pts[0].x, frames.pts[0].y, frames.pts[0].z);
+    uvs.push(0.5, tStart);
+    for (let j = 0; j < rSegs; j++) indices.push(rootCenter, baseVertOffset + j, baseVertOffset + j + 1);
+
+    // Taper/cap tip cleanly
+    const tipCenter = positions.length / 3;
+    const last = frames.pts[bSegs];
+    positions.push(last.x, last.y, last.z);
+    uvs.push(0.5, tEnd);
+    const tipBase = baseVertOffset + bSegs * cols;
+    for (let j = 0; j < rSegs; j++) indices.push(tipCenter, tipBase + j + 1, tipBase + j);
+  };
+
+  if (opts.forkAt && opts.forkAt > 0.45 && opts.forkAt < 0.92 && points.length >= 3) {
+    const forkT = opts.forkAt;
+    const spread = opts.forkSpread ?? 0.024;
+    const fullCurve = new THREE.CatmullRomCurve3(points);
+    const mainSegs = Math.max(4, Math.round(tSegs * forkT));
+    const trunkPts: THREE.Vector3[] = [];
+    for (let i = 0; i <= Math.max(3, mainSegs); i++) {
+      trunkPts.push(fullCurve.getPoint((i / Math.max(3, mainSegs)) * forkT));
+    }
+    appendBranch(trunkPts, mainSegs, (bt) => widthFn(bt * forkT), 0, forkT);
+
+    // Twin left/right split lock tips diverging smoothly from forkT -> 1.0
+    const forkPos = fullCurve.getPoint(forkT);
+    const forkTan = fullCurve.getTangent(forkT).normalize();
+    const refUp =
+      opts.refNormal?.clone() ??
+      new THREE.Vector3(forkPos.x, 0.15, forkPos.z).normalize();
+    const forkSide = new THREE.Vector3().crossVectors(refUp, forkTan).normalize();
+    const branchSegs = Math.max(4, tSegs - mainSegs);
+    const rootW = widthFn(forkT) * 0.56;
+
+    for (const sgn of [-1, 1] as const) {
+      const bPts: THREE.Vector3[] = [];
+      for (let i = 0; i <= 4; i++) {
+        const lt = i / 4;
+        const gt = forkT + (1 - forkT) * lt;
+        const pt = fullCurve.getPoint(gt);
+        const lat = (sgn * spread * Math.sin(lt * Math.PI * 0.65) + sgn * 0.25 * rootW * (1 - lt));
+        pt.addScaledVector(forkSide, lat);
+        bPts.push(pt);
+      }
+      appendBranch(bPts, branchSegs, (lt) => rootW * Math.max(0.02, 1 - Math.pow(lt, 1.35)), forkT, 1.0);
+    }
+  } else {
+    appendBranch(points, tSegs, widthFn, 0, 1);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+export type GarmentRowSpec = {
+  y: number;
+  rx: number;
+  rz: number;
+  xOff?: number;
+  zOff?: number;
+  /** Sinusoidal drapery fold radial modulation amplitude (0..0.25, e.g., 0.08 for pleated skirt or flowing coat hem!) */
+  foldAmp?: number;
+  /** Number of pleats/folds around full circle (e.g., 8..22) */
+  foldFreq?: number;
+  foldPhase?: number;
+  /** Asymmetric wavy hemline height offset around angle */
+  hemWave?: number;
+};
+
+/**
+ * Watertight Thickened Garment Shell Builder for Open Coats, Haori, Jackets, Cloaks & Pleated Skirts!
+ * Supports clean front gaps (`openFrontAngle > 0` around `+Z`) AND real wall `thickness` (outer face + inner lining + stitched lapels/hems)
+ * so clothes NEVER render as paper-thin single planes at oblique camera angles!
+ */
+export function sculptGarmentShell(
+  rows: GarmentRowSpec[],
+  opts: {
+    rSegs?: number;
+    /** Front opening angular gap centered at `+Z` (`0` = closed tunic/skirt; e.g. `0.55`..`0.95` rad = open coat/haori!) */
+    openFrontAngle?: number;
+    /** Real cloth thickness in meters (default `0.0055`; creates outer shell + dark interior lining + stitched hem!) */
+    thickness?: number;
+    /** Optional bottom front chamfer opening widening toward hem */
+    hemOpenExtra?: number;
+  } = {}
+): THREE.BufferGeometry {
+  const nRows = rows.length;
+  const rSegs = Math.max(12, opts.rSegs ?? 38);
+  const cols = rSegs + 1;
+  const baseOpen = Math.max(0, Math.min(Math.PI * 1.4, opts.openFrontAngle ?? 0));
+  const hemExtra = opts.hemOpenExtra ?? baseOpen * 0.28;
+  const thick = Math.max(0, opts.thickness ?? 0.0055);
+  const yMin = rows[0].y;
+  const yMax = rows[nRows - 1].y;
+  const ySpan = Math.max(1e-5, yMax - yMin);
+
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  const sampleShell = (inset: number, flipWinding: boolean) => {
+    const startVert = positions.length / 3;
+    for (let r = 0; r < nRows; r++) {
+      const R = rows[r];
+      const v = (R.y - yMin) / ySpan; // 0 = bottom hem, 1 = top collar/waist
+      const openNow = baseOpen > 0 ? baseOpen + hemExtra * (1 - v) : 0;
+      const thStart = Math.PI * 0.5 + openNow * 0.5;
+      const thSpan = Math.PI * 2 - openNow;
+      const foldAmp = R.foldAmp ?? 0;
+      const foldFreq = R.foldFreq ?? 10;
+      const foldPhase = R.foldPhase ?? 0;
+      const hemWave = R.hemWave ?? 0;
+
+      for (let s = 0; s <= rSegs; s++) {
+        const u = s / rSegs;
+        const th = thStart + u * thSpan;
+        // Fade pleats smoothly at lapel borders when coat is open
+        const edgeFade = openNow > 0 ? Math.sin(u * Math.PI) : 1.0;
+        const fold = 1.0 + foldAmp * edgeFade * Math.cos(th * foldFreq + foldPhase);
+        const rx = Math.max(0.005, (R.rx - inset) * fold);
+        const rz = Math.max(0.005, (R.rz - inset) * fold);
+        const x = (R.xOff ?? 0) + Math.cos(th) * rx;
+        const z = (R.zOff ?? 0) + Math.sin(th) * rz;
+        const y = R.y + hemWave * Math.sin(th * Math.max(2, foldFreq * 0.5));
+        positions.push(x, y, z);
+        uvs.push(openNow > 0 ? u : (u + 0.5) % 1, v);
+      }
+    }
+
+    for (let r = 0; r < nRows - 1; r++) {
+      for (let s = 0; s < rSegs; s++) {
+        const a = startVert + r * cols + s;
+        const b = a + 1;
+        const c = startVert + (r + 1) * cols + s;
+        const d = c + 1;
+        if (flipWinding) {
+          indices.push(a, b, c);
+          indices.push(b, d, c);
+        } else {
+          indices.push(a, c, b);
+          indices.push(b, c, d);
+        }
+      }
+    }
+    return startVert;
+  };
+
+  const outerStart = sampleShell(0, false);
+
+  if (thick > 0.0005) {
+    const innerStart = sampleShell(thick, true);
+    // Stitch bottom hem (r = 0, outward normal faces -Y)
+    for (let s = 0; s < rSegs; s++) {
+      const o0 = outerStart + s;
+      const o1 = o0 + 1;
+      const i0 = innerStart + s;
+      const i1 = i0 + 1;
+      indices.push(o0, o1, i0);
+      indices.push(o1, i1, i0);
+    }
+    // Stitch top collar/waist border (r = nRows - 1, outward normal faces +Y)
+    const topOff = (nRows - 1) * cols;
+    for (let s = 0; s < rSegs; s++) {
+      const o0 = outerStart + topOff + s;
+      const o1 = o0 + 1;
+      const i0 = innerStart + topOff + s;
+      const i1 = i0 + 1;
+      indices.push(o0, i0, o1);
+      indices.push(o1, i0, i1);
+    }
+    // Stitch left/right vertical lapels when openFrontAngle > 0 (outward faces into front opening gap!)
+    if (baseOpen > 0) {
+      for (let r = 0; r < nRows - 1; r++) {
+        // s = 0 lapel
+        const oa = outerStart + r * cols;
+        const ob = outerStart + (r + 1) * cols;
+        const ia = innerStart + r * cols;
+        const ib = innerStart + (r + 1) * cols;
+        indices.push(oa, ia, ob);
+        indices.push(ob, ia, ib);
+        // s = rSegs lapel
+        const oa2 = outerStart + r * cols + rSegs;
+        const ob2 = outerStart + (r + 1) * cols + rSegs;
+        const ia2 = innerStart + r * cols + rSegs;
+        const ib2 = innerStart + (r + 1) * cols + rSegs;
+        indices.push(oa2, ob2, ia2);
+        indices.push(ob2, ib2, ia2);
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Deterministic anime hair lock texture (`512x512`) calibrated to `sculptHairRibbon` & `sculptCurveTube` (`v=0` root -> `v=1` tip).
+ * Adds combed dark/light cel strand striations, root shadow depth & optional ombré dyed tips (zero noisy shimmer!).
+ */
+export function paintHairStrandTex(
+  opts: {
+    baseColor?: string;
+    rootShadowColor?: string;
+    tipColor?: string;
+    highlightColor?: string;
+    strandCount?: number;
+    seed?: number;
+  } = {}
+): THREE.CanvasTexture {
+  const base = opts.baseColor ?? "#1f2438";
+  const rootShade = opts.rootShadowColor ?? "#111322";
+  const tipCol = opts.tipColor ?? base;
+  const hiCol = opts.highlightColor ?? "#4b557c";
+  const strands = opts.strandCount ?? 46;
+  const seed = opts.seed ?? 42;
+
+  return makeCanvasTex(512, 512, (ctx, w, h) => {
+    // FlipY = true: bottom of canvas (y = h) maps to v = 0 (hair ROOT), top of canvas (y = 0) maps to v = 1 (TIP)!
+    // Smooth gradual root-to-tip transition so crown dome & locks never show a hard stripe across the forehead!
+    const bg = ctx.createLinearGradient(0, h, 0, 0);
+    bg.addColorStop(0.0, base);
+    bg.addColorStop(0.35, base);
+    bg.addColorStop(0.82, base);
+    bg.addColorStop(1.0, tipCol);
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle soft root occlusion near scalp origin (gentle alpha so spherical caps don't band!)
+    const rootTint = ctx.createLinearGradient(0, h, 0, h * 0.55);
+    rootTint.addColorStop(0.0, rootShade);
+    rootTint.addColorStop(1.0, "rgba(0,0,0,0)");
+    ctx.globalAlpha = 0.22;
+    ctx.fillStyle = rootTint;
+    ctx.fillRect(0, h * 0.55, w, h * 0.45);
+
+    // Deterministic clean vertical combed strand striations
+    for (let i = 0; i < strands; i++) {
+      const x = (i / strands) * w + (hash01(seed, i * 3 + 1) - 0.5) * (w / strands) * 0.65;
+      const isHighlight = hash01(seed, i * 3 + 2) > 0.62;
+      const lw = 1.6 + hash01(seed, i * 3 + 3) * 3.8;
+      ctx.strokeStyle = isHighlight ? hiCol : rootShade;
+      ctx.globalAlpha = isHighlight ? 0.24 : 0.28;
+      ctx.lineWidth = lw;
+      ctx.beginPath();
+      ctx.moveTo(x, h);
+      ctx.bezierCurveTo(
+        x + (hash01(seed, i * 5 + 4) - 0.5) * 6,
+        h * 0.66,
+        x + (hash01(seed, i * 5 + 5) - 0.5) * 6,
+        h * 0.33,
+        x,
+        0
+      );
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1.0;
+
+    // Subtle crisp anime shine chevron band across mid-lock
+    const band = ctx.createLinearGradient(0, h * 0.60, 0, h * 0.42);
+    band.addColorStop(0.0, "rgba(255,255,255,0.0)");
+    band.addColorStop(0.5, "rgba(255,255,255,0.12)");
+    band.addColorStop(1.0, "rgba(255,255,255,0.0)");
+    ctx.fillStyle = band;
+    ctx.fillRect(0, h * 0.42, w, h * 0.18);
+  });
+}
+
+/**
+ * Deterministic anime cloth & garment fold texture (`512x512`) calibrated to `loftRings` / `sculptGarmentShell`.
+ * Paints crisp cel fold lines, lapel/hem stitching, subtle fabric depth & optional pleat shading!
+ */
+export function paintClothFoldTex(
+  opts: {
+    baseColor?: string;
+    foldColor?: string;
+    seamColor?: string;
+    trimColor?: string;
+    pleats?: number;
+    buttons?: number;
+    pocketFlaps?: boolean;
+    seed?: number;
+    customDraw?: (ctx: CanvasRenderingContext2D, w: number, h: number) => void;
+  } = {}
+): THREE.CanvasTexture {
+  const base = opts.baseColor ?? "#26314c";
+  const foldCol = opts.foldColor ?? "#141a2b";
+  const seamCol = opts.seamColor ?? "#0d111e";
+  const trimCol = opts.trimColor;
+  const pleats = opts.pleats ?? 0;
+  const buttons = opts.buttons ?? 0;
+  const seed = opts.seed ?? 108;
+
+  return makeCanvasTex(512, 512, (ctx, w, h) => {
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle top/bottom ambient garment gradient (darker at waist/hem folds)
+    const vg = ctx.createLinearGradient(0, 0, 0, h);
+    vg.addColorStop(0.0, "rgba(255,255,255,0.05)");
+    vg.addColorStop(0.55, "rgba(0,0,0,0.0)");
+    vg.addColorStop(1.0, "rgba(10,8,20,0.20)");
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, w, h);
+
+    // Optional skirt/coat vertical pleat shadow stripes
+    if (pleats > 0) {
+      for (let i = 0; i < pleats; i++) {
+        const px = ((i + 0.5) / pleats) * w;
+        const pw = (w / pleats) * 0.36;
+        const pg = ctx.createLinearGradient(px - pw, 0, px + pw, 0);
+        pg.addColorStop(0.0, "rgba(0,0,0,0)");
+        pg.addColorStop(0.45, foldCol);
+        pg.addColorStop(0.52, seamCol);
+        pg.addColorStop(0.60, "rgba(0,0,0,0)");
+        ctx.globalAlpha = 0.55;
+        ctx.fillStyle = pg;
+        ctx.fillRect(px - pw, h * 0.08, pw * 2, h * 0.92);
+      }
+      ctx.globalAlpha = 1.0;
+    }
+
+    // Symmetric waist/hip tension fold creases (stay clear of dead-center shirt placket & buttons!)
+    ctx.strokeStyle = seamCol;
+    ctx.lineCap = "round";
+    for (let i = 0; i < 6; i++) {
+      const sideSign = i % 2 === 0 ? -1 : 1;
+      const fx = w * (0.5 + sideSign * (0.14 + hash01(seed, i * 4 + 1) * 0.16));
+      const fy = h * (0.44 + hash01(seed, i * 4 + 2) * 0.34);
+      const flen = 24 + hash01(seed, i * 4 + 3) * 32;
+      const tilt = sideSign * (8 + hash01(seed, i * 4 + 4) * 14);
+      ctx.globalAlpha = 0.28;
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(fx, fy);
+      ctx.quadraticCurveTo(fx + tilt * 0.45, fy + flen * 0.55, fx + tilt, fy + flen);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1.0;
+
+    // Optional front hem trim strip & panel seam lines
+    if (trimCol) {
+      ctx.fillStyle = trimCol;
+      ctx.fillRect(0, h - 18, w, 14);
+      ctx.strokeStyle = seamCol;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(0, h - 18);
+      ctx.lineTo(w, h - 18);
+      ctx.stroke();
+    }
+
+    // Subtle princess-seam inner ink accents framing chest/torso front (`u=0.5`)
+    ctx.strokeStyle = seamCol;
+    ctx.globalAlpha = 0.36;
+    ctx.lineWidth = 2.2;
+    for (const sgn of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(w * (0.5 + sgn * 0.11), h * 0.08);
+      ctx.quadraticCurveTo(w * (0.5 + sgn * 0.085), h * 0.48, w * (0.5 + sgn * 0.095), h * 0.92);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1.0;
+
+    // Optional pocket flaps
+    if (opts.pocketFlaps) {
+      ctx.fillStyle = foldCol;
+      ctx.strokeStyle = seamCol;
+      ctx.lineWidth = 2.6;
+      for (const sgn of [-1, 1]) {
+        const px = w * (0.5 + sgn * 0.22) - 20;
+        const py = h * 0.72;
+        ctx.fillRect(px, py, 40, 12);
+        ctx.strokeRect(px, py, 40, 12);
+      }
+    }
+
+    // Optional crisp front buttons (aspect-compensated for cylindrical torso wrap + placket line!)
+    if (buttons > 0) {
+      ctx.strokeStyle = seamCol;
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(w * 0.5, h * 0.12);
+      ctx.lineTo(w * 0.5, h * 0.90);
+      ctx.stroke();
+      ctx.globalAlpha = 1.0;
+
+      for (let b = 0; b < buttons; b++) {
+        const by = h * (0.28 + (b / Math.max(1, buttons)) * 0.46);
+        ctx.fillStyle = foldCol;
+        ctx.beginPath();
+        ctx.ellipse(w * 0.5, by, 3.4, 5.4, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = seamCol;
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+      }
+    }
+
+    if (opts.customDraw) opts.customDraw(ctx, w, h);
+  });
+}
+
+/**
+ * GPU-Skinned Dual/Multi-Bone Seamless Limb Builder (`THREE.SkinnedMesh` + synchronized `NOINK` inverted hull)!
+ * Eliminates bare shoulder/elbow/knee spheres on sleeveless limbs by binding one continuous sculpted tube
+ * across an array of hierarchical joint `THREE.Group`s (`[shoulder, elbow, wrist]` or `[thigh, knee, ankle]`)!
+ */
+export function buildSkinnedLimb(
+  jointsChain: THREE.Group[],
+  segmentLengths: number[],
+  radiusAt: (t: number) => [number, number], // [rx, rz] for t in [0..1] from root -> distal tip
+  mat: THREE.Material,
+  opts: {
+    steps?: number;
+    rSegs?: number;
+    outline?: number;
+    outlineColor?: string;
+    name?: string;
+  } = {}
+): { mesh: THREE.SkinnedMesh; hull?: THREE.SkinnedMesh; skeleton: THREE.Skeleton; bones: THREE.Bone[] } {
+  const nBones = jointsChain.length;
+  const steps = Math.max(12, opts.steps ?? 22);
+  const rSegs = Math.max(12, opts.rSegs ?? 20);
+  const totalLen = segmentLengths.reduce((acc, L) => acc + L, 0);
+
+  // Compute normalized joint boundary t-positions along [0..1]
+  const boneTs: number[] = [0];
+  let accum = 0;
+  for (let i = 0; i < segmentLengths.length; i++) {
+    accum += segmentLengths[i];
+    boneTs.push(accum / Math.max(1e-5, totalLen));
+  }
+
+  // Sculpt single continuous mesh downward along -Y from jointsChain[0]
+  const rings: RingSpec[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const [rx, rz] = radiusAt(t);
+    rings.push({ y: -t * totalLen, rx, rz });
+  }
+  const geo = loftRings(rings, rSegs);
+  const posAttr = geo.attributes.position as THREE.BufferAttribute;
+  const vCount = posAttr.count;
+  const skinIndices = new Uint16Array(vCount * 4);
+  const skinWeights = new Float32Array(vCount * 4);
+
+  // Assign smooth Falloff Gaussian-blend skin weights across the nearest two bones
+  for (let i = 0; i < vCount; i++) {
+    const t = Math.max(0, Math.min(1, -posAttr.getY(i) / Math.max(1e-5, totalLen)));
+    let bA = 0;
+    for (let k = 0; k < boneTs.length - 1; k++) {
+      if (t >= boneTs[k]) bA = k;
+    }
+    bA = Math.min(nBones - 1, bA);
+    const bB = Math.min(nBones - 1, bA + 1);
+    const span = Math.max(1e-4, (boneTs[bB] ?? 1) - (boneTs[bA] ?? 0));
+    const localT = (t - (boneTs[bA] ?? 0)) / span;
+    // Smoothstep concentration around intermediate joint band [0.65..1.0 -> 0..0.35 next segment]
+    const wNext = bA === bB ? 0 : smStep(0.68, 1.0, localT) * 0.5;
+    skinIndices[i * 4] = bA;
+    skinIndices[i * 4 + 1] = bB;
+    skinWeights[i * 4] = 1.0 - wNext;
+    skinWeights[i * 4 + 1] = wNext;
+  }
+  geo.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(skinIndices, 4));
+  geo.setAttribute("skinWeight", new THREE.Float32BufferAttribute(skinWeights, 4));
+
+  // Create hierarchical bones attached cleanly inside existing joint Groups
+  const rootGroup = jointsChain[0];
+  const bones: THREE.Bone[] = [];
+  for (let i = 0; i < nBones; i++) {
+    const bone = new THREE.Bone();
+    bone.name = `${opts.name ?? "skinned"}_bone_${i}`;
+    jointsChain[i].add(bone);
+    bones.push(bone);
+  }
+  rootGroup.updateMatrixWorld(true);
+  for (const b of bones) b.updateMatrixWorld(true);
+
+  const skeleton = new THREE.Skeleton(bones);
+  const mesh = new THREE.SkinnedMesh(geo, mat);
+  mesh.name = opts.name ?? "skinned_limb";
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  mesh.layers.set(NOINK);
+  rootGroup.add(mesh);
+  mesh.bind(skeleton);
+
+  let hull: THREE.SkinnedMesh | undefined;
+  const ow = opts.outline ?? 0.0044;
+  if (ow > 0) {
+    const ink = opts.outlineColor ?? (mat.userData?.outlineColor as string | undefined) ?? "#13091d";
+    const hullGeo = buildSmoothOutlineGeo(geo);
+    hull = new THREE.SkinnedMesh(hullGeo, getHullMat(ow, ink));
+    hull.name = (opts.name ?? "skinned_limb") + "_ink";
+    hull.layers.set(NOINK);
+    hull.castShadow = false;
+    hull.receiveShadow = false;
+    hull.frustumCulled = false;
+    rootGroup.add(hull);
+    hull.bind(skeleton, mesh.bindMatrix);
+  }
+
+  return { mesh, hull, skeleton, bones };
+}
+
 // =========================================================================
-// ARTICULATED 5-FINGER 3D ANIME HAND (+ OPTIONAL CLAWS & 9 GESTURES!)
+// ARTICULATED 5-FINGER 3-PHALANX 3D ANIME HAND (+ OPTIONAL CLAWS & 9 GESTURES!)
 // =========================================================================
 export type HandGesture3D =
   | "open"
@@ -627,56 +1458,77 @@ export type HandGesture3D =
 
 export type Hand3D = {
   root: THREE.Group;
-  fingers: THREE.Group[][]; // [finger 0..4 (thumb, index, mid, ring, pinky)][phalanx 0..1]
+  fingers: THREE.Group[][]; // [finger 0..4 (thumb, index, mid, ring, pinky)][phalanx 0..2]
   setGesture: (gesture: HandGesture3D) => void;
 };
 
 export function buildHand3D(
   side: -1 | 1, // -1 = character's right (-X), +1 = character's left (+X)
   skinMat: THREE.Material,
-  opts: { scale?: number; claws?: boolean; clawMat?: THREE.Material; outline?: number } = {}
+  opts: { scale?: number; claws?: boolean; clawMat?: THREE.Material; outline?: number; outlineColor?: string } = {}
 ): Hand3D {
   const sc = opts.scale ?? 1.0;
-  const ow = (opts.outline ?? 0.0032) * sc;
+  const ow = (opts.outline ?? 0.0030) * sc;
+  const inkCol = opts.outlineColor ?? (skinMat.userData?.outlineColor as string | undefined);
   const root = new THREE.Group();
   root.name = side < 0 ? "hand_R" : "hand_L";
 
-  // Sculpted trapezoidal palm extending downward along -Y
+  // Sculpted anatomical trapezoidal palm + knuckle metacarpal ridge + thenar muscle pad!
   const palmRings: RingSpec[] = [
-    { y: -0.088 * sc, rx: 0.044 * sc, rz: 0.017 * sc },
-    { y: -0.060 * sc, rx: 0.045 * sc, rz: 0.019 * sc, zOff: 0.002 * sc },
-    { y: -0.024 * sc, rx: 0.039 * sc, rz: 0.020 * sc },
-    { y: 0.006 * sc, rx: 0.031 * sc, rz: 0.021 * sc },
+    { y: -0.088 * sc, rx: 0.044 * sc, rz: 0.0165 * sc, zOff: -0.001 * sc },
+    { y: -0.062 * sc, rx: 0.045 * sc, rz: 0.0185 * sc, zOff: 0.0015 * sc },
+    { y: -0.025 * sc, rx: 0.039 * sc, rz: 0.0195 * sc },
+    { y: 0.006 * sc, rx: 0.030 * sc, rz: 0.020 * sc },
   ];
-  addPart(root, loftRings(palmRings, 16), skinMat, { outline: ow, name: "palm" });
+  addPart(root, loftRings(palmRings, 18), skinMat, { outline: ow, outlineColor: inkCol, name: "palm" });
+
+  // Thenar pad (thumb base muscle swell) + outer hypothenar heel (zero flat block palms!)
+  addPart(root, new THREE.SphereGeometry(0.018 * sc, 10, 8), skinMat, {
+    pos: [-side * 0.020 * sc, -0.042 * sc, 0.009 * sc],
+    scale: [0.95, 1.55, 0.72],
+    outline: 0,
+    castShadow: false,
+  });
+  addPart(root, new THREE.SphereGeometry(0.015 * sc, 10, 8), skinMat, {
+    pos: [side * 0.023 * sc, -0.048 * sc, 0.007 * sc],
+    scale: [0.85, 1.60, 0.68],
+    outline: 0,
+    castShadow: false,
+  });
 
   const clawMat = opts.clawMat ?? makeAnimeMat({ color: "#140c1a", shadowColor: "#0a0610", specStrength: 0.55, specSize: 0.88 });
   const fingers: THREE.Group[][] = [];
 
-  // 0: Thumb (emerges from inner +side/-side edge)
-  const thumbBase = new THREE.Group();
-  thumbBase.position.set(-side * 0.038 * sc, -0.036 * sc, 0.012 * sc);
-  root.add(thumbBase);
-  addPart(thumbBase, sculptLimbGeo(0.036 * sc, 0.012 * sc, 0.011 * sc, 0.010 * sc), skinMat, { outline: ow * 0.8 });
-  const thumbTip = new THREE.Group();
-  thumbTip.position.set(0, -0.035 * sc, 0);
-  thumbBase.add(thumbTip);
-  addPart(thumbTip, sculptLimbGeo(0.030 * sc, 0.010 * sc, 0.009 * sc, 0.007 * sc), skinMat, { outline: ow * 0.8 });
+  // 0: 3-joint opposable Thumb (metacarpal base -> proximal -> distal pad)
+  const th1 = new THREE.Group();
+  th1.position.set(-side * 0.036 * sc, -0.026 * sc, 0.011 * sc);
+  root.add(th1);
+  addPart(th1, sculptLimbGeo(0.025 * sc, 0.0125 * sc, 0.0115 * sc, 0.0105 * sc), skinMat, { outline: ow * 0.78, outlineColor: inkCol });
+
+  const th2 = new THREE.Group();
+  th2.position.set(0, -0.024 * sc, 0);
+  th1.add(th2);
+  addPart(th2, sculptLimbGeo(0.024 * sc, 0.0102 * sc, 0.0095 * sc, 0.0088 * sc), skinMat, { outline: ow * 0.75, outlineColor: inkCol });
+
+  const th3 = new THREE.Group();
+  th3.position.set(0, -0.023 * sc, 0);
+  th2.add(th3);
+  addPart(th3, sculptLimbGeo(0.021 * sc, 0.0086 * sc, 0.0078 * sc, 0.0062 * sc), skinMat, { outline: ow * 0.72, outlineColor: inkCol });
   if (opts.claws) {
-    addPart(thumbTip, new THREE.ConeGeometry(0.0068 * sc, 0.018 * sc, 8), clawMat, {
-      pos: [0, -0.035 * sc, 0.002 * sc],
+    addPart(th3, new THREE.ConeGeometry(0.0064 * sc, 0.016 * sc, 8), clawMat, {
+      pos: [0, -0.024 * sc, 0.002 * sc],
       rot: [Math.PI, 0, 0],
-      outline: ow * 0.5,
+      outline: ow * 0.48,
     });
   }
-  fingers.push([thumbBase, thumbTip]);
+  fingers.push([th1, th2, th3]);
 
-  // 1..4: Index, Middle, Ring, Pinky
+  // 1..4: True 3-Phalanx Index, Middle, Ring, Pinky!
   const fSpecs = [
-    { x: -side * 0.030, len1: 0.044, len2: 0.034, r: 0.0095 }, // Index
-    { x: -side * 0.010, len1: 0.049, len2: 0.038, r: 0.0098 }, // Middle
-    { x: side * 0.010, len1: 0.046, len2: 0.035, r: 0.0092 },  // Ring
-    { x: side * 0.029, len1: 0.036, len2: 0.028, r: 0.0080 },  // Pinky
+    { x: -side * 0.030, len1: 0.036, len2: 0.026, len3: 0.020, r: 0.0094 }, // Index
+    { x: -side * 0.010, len1: 0.041, len2: 0.029, len3: 0.022, r: 0.0098 }, // Middle
+    { x: side * 0.010, len1: 0.038, len2: 0.027, len3: 0.020, r: 0.0091 },  // Ring
+    { x: side * 0.029, len1: 0.030, len2: 0.021, len3: 0.016, r: 0.0079 },  // Pinky
   ];
 
   for (let i = 0; i < fSpecs.length; i++) {
@@ -684,87 +1536,91 @@ export function buildHand3D(
     const p1 = new THREE.Group();
     p1.position.set(fs.x * sc, -0.084 * sc, 0);
     root.add(p1);
-    addPart(p1, sculptLimbGeo(fs.len1 * sc, fs.r * sc, fs.r * 0.92 * sc, fs.r * 0.85 * sc), skinMat, { outline: ow * 0.72 });
+    addPart(p1, sculptLimbGeo(fs.len1 * sc, fs.r * sc, fs.r * 0.94 * sc, fs.r * 0.88 * sc), skinMat, {
+      outline: ow * 0.70,
+      outlineColor: inkCol,
+    });
 
     const p2 = new THREE.Group();
     p2.position.set(0, -fs.len1 * sc, 0);
     p1.add(p2);
-    addPart(p2, sculptLimbGeo(fs.len2 * sc, fs.r * 0.84 * sc, fs.r * 0.76 * sc, fs.r * 0.58 * sc), skinMat, { outline: ow * 0.72 });
+    addPart(p2, sculptLimbGeo(fs.len2 * sc, fs.r * 0.86 * sc, fs.r * 0.80 * sc, fs.r * 0.74 * sc), skinMat, {
+      outline: ow * 0.68,
+      outlineColor: inkCol,
+    });
+
+    const p3 = new THREE.Group();
+    p3.position.set(0, -fs.len2 * sc, 0);
+    p2.add(p3);
+    addPart(p3, sculptLimbGeo(fs.len3 * sc, fs.r * 0.72 * sc, fs.r * 0.65 * sc, fs.r * 0.50 * sc), skinMat, {
+      outline: ow * 0.65,
+      outlineColor: inkCol,
+    });
 
     if (opts.claws) {
-      addPart(p2, new THREE.ConeGeometry(fs.r * 0.62 * sc, 0.018 * sc, 8), clawMat, {
-        pos: [0, -(fs.len2 + 0.006) * sc, 0.0015 * sc],
+      addPart(p3, new THREE.ConeGeometry(fs.r * 0.56 * sc, 0.016 * sc, 8), clawMat, {
+        pos: [0, -(fs.len3 + 0.005) * sc, 0.0015 * sc],
         rot: [Math.PI, 0, 0],
-        outline: ow * 0.45,
+        outline: ow * 0.42,
       });
     }
-    fingers.push([p1, p2]);
+    fingers.push([p1, p2, p3]);
   }
 
   const setGesture: Hand3D["setGesture"] = (g) => {
     const [th, idx, mid, rng, pnk] = fingers;
-    // Reset spreads
-    for (const [a, b] of fingers) {
+    for (const [a, b, c] of fingers) {
       a.rotation.set(0, 0, 0);
       b.rotation.set(0, 0, 0);
+      c.rotation.set(0, 0, 0);
     }
+    const curl = (f: THREE.Group[], x1: number, x2: number, x3: number, z1 = 0) => {
+      f[0].rotation.set(x1, 0, z1);
+      f[1].rotation.set(x2, 0, 0);
+      f[2].rotation.set(x3, 0, 0);
+    };
+
     if (g === "relaxed") {
-      th[0].rotation.set(0.25, 0, -side * 0.42); th[1].rotation.set(0.25, 0, 0);
-      idx[0].rotation.set(0.35, 0, -side * 0.04); idx[1].rotation.set(0.42, 0, 0);
-      mid[0].rotation.set(0.45, 0, 0); mid[1].rotation.set(0.52, 0, 0);
-      rng[0].rotation.set(0.55, 0, side * 0.04); rng[1].rotation.set(0.62, 0, 0);
-      pnk[0].rotation.set(0.65, 0, side * 0.08); pnk[1].rotation.set(0.72, 0, 0);
+      curl(th, 0.20, 0.18, 0.22, -side * 0.40);
+      curl(idx, 0.26, 0.34, 0.28, -side * 0.04);
+      curl(mid, 0.34, 0.42, 0.34, 0);
+      curl(rng, 0.42, 0.50, 0.40, side * 0.04);
+      curl(pnk, 0.52, 0.58, 0.48, side * 0.08);
     } else if (g === "fist") {
-      th[0].rotation.set(0.75, 0, side * 0.38); th[1].rotation.set(0.85, 0, 0);
-      for (const f of [idx, mid, rng, pnk]) {
-        f[0].rotation.set(1.42, 0, 0);
-        f[1].rotation.set(1.48, 0, 0);
-      }
+      curl(th, 0.62, 0.68, 0.65, side * 0.36);
+      for (const f of [idx, mid, rng, pnk]) curl(f, 1.32, 1.46, 1.05, 0);
     } else if (g === "grip_staff" || g === "grip_blade") {
-      th[0].rotation.set(0.55, 0, side * 0.25); th[1].rotation.set(0.65, 0, 0);
-      for (const f of [idx, mid, rng, pnk]) {
-        f[0].rotation.set(g === "grip_blade" ? 1.28 : 1.18, 0, 0);
-        f[1].rotation.set(g === "grip_blade" ? 1.32 : 1.22, 0, 0);
-      }
+      curl(th, 0.45, 0.55, 0.48, side * 0.24);
+      const a1 = g === "grip_blade" ? 1.15 : 1.04;
+      const a2 = g === "grip_blade" ? 1.24 : 1.12;
+      const a3 = g === "grip_blade" ? 0.92 : 0.85;
+      for (const f of [idx, mid, rng, pnk]) curl(f, a1, a2, a3, 0);
     } else if (g === "point_up") {
-      // Iconic shonen index-finger point / energy focus gesture! Index extended straight, others curled!
-      th[0].rotation.set(0.62, 0, side * 0.22); th[1].rotation.set(0.65, 0, 0);
-      idx[0].rotation.set(-0.08, 0, -side * 0.04); idx[1].rotation.set(-0.05, 0, 0);
-      for (const f of [mid, rng, pnk]) {
-        f[0].rotation.set(1.45, 0, 0);
-        f[1].rotation.set(1.45, 0, 0);
-      }
+      curl(th, 0.52, 0.55, 0.48, side * 0.22);
+      curl(idx, -0.06, -0.04, -0.02, -side * 0.04);
+      for (const f of [mid, rng, pnk]) curl(f, 1.34, 1.42, 1.02, 0);
     } else if (g === "finger_gun") {
-      // Anime finger-gun / twin-finger focus (thumb up + index extended!)
-      th[0].rotation.set(-0.08, 0, -side * 0.65); th[1].rotation.set(0.05, 0, 0);
-      idx[0].rotation.set(-0.06, 0, -side * 0.04); idx[1].rotation.set(-0.04, 0, 0);
-      for (const f of [mid, rng, pnk]) {
-        f[0].rotation.set(1.48, 0, 0);
-        f[1].rotation.set(1.48, 0, 0);
-      }
+      curl(th, -0.06, 0.04, 0.02, -side * 0.64);
+      curl(idx, -0.05, -0.03, -0.02, -side * 0.04);
+      for (const f of [mid, rng, pnk]) curl(f, 1.36, 1.45, 1.05, 0);
     } else if (g === "peace") {
-      // Two-finger domain sign / V-sign (index + middle extended, ring + pinky curled!)
-      th[0].rotation.set(0.68, 0, side * 0.28); th[1].rotation.set(0.72, 0, 0);
-      idx[0].rotation.set(-0.06, 0, -side * 0.16); idx[1].rotation.set(-0.04, 0, 0);
-      mid[0].rotation.set(-0.06, 0, side * 0.12); mid[1].rotation.set(-0.04, 0, 0);
-      for (const f of [rng, pnk]) {
-        f[0].rotation.set(1.46, 0, 0);
-        f[1].rotation.set(1.46, 0, 0);
-      }
+      curl(th, 0.56, 0.60, 0.52, side * 0.28);
+      curl(idx, -0.05, -0.03, -0.02, -side * 0.16);
+      curl(mid, -0.05, -0.03, -0.02, side * 0.12);
+      for (const f of [rng, pnk]) curl(f, 1.34, 1.44, 1.02, 0);
     } else if (g === "power_palm") {
-      // Wide-splayed dramatic anime palm-blast / energy thrust facing camera!
-      th[0].rotation.set(0.18, 0, -side * 0.72); th[1].rotation.set(0.16, 0, 0);
-      idx[0].rotation.set(0.18, 0, -side * 0.22); idx[1].rotation.set(0.24, 0, 0);
-      mid[0].rotation.set(0.15, 0, -side * 0.03); mid[1].rotation.set(0.22, 0, 0);
-      rng[0].rotation.set(0.18, 0, side * 0.16); rng[1].rotation.set(0.25, 0, 0);
-      pnk[0].rotation.set(0.22, 0, side * 0.34); pnk[1].rotation.set(0.28, 0, 0);
+      curl(th, 0.14, 0.12, 0.10, -side * 0.72);
+      curl(idx, 0.14, 0.18, 0.14, -side * 0.22);
+      curl(mid, 0.12, 0.16, 0.12, -side * 0.03);
+      curl(rng, 0.14, 0.18, 0.14, side * 0.16);
+      curl(pnk, 0.18, 0.22, 0.16, side * 0.34);
     } else {
       // open
-      th[0].rotation.set(0.12, 0, -side * 0.55); th[1].rotation.set(0.1, 0, 0);
-      idx[0].rotation.set(0.08, 0, -side * 0.14); idx[1].rotation.set(0.08, 0, 0);
-      mid[0].rotation.set(0.08, 0, 0); mid[1].rotation.set(0.08, 0, 0);
-      rng[0].rotation.set(0.08, 0, side * 0.12); rng[1].rotation.set(0.08, 0, 0);
-      pnk[0].rotation.set(0.10, 0, side * 0.24); pnk[1].rotation.set(0.10, 0, 0);
+      curl(th, 0.10, 0.08, 0.06, -side * 0.55);
+      curl(idx, 0.06, 0.06, 0.05, -side * 0.14);
+      curl(mid, 0.06, 0.06, 0.05, 0);
+      curl(rng, 0.06, 0.06, 0.05, side * 0.12);
+      curl(pnk, 0.08, 0.08, 0.06, side * 0.24);
     }
   };
   setGesture("relaxed");
@@ -1157,9 +2013,18 @@ export function paintAnimeFaceTex(opts: AnimeFaceOpts = {}): THREE.CanvasTexture
         ctx.save();
         ctx.clip();
 
-        // Crisp upper-eyelid cast shadow across top of sclera
-        ctx.fillStyle = "rgba(128, 120, 162, 0.34)";
-        ctx.fillRect(-eyeW, -hh * 0.75, eyeW * 2, hh * 0.42 + topDrop * 0.4);
+        // Soft arched upper-eyelid cast shadow across top of sclera
+        const scleraGrad = ctx.createLinearGradient(0, -hh * 0.65, 0, -hh * 0.15 + topDrop * 0.45);
+        scleraGrad.addColorStop(0, "rgba(116, 108, 152, 0.42)");
+        scleraGrad.addColorStop(1, "rgba(128, 120, 162, 0.0)");
+        ctx.fillStyle = scleraGrad;
+        ctx.fillRect(-eyeW, -hh * 0.78, eyeW * 2, hh * 0.68 + topDrop * 0.45);
+
+        // Delicate warm medial lacrimal corner tint
+        ctx.fillStyle = "rgba(222, 124, 122, 0.42)";
+        ctx.beginPath();
+        ctx.ellipse(-eyeW * 0.64, hh * 0.22, eyeW * 0.12, hh * 0.09, 0.2, 0, Math.PI * 2);
+        ctx.fill();
 
         // Iris center + live eye-gaze offset (`gazeX` shifts both eyes horizontally in world space, `gazeY` shifts vertically!)
         const gxClamped = Math.max(-1, Math.min(1, gazeX));
@@ -1175,7 +2040,7 @@ export function paintAnimeFaceTex(opts: AnimeFaceOpts = {}): THREE.CanvasTexture
         ctx.ellipse(ix, iy, irx + 4, iry + 4, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        // Rich radial anime iris gradient (deep upper shadow -> luminous vivid lower crescent!)
+        // Rich anime iris gradient (deep upper shadow -> vivid midtone -> luminous lower jewel crescent!)
         const ig = ctx.createLinearGradient(ix, iy - iry, ix, iy + iry);
         ig.addColorStop(0.0, irisDark);
         ig.addColorStop(0.32, iris);
@@ -1186,19 +2051,55 @@ export function paintAnimeFaceTex(opts: AnimeFaceOpts = {}): THREE.CanvasTexture
         ctx.ellipse(ix, iy, irx, iry, 0, 0, Math.PI * 2);
         ctx.fill();
 
+        // Hoyoverse / ArcSys jewel radial iris fiber spokes + delicate upper lid iris shadow
+        ctx.save();
+        ctx.beginPath();
+        ctx.ellipse(ix, iy, irx, iry, 0, 0, Math.PI * 2);
+        ctx.clip();
+        for (let k = 0; k < 28; k++) {
+          const ang = (k / 28) * Math.PI * 2;
+          ctx.strokeStyle = k % 2 === 0 ? "rgba(255, 252, 244, 0.16)" : "rgba(16, 8, 28, 0.16)";
+          ctx.lineWidth = k % 3 === 0 ? 2.4 : 1.5;
+          ctx.beginPath();
+          ctx.moveTo(ix + Math.cos(ang) * irx * 0.34, iy + Math.sin(ang) * iry * 0.34);
+          ctx.lineTo(ix + Math.cos(ang) * irx * 0.94, iy + Math.sin(ang) * iry * 0.94);
+          ctx.stroke();
+        }
+        // Subtle luminous mid-iris jewel ring
+        ctx.strokeStyle = "rgba(255, 250, 240, 0.24)";
+        ctx.lineWidth = 3.0;
+        ctx.beginPath();
+        ctx.ellipse(ix, iy + iry * 0.04, irx * 0.66, iry * 0.66, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Deep arched cast shadow across top 38% of iris for razor cel depth
+        const topIrisSh = ctx.createLinearGradient(ix, iy - iry, ix, iy);
+        topIrisSh.addColorStop(0, "rgba(14, 6, 26, 0.54)");
+        topIrisSh.addColorStop(1, "rgba(14, 6, 26, 0.0)");
+        ctx.fillStyle = topIrisSh;
+        ctx.fillRect(ix - irx, iy - iry, irx * 2, iry);
+        ctx.restore();
+
         // Luminous lower anime bounce crescent inside iris
-        ctx.fillStyle = "rgba(255, 250, 240, 0.42)";
+        ctx.fillStyle = "rgba(255, 250, 240, 0.48)";
         ctx.beginPath();
         ctx.ellipse(ix, iy + iry * 0.38, irx * 0.62, iry * 0.26, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        // Crisp dark pupil (pinpoint contracted in shock / focused rage!)
+        // Crisp dark pupil (pinpoint contracted in shock / focused rage!) + delicate inner rim ring
+        const pScale = shock ? 0.28 : expr === "snarl" ? 0.34 : 0.42;
+        ctx.strokeStyle = irisInner;
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.ellipse(ix, iy - 1, irx * pScale + 1.5, iry * pScale + 1.5, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
         ctx.fillStyle = "#0e0614";
         ctx.beginPath();
-        ctx.ellipse(ix, iy - 1, irx * (shock ? 0.28 : expr === "snarl" ? 0.34 : 0.42), iry * (shock ? 0.28 : expr === "snarl" ? 0.34 : 0.42), 0, 0, Math.PI * 2);
+        ctx.ellipse(ix, iy - 1, irx * pScale, iry * pScale, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        // Twin razor-crisp anime specular catchlights!
+        // Crisp anime specular catchlights (primary oval + secondary bounce dot + tiny upper glint)
         ctx.fillStyle = "#ffffff";
         ctx.beginPath();
         ctx.ellipse(ix - irx * 0.38, iy - iry * 0.34, irx * 0.24, iry * 0.22, -0.25, 0, Math.PI * 2);
@@ -1206,9 +2107,12 @@ export function paintAnimeFaceTex(opts: AnimeFaceOpts = {}): THREE.CanvasTexture
         ctx.beginPath();
         ctx.arc(ix + irx * 0.36, iy + iry * 0.28, irx * 0.11, 0, Math.PI * 2);
         ctx.fill();
+        ctx.beginPath();
+        ctx.arc(ix + irx * 0.24, iy - iry * 0.42, irx * 0.065, 0, Math.PI * 2);
+        ctx.fill();
         ctx.restore();
 
-        // Bold tapered winged upper eyelash (iconic sharp anime outer wing!)
+        // Bold tapered winged upper eyelash + delicate outer feather flicks (iconic anime outer corner!)
         ctx.fillStyle = lashCol;
         ctx.beginPath();
         ctx.moveTo(-eyeW * 0.82, hh * 0.16);
@@ -1217,6 +2121,17 @@ export function paintAnimeFaceTex(opts: AnimeFaceOpts = {}): THREE.CanvasTexture
         ctx.quadraticCurveTo(-eyeW * 0.08, -hh * 0.52 + topDrop, -eyeW * 0.74, hh * 0.22);
         ctx.closePath();
         ctx.fill();
+
+        // Delicate outer upper lash flicks
+        ctx.strokeStyle = lashCol;
+        ctx.lineWidth = 4.2;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(eyeW * 0.78, -hh * 0.28 + topDrop * 0.5);
+        ctx.quadraticCurveTo(eyeW * 0.96, -hh * 0.46 + topDrop * 0.4, eyeW * 1.04, -hh * 0.56 + topDrop * 0.3);
+        ctx.moveTo(eyeW * 0.72, hh * 0.04 + topDrop * 0.2);
+        ctx.quadraticCurveTo(eyeW * 0.88, -hh * 0.06 + topDrop * 0.2, eyeW * 0.94, -hh * 0.16 + topDrop * 0.2);
+        ctx.stroke();
 
         // Crisp outer corner accent & delicate lower lash line
         ctx.strokeStyle = lashCol;
@@ -1227,7 +2142,7 @@ export function paintAnimeFaceTex(opts: AnimeFaceOpts = {}): THREE.CanvasTexture
         ctx.quadraticCurveTo(eyeW * 0.14, hh * 0.52, -eyeW * 0.58, hh * 0.38);
         ctx.stroke();
 
-        // Crisp upper eyelid crease line
+        // Crisp upper eyelid crease line + delicate orbital shadow
         ctx.strokeStyle = "rgba(70, 38, 30, 0.65)";
         ctx.lineWidth = 3.5;
         ctx.beginPath();
@@ -1248,23 +2163,34 @@ export function paintAnimeFaceTex(opts: AnimeFaceOpts = {}): THREE.CanvasTexture
       ctx.closePath();
       ctx.fill();
 
+      // Subtle brow furrow crease ticks during high-intensity / pain / snarl expressions!
+      if (intense || pain) {
+        ctx.strokeStyle = "rgba(72, 36, 30, 0.52)";
+        ctx.lineWidth = 3.2;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(-eyeW * 0.88, -hh * 0.62 + browTilt * 0.7 + browLift);
+        ctx.quadraticCurveTo(-eyeW * 0.96, -hh * 0.42 + browTilt * 0.7 + browLift, -eyeW * 0.90, -hh * 0.24 + browTilt * 0.7 + browLift);
+        ctx.stroke();
+      }
+
       ctx.restore();
     }
 
-    // 4. Crisp Anime Nose Shadow Accent (reinforces the real 3D sculpted nose!)
-    ctx.fillStyle = shade;
+    // 4. Delicate Anime Nose Shadow Accent (reinforces the sculpted 3D multi-facet nose without heavy triangular sticker look!)
+    ctx.fillStyle = "rgba(168, 102, 78, 0.36)";
     ctx.beginPath();
-    ctx.moveTo(cx + 2, noseY - 24);
-    ctx.lineTo(cx + 15, noseY + 4);
-    ctx.lineTo(cx + 1, noseY + 12);
+    ctx.moveTo(cx + 1, noseY - 22);
+    ctx.lineTo(cx + 12, noseY + 4);
+    ctx.lineTo(cx + 1, noseY + 11);
     ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = "rgba(42, 20, 18, 0.72)";
-    ctx.lineWidth = 4;
+    ctx.strokeStyle = "rgba(42, 20, 18, 0.56)";
+    ctx.lineWidth = 3.4;
     ctx.lineCap = "round";
     ctx.beginPath();
-    ctx.moveTo(cx - 5, noseY + 6);
-    ctx.lineTo(cx + 8, noseY + 10);
+    ctx.moveTo(cx - 4, noseY + 6);
+    ctx.lineTo(cx + 6, noseY + 10);
     ctx.stroke();
 
     // 5. Expressive Anime Mouth (10 full expressions + optional live lip-flap override!)
@@ -1413,15 +2339,74 @@ export type AnimeFaceController = {
    * Lazy-caches each `(expr, blink, mouthOpen, gaze)` texture so startup & per-frame cost stay near zero!
    */
   setExpr: (expr: AnimeExpr | string, t?: number, talk?: boolean, autoBlink?: boolean) => void;
-  /** Set live iris look direction (`gx` -1..1 left/right, `gy` -1..1 down/up) — quantized to 0.25 steps for instant cache hits! */
+  /** Set live iris look direction (`gx` -1..1 left/right, `gy` -1..1 down/up) — quantized to 0.1 steps for instant cache hits! */
   setGaze: (gx: number, gy: number) => void;
   /** Retrieve any specific expression texture directly (e.g. for Expression Turnaround Grids!) */
   getTexture: (expr: AnimeExpr, blink?: boolean, mouthOpen?: 0 | 1 | 2, gaze?: [number, number]) => THREE.CanvasTexture;
+  /** Optional grayscale iris/catchlight emissive mask calibrated 1:1 to `eyeShape`/`gaze` for HDR eye-power glow! */
+  getEmissiveTexture: (expr?: AnimeExpr, blink?: boolean, gaze?: [number, number]) => THREE.CanvasTexture;
 };
 
 const VALID_ANIME_EXPRS = new Set<string>([
   "neutral", "smirk", "grin", "serious", "intense", "snarl", "shout", "shock", "pain", "smug_closed",
 ]);
+
+/**
+ * Paint a grayscale HDR emissive mask calibrated 1:1 to `paintAnimeFaceTex` irises so power awakenings illuminate ONLY the eyes!
+ */
+export function paintAnimeEyeEmissiveTex(opts: Pick<AnimeFaceOpts, "expr" | "blink" | "gaze" | "eyeShape" | "eyeScale"> = {}): THREE.CanvasTexture {
+  const expr: AnimeExpr = opts.expr ?? "smirk";
+  const blink = opts.blink ?? false;
+  const [gazeX, gazeY] = opts.gaze ?? [0, 0];
+  const eyeShape = opts.eyeShape ?? "sharp_shonen";
+  const eScale = opts.eyeScale ?? 1.0;
+
+  return makeCanvasTex(512, 512, (ctx, w, h) => {
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(0, 0, w, h);
+    if (blink || expr === "pain" || expr === "smug_closed") return;
+
+    const cx = w * 0.5;
+    const eyeY = h * 0.565;
+    const eyeDx = w * 0.168;
+    const eyeW = (eyeShape === "soft_female" ? 64 : 61) * eScale;
+    const eyeH = (eyeShape === "wide_hero" || eyeShape === "soft_female" ? 53 : eyeShape === "narrow_cool" ? 36 : 45) * eScale;
+    const topDrop = expr === "intense" || expr === "snarl" || expr === "shout" ? 7 : expr === "shock" ? -6 : expr === "serious" ? 3 : 0;
+    const openMul = expr === "shock" ? 1.18 : expr === "intense" || expr === "snarl" || expr === "shout" ? 0.88 : expr === "serious" ? 0.94 : 1.0;
+    const hh = eyeH * openMul;
+    const shock = expr === "shock";
+
+    for (const s of [-1, 1]) {
+      ctx.save();
+      ctx.translate(cx + s * eyeDx, eyeY);
+      ctx.scale(s, 1);
+      ctx.beginPath();
+      ctx.moveTo(-eyeW * 0.76, hh * 0.18);
+      ctx.quadraticCurveTo(-eyeW * 0.12, -hh * 0.62 + topDrop, eyeW * 0.84, -hh * 0.28 + topDrop * 0.5);
+      ctx.lineTo(eyeW * 0.66, hh * 0.34);
+      ctx.quadraticCurveTo(0, hh * 0.52, -eyeW * 0.68, hh * 0.36);
+      ctx.closePath();
+      ctx.clip();
+
+      const gxClamped = Math.max(-1, Math.min(1, gazeX));
+      const gyClamped = Math.max(-1, Math.min(1, gazeY));
+      const ix = -eyeW * 0.03 + s * gxClamped * eyeW * 0.30;
+      const iy = hh * 0.04 + topDrop * 0.25 - gyClamped * hh * 0.24;
+      const irx = (shock ? 14 : expr === "snarl" ? 21 : 24) * eScale;
+      const iry = (shock ? 15.5 : expr === "snarl" ? 24 : 27) * eScale;
+
+      const ig = ctx.createRadialGradient(ix, iy, irx * 0.25, ix, iy, irx);
+      ig.addColorStop(0.0, "#444444");
+      ig.addColorStop(0.55, "#ffffff");
+      ig.addColorStop(1.0, "#000000");
+      ctx.fillStyle = ig;
+      ctx.beginPath();
+      ctx.ellipse(ix, iy, irx, iry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  });
+}
 
 /**
  * Creates a lazy-cached Live Expression, Eye-Gaze, Auto-Blink & Lip-Flap Controller for ANY `buildAnimeHead3D` character!
@@ -1431,6 +2416,7 @@ export function createAnimeFaceController(
   baseOpts: Omit<AnimeFaceOpts, "blink" | "mouthOpen"> = {}
 ): AnimeFaceController {
   const cache = new Map<string, THREE.CanvasTexture>();
+  const emCache = new Map<string, THREE.CanvasTexture>();
   let boundMat: THREE.ShaderMaterial | null = null;
   let lastKey = "";
   let curExpr: AnimeExpr = baseOpts.expr ?? "smirk";
@@ -1446,7 +2432,7 @@ export function createAnimeFaceController(
     return baseOpts.expr ?? "smirk";
   };
 
-  const qGaze = (v: number) => Math.round(Math.max(-1, Math.min(1, v)) * 4) / 4;
+  const qGaze = (v: number) => Math.round(Math.max(-1, Math.min(1, v)) * 10) / 10;
 
   const getTexture = (
     expr: AnimeExpr,
@@ -1465,6 +2451,28 @@ export function createAnimeFaceController(
     return tex;
   };
 
+  const getEmissiveTexture = (
+    expr: AnimeExpr = curExpr,
+    blink = false,
+    gaze: [number, number] = curGaze
+  ): THREE.CanvasTexture => {
+    const gx = qGaze(gaze[0]);
+    const gy = qGaze(gaze[1]);
+    const key = `${expr}|${blink ? 1 : 0}|${gx}|${gy}`;
+    let tex = emCache.get(key);
+    if (!tex) {
+      tex = paintAnimeEyeEmissiveTex({
+        expr,
+        blink,
+        gaze: [gx, gy],
+        eyeShape: baseOpts.eyeShape,
+        eyeScale: baseOpts.eyeScale,
+      });
+      emCache.set(key, tex);
+    }
+    return tex;
+  };
+
   const applyCurrent = () => {
     const gx = qGaze(curGaze[0]);
     const gy = qGaze(curGaze[1]);
@@ -1474,6 +2482,9 @@ export function createAnimeFaceController(
     const tex = getTexture(curExpr, curBlink, curMouth, [gx, gy]);
     if (boundMat && boundMat.uniforms?.uMap) {
       boundMat.uniforms.uMap.value = tex;
+      if (boundMat.uniforms.uHasEmissiveMap && boundMat.uniforms.uHasEmissiveMap.value > 0.5) {
+        boundMat.uniforms.uEmissiveMap.value = getEmissiveTexture(curExpr, curBlink, [gx, gy]);
+      }
     }
   };
 
@@ -1490,6 +2501,7 @@ export function createAnimeFaceController(
       boundMat = mat;
     },
     getTexture,
+    getEmissiveTexture,
     setGaze: (gx, gy) => {
       curGaze = [qGaze(gx), qGaze(gy)];
       applyCurrent();
@@ -1554,7 +2566,10 @@ export function buildAnimeHead3D(
   const ns = opts.noseScale ?? arch.noseScale;
   const es = opts.earScale ?? arch.earScale;
   const ow = (opts.outline ?? 0.0042) * sc;
-  const inkCol = opts.outlineColor ?? "#160c20";
+  const inkCol =
+    opts.outlineColor ??
+    (faceMat.userData?.outlineColor as string | undefined) ??
+    deriveInkColor("#f2c7aa", "#1c0e20", 0.42);
   const relief = opts.profileRelief ?? 1.0;
 
   const group = new THREE.Group();
@@ -1651,39 +2666,55 @@ export function buildAnimeHead3D(
 
   const headMesh = addPart(group, headGeo, faceMat, { outline: ow, outlineColor: inkCol, name: "anime_head_mesh" });
 
-  // Real 3D Sculpted Anime Nose (sharp wedge bridge + pointed tip clearly visible in 3/4 & profile!)
+  // Real 3D Sculpted Multi-Facet Anime Nose (radix blend + sleek dorsal ridge + crisp tip & alar wings!)
   const noseGeo = new THREE.BufferGeometry();
-  const nw = 0.0115 * ns * sc;
-  const nhTop = 0.122 * sc;
+  const nw = 0.011 * ns * sc;
+  const nhRadix = 0.129 * sc;
+  const nhBridge = 0.105 * sc;
   const nhTip = 0.084 * sc;
   const nhBot = 0.075 * sc;
   const nzBase = 0.084 * sc;
-  const nzTip = (0.088 + 0.024 * ns) * sc;
+  const nzMid = (0.085 + 0.014 * ns) * sc;
+  const nzTip = (0.088 + 0.025 * ns) * sc;
   const nVerts = new Float32Array([
-    0, nhTop, nzBase + 0.003 * sc,       // 0: bridge top
-    0, nhTip, nzTip,                      // 1: sharp nose tip
-    -nw, nhTip + 0.003 * sc, nzBase,      // 2: right wing
-    nw, nhTip + 0.003 * sc, nzBase,       // 3: left wing
-    0, nhBot, nzBase - 0.002 * sc,        // 4: septum base
+    0, nhRadix, nzBase + 0.0025 * sc,              // 0: radix bridge top
+    0, nhBridge, nzMid,                             // 1: upper dorsal crest
+    -nw * 0.62, nhBridge, nzBase + 0.002 * sc,      // 2: right upper wing
+    nw * 0.62, nhBridge, nzBase + 0.002 * sc,       // 3: left upper wing
+    0, nhTip, nzTip,                                // 4: sharp nasal tip
+    -nw * 0.96, nhTip - 0.0015 * sc, nzBase + 0.002 * sc, // 5: right alar corner
+    nw * 0.96, nhTip - 0.0015 * sc, nzBase + 0.002 * sc,  // 6: left alar corner
+    0, nhBot, nzBase - 0.0015 * sc,                 // 7: septum philtrum base
   ]);
   noseGeo.setAttribute("position", new THREE.BufferAttribute(nVerts, 3));
   noseGeo.setIndex([
-    0, 2, 1,  // right bridge plane
-    0, 1, 3,  // left bridge plane
-    1, 2, 4,  // right underside
-    1, 4, 3,  // left underside
+    0, 2, 1,  // upper right dorsum
+    0, 1, 3,  // upper left dorsum
+    1, 2, 5,  // mid right flank
+    1, 5, 4,  // lower right crest
+    1, 4, 6,  // lower left crest
+    1, 6, 3,  // mid left flank
+    4, 5, 7,  // right nostril underside
+    4, 7, 6,  // left nostril underside
   ]);
   noseGeo.computeVertexNormals();
   const noseMesh = addPart(group, noseGeo, skinMat, {
-    outline: ow * 0.32, // delicate crisp nose outline visible in 3/4 & profile, never thick blob from front!
+    outline: ow * 0.28, // delicate chromatic bridge ink visible in 3/4 & profile, never a thick blob from front!
     outlineColor: inkCol,
     castShadow: false,
     name: "anime_nose_3d",
   });
 
-  // Real 3D Sculpted Anime Ears (left & right with outer helix rim + inner shadowed concha bowl!)
+  // Real 3D Sculpted Anime Ears (tapered lobe + outer helix C-rim + diagonal antihelix ridge + recessed concha bowl!)
   if (es > 0.01) {
-    const earShadeMat = makeAnimeMat({ color: "#d49c7c", shadowColor: "#9c6852", rimStrength: 0.15, specStrength: 0.05 });
+    const earShadeMat = makeAnimeMat({
+      color: "#d49c7c",
+      shadowColor: "#9a634f",
+      rimStrength: 0.14,
+      specStrength: 0.04,
+      sssColor: "#eb6f54",
+      sssStrength: 0.18,
+    });
     for (const side of [-1, 1] as const) {
       const earGrp = new THREE.Group();
       earGrp.position.set(side * (faceHalfW * 0.96), 0.102 * sc, -0.006 * sc);
@@ -1702,10 +2733,35 @@ export function buildAnimeHead3D(
         outlineColor: inkCol,
         name: side < 0 ? "ear_R" : "ear_L",
       });
+      // Outer sculpted helix rim C-fold
+      const helixPts = [
+        new THREE.Vector3(side * 0.004 * es * sc, 0.022 * es * sc, 0.005 * es * sc),
+        new THREE.Vector3(side * 0.014 * es * sc, 0.029 * es * sc, 0.002 * es * sc),
+        new THREE.Vector3(side * 0.020 * es * sc, 0.012 * es * sc, -0.001 * es * sc),
+        new THREE.Vector3(side * 0.015 * es * sc, -0.013 * es * sc, 0.001 * es * sc),
+      ];
+      addPart(
+        earGrp,
+        sculptCurveTube(helixPts, (t) => [0.0032 * es * sc * (1 - 0.25 * t), 0.0038 * es * sc], { tubularSegs: 8, radialSegs: 6 }),
+        skinMat,
+        { outline: ow * 0.36, outlineColor: inkCol, castShadow: false }
+      );
+      // Inner antihelix cartilaginous Y-fold ridge
+      const antiPts = [
+        new THREE.Vector3(side * 0.008 * es * sc, 0.016 * es * sc, 0.004 * es * sc),
+        new THREE.Vector3(side * 0.011 * es * sc, 0.004 * es * sc, 0.005 * es * sc),
+        new THREE.Vector3(side * 0.008 * es * sc, -0.010 * es * sc, 0.005 * es * sc),
+      ];
+      addPart(
+        earGrp,
+        sculptCurveTube(antiPts, () => [0.0022 * es * sc, 0.0026 * es * sc], { tubularSegs: 6, radialSegs: 6 }),
+        skinMat,
+        { outline: 0, castShadow: false }
+      );
       // Subtle inner concha shadow cavity
       addPart(earGrp, new THREE.SphereGeometry(0.0095 * es * sc, 10, 8), earShadeMat, {
-        pos: [side * 0.008 * es * sc, 0.003 * es * sc, 0.005 * es * sc],
-        scale: [0.9, 1.45, 0.35],
+        pos: [side * 0.009 * es * sc, 0.002 * es * sc, 0.004 * es * sc],
+        scale: [0.85, 1.42, 0.32],
         outline: 0,
         castShadow: false,
       });

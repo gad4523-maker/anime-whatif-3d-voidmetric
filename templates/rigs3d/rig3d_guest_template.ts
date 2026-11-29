@@ -1,15 +1,15 @@
-// Voidmetric 3D Anime Guest Character Rig Template (Dragon Ball FighterZ / Modern Shonen 3D Style)
-// Duplicate & customize this file for each episode's iconic anime/manga character (e.g. Senku, Gojo, Sukuna, Goku, Madara).
+// Voidmetric 3D Anime Guest Character Rig Template (Hoyoverse / Arc System Works Studio 3D Style)
+// Duplicate & customize this file for each episode's iconic anime/manga character (e.g. Senku, Gojo, Sukuna, Goku, Aizen).
 //
-// MANDATORY ANIME ACCURACY, FACE, EXPRESSION & PROPORTION RULES:
+// MANDATORY ANIME ACCURACY, FACE, GARMENT & PROPORTION RULES:
 // 1. ALWAYS use `buildAnimeHead3D()` + `createAnimeFaceController()` + `makeAnimeMat({ isFace: true })` from `rig3d_core.ts`
-//    for humanoid anime characters! NEVER sculpt a head with plain circular/elliptical rings or a sphere!
-// 2. Use `customDraw` inside `createAnimeFaceController()` for signature facial markings (Senku's stone cracks, Sukuna's markings, scars)
-//    so markings persist automatically across ALL 10 live expressions (`neutral`, `smirk`, `grin`, `serious`, `intense`, `snarl`,
-//    `shout`, `shock`, `pain`, `smug_closed`) + natural eye-blinking + talking lip-flap!
-// 3. Sculpt curved S-wave multi-lock 3D anime hair via `sculptCurveTube` with varied widths & bangs framing (NOT covering!) the eyes.
-// 4. Match exact canonical 7-head-tall shonen body proportions, flared collars, layered garments, footwear & signature accessories!
-// 5. Clamp any `Math.pow(base, exp)` calls with `Math.max(0, base)` to prevent NaN bloom blackouts!
+//    for humanoid anime characters! Never sculpt a head from plain circular rings or a sphere.
+// 2. Use `customDraw` inside `createAnimeFaceController()` for signature facial markings (stone cracks, curses, scars)
+//    so markings persist across ALL 10 live expressions + auto-blink + lip-flap.
+// 3. Use `sculptHairRibbon` + `paintHairStrandTex` + `makeAnimeMat({ isHair: true })` for sharp beveled anime locks & bangs
+//    over a scalp-hugging crown dome — zero spherical clumps, zero bald patches!
+// 4. Use `sculptGarmentShell` + `paintClothFoldTex` + `deriveInkColor` for layered jackets, haori, skirts, belts & chromatic ink.
+// 5. Eliminate bare ball-joints on elbows/knees/shoulders via `buildSkinnedLimb` or sculpted sleeve/collar bridges.
 import * as THREE from "three";
 import {
   AnimeExpr,
@@ -21,10 +21,15 @@ import {
   attachBoneVisualizer,
   buildAnimeHead3D,
   buildHand3D,
+  buildSkinnedLimb,
   createAnimeFaceController,
+  deriveInkColor,
   loftRings,
   makeAnimeMat,
-  sculptCurveTube,
+  paintClothFoldTex,
+  paintHairStrandTex,
+  sculptGarmentShell,
+  sculptHairRibbon,
   sculptLimbGeo,
 } from "./rig3d_core";
 
@@ -32,15 +37,24 @@ export function buildGuestRig3D(opts?: { intense?: boolean; claws?: boolean; exp
   const root = new THREE.Group();
   root.name = "GuestAnimeRig3D";
 
+  // Chromatic ink harmony (never harsh dead-black lines over warm peach skin or silver hair!)
+  const skinInk = deriveInkColor("#f5d0b5", "#24101c", 0.42);
+  const hairInk = deriveInkColor("#e6ecfa", "#212542", 0.48);
+  const shirtInk = deriveInkColor("#eef0f6", "#1d2036", 0.38);
+  const coatInk = deriveInkColor("#222940", "#0c0f1a", 0.30);
+
   const mSkin = makeAnimeMat({
     color: "#f5d0b5",
     shadowColor: "#c89074",
     rimColor: "#ffe8d6",
     rimPower: 3.4,
-    rimStrength: 0.40,
-    specStrength: 0.06,
-    isFace: true,
+    rimStrength: 0.38,
+    specStrength: 0.05,
+    sssColor: "#f07254",
+    sssStrength: 0.24,
+    outlineColor: skinInk,
   });
+
   const defaultExpr: AnimeExpr = opts?.expr ?? (opts?.intense ? "snarl" : "smirk");
   const faceCtrl = createAnimeFaceController({
     skinColor: "#f5d0b5",
@@ -53,41 +67,141 @@ export function buildGuestRig3D(opts?: { intense?: boolean; claws?: boolean; exp
     eyeShape: "sharp_shonen",
     eyeScale: 1.0,
   });
+
   const mFace = makeAnimeMat({
     color: "#ffffff",
     shadowColor: "#cfa088",
     map: faceCtrl.initialTex,
+    emissive: opts?.intense ? "#e058ff" : "#30b8ff",
+    emissiveIntensity: opts?.intense ? 1.15 : 0.28,
+    emissiveMap: faceCtrl.getEmissiveTexture(defaultExpr, false, [0, 0]),
     rimColor: "#ffe8d6",
     rimPower: 3.6,
     rimStrength: 0.30,
     specStrength: 0.04,
+    sssColor: "#f07254",
+    sssStrength: 0.24,
+    outlineColor: skinInk,
     isFace: true,
   });
   faceCtrl.attachMaterial(mFace);
-  const mSuit = makeAnimeMat({
-    color: "#222636",
-    shadowColor: "#0f121e",
-    rimColor: "#8c9eff",
-    rimPower: 3.0,
-    rimStrength: 0.44,
-    specStrength: 0.0, // matte anime cloth — zero plastic sheen!
+
+  const shirtTex = paintClothFoldTex({
+    baseColor: "#eceef4",
+    foldColor: "#c6cce0",
+    seamColor: "#6e7898",
+    buttons: 3,
+    seed: 14,
   });
-  const mCollar = makeAnimeMat({
-    color: "#2e344a",
-    shadowColor: "#141826",
-    rimColor: "#a6b6ff",
-    rimPower: 3.0,
-    rimStrength: 0.46,
+  const mShirt = makeAnimeMat({
+    color: "#ffffff",
+    shadowColor: "#aeb8d4",
+    map: shirtTex,
+    rimColor: "#ffffff",
+    rimPower: 3.2,
+    rimStrength: 0.32,
     specStrength: 0.0,
+    outlineColor: shirtInk,
+  });
+
+  const coatTex = paintClothFoldTex({
+    baseColor: "#242c44",
+    foldColor: "#15192a",
+    seamColor: "#0c0f1b",
+    trimColor: "#4c6296",
+    pocketFlaps: false,
+    seed: 29,
+  });
+  const mCoat = makeAnimeMat({
+    color: "#ffffff",
+    shadowColor: "#5c6484",
+    map: coatTex,
+    rimColor: "#98acff",
+    rimPower: 2.9,
+    rimStrength: 0.44,
+    specStrength: 0.0,
+    outlineColor: coatInk,
+  });
+
+  const mCollar = makeAnimeMat({
+    color: "#323b5a",
+    shadowColor: "#171c2e",
+    rimColor: "#b4c4ff",
+    rimPower: 2.9,
+    rimStrength: 0.48,
+    specStrength: 0.0,
+    outlineColor: coatInk,
+  });
+
+  const mPants = makeAnimeMat({
+    color: "#1b2030",
+    shadowColor: "#0c0e18",
+    rimColor: "#7e8fd4",
+    rimPower: 3.1,
+    rimStrength: 0.38,
+    specStrength: 0.0,
+    outlineColor: "#0c0e18",
+  });
+
+  const mLeather = makeAnimeMat({
+    color: "#1e1a24",
+    shadowColor: "#0d0a12",
+    rimColor: "#c4b6e0",
+    rimPower: 3.4,
+    rimStrength: 0.30,
+    specStrength: 0.24,
+    specSize: 0.91,
+    outlineColor: "#0c0912",
+  });
+
+  const mGold = makeAnimeMat({
+    color: "#e6b84c",
+    shadowColor: "#8c5c1a",
+    rimColor: "#fff2c2",
+    rimPower: 2.5,
+    rimStrength: 0.55,
+    specStrength: 0.55,
+    specSize: 0.88,
+    metalness: 0.86,
+    outlineColor: "#2b1c0a",
+  });
+
+  const hairTex = paintHairStrandTex({
+    baseColor: "#e8eefc",
+    rootShadowColor: "#9aa8cc",
+    tipColor: "#d0dcf8",
+    highlightColor: "#ffffff",
+    strandCount: 44,
+    seed: 21,
+  });
+  const mHairCrown = makeAnimeMat({
+    color: "#e8eefc",
+    shadowColor: "#95a4ca",
+    rimColor: "#ffffff",
+    rimPower: 2.5,
+    rimStrength: 0.58,
+    specStrength: 0.12,
+    specSize: 0.90,
+    isHair: true,
+    hairRingColor: "#fff9f4",
+    hairRingStrength: 0.44,
+    hairRingShift: 0.08,
+    outlineColor: hairInk,
   });
   const mHair = makeAnimeMat({
-    color: "#eef2fc",
-    shadowColor: "#98a8cc",
+    color: "#ffffff",
+    shadowColor: "#8e9fc6",
+    map: hairTex,
     rimColor: "#ffffff",
-    rimPower: 2.6,
-    rimStrength: 0.68,
-    specStrength: 0.22,
+    rimPower: 2.5,
+    rimStrength: 0.62,
+    specStrength: 0.16,
     specSize: 0.90,
+    isHair: true,
+    hairRingColor: "#fff9f4",
+    hairRingStrength: 0.52,
+    hairRingShift: 0.10,
+    outlineColor: hairInk,
   });
 
   // ---- Sleek 7-Head-Tall Shonen Skeleton Hierarchy (~1.78 m) ----
@@ -111,114 +225,233 @@ export function buildGuestRig3D(opts?: { intense?: boolean; claws?: boolean; exp
   head.position.set(0, 0.095, 0);
   neck.add(head);
 
-  // Connected Pelvis + Slim Athletic Shonen Torso + Upturned Anime Collar
+  // Pelvis trousers + Structured Belt + Brushed Gold Buckle
   const pelvisRings: RingSpec[] = [
     { y: -0.07, rx: 0.132, rz: 0.096 },
     { y: 0.01, rx: 0.138, rz: 0.100 },
-    { y: 0.09, rx: 0.128, rz: 0.092 },
+    { y: 0.088, rx: 0.128, rz: 0.092 },
   ];
-  addPart(hips, loftRings(pelvisRings, 22), mSuit, { outline: 0.0048, name: "pelvis" });
+  addPart(hips, loftRings(pelvisRings, 24), mPants, { outline: 0.0046, name: "pelvis" });
+  addPart(
+    hips,
+    loftRings(
+      [
+        { y: 0.056, rx: 0.133, rz: 0.096 },
+        { y: 0.092, rx: 0.131, rz: 0.094 },
+      ],
+      26
+    ),
+    mLeather,
+    { outline: 0.0036, name: "belt" }
+  );
+  addPart(hips, new THREE.BoxGeometry(0.052, 0.042, 0.014), mGold, {
+    pos: [0, 0.074, 0.095],
+    outline: 0.0026,
+    name: "belt_buckle",
+  });
 
+  // Fitted Inner Shirt Torso (cleanly inset >=1.2 cm inside outer_coat wall so ZERO chest/back clipping occurs!)
   const torsoRings: RingSpec[] = [
-    { y: -0.02, rx: 0.124, rz: 0.088 },
-    { y: 0.18, rx: 0.118, rz: 0.084 }, // athletic tapered waist
-    { y: 0.42, rx: 0.198, rz: 0.112 }, // crisp shonen chest/shoulders
-    { y: 0.51, rx: 0.148, rz: 0.096 },
+    { y: -0.015, rx: 0.120, rz: 0.084 },
+    { y: 0.18, rx: 0.114, rz: 0.080 },
+    { y: 0.41, rx: 0.178, rz: 0.098 },
+    { y: 0.485, rx: 0.128, rz: 0.082 },
   ];
-  addPart(spine, loftRings(torsoRings, 26), mSuit, { outline: 0.005, name: "torso" });
+  addPart(spine, loftRings(torsoRings, 28), mShirt, { outline: 0.0044, name: "inner_shirt" });
 
-  // Flared upturned anime high collar framing neck & jaw cleanly!
-  const collarRings: RingSpec[] = [
-    { y: 0.20, rx: 0.074, rz: 0.074 },
-    { y: 0.26, rx: 0.088, rz: 0.086, yMod: (th) => (Math.sin(th) > 0.35 ? -0.024 * Math.sin(th) : 0.012) },
-  ];
-  addPart(chest, loftRings(collarRings, 24, { openEnds: true }), mCollar, { outline: 0.0038, name: "collar" });
+  // Open Tailored Shonen Coat Shell (`sculptGarmentShell`: strictly wrapped outside inner_shirt with solid cloth wall!)
+  const coatShellGeo = sculptGarmentShell(
+    [
+      { y: -0.175, rx: 0.186, rz: 0.130, zOff: -0.008, foldAmp: 0.060, foldFreq: 8, hemWave: 0.012 },
+      { y: -0.015, rx: 0.158, rz: 0.112, zOff: -0.004, foldAmp: 0.036, foldFreq: 8 },
+      { y: 0.18, rx: 0.142, rz: 0.102, foldAmp: 0.018, foldFreq: 8 },
+      { y: 0.41, rx: 0.205, rz: 0.125, foldAmp: 0.008, foldFreq: 6 },
+      { y: 0.50, rx: 0.162, rz: 0.106 },
+    ],
+    { rSegs: 40, openFrontAngle: 0.72, hemOpenExtra: 0.34, thickness: 0.006 }
+  );
+  addPart(spine, coatShellGeo, mCoat, { outline: 0.0046, name: "outer_coat" });
 
-  // Slender anatomical anime neck extending cleanly into skull base (ZERO gap under upswept profile jaw!)
-  addPart(neck, sculptLimbGeo(0.165, 0.044, 0.043, 0.052), mSkin, { pos: [0, 0.148, -0.014], outline: 0.0036, name: "neck" });
+  // Structured Asymmetric Open Coat Lapels & Upturned High Collar (thickness = 0.0048 -> solid sculpted brim!)
+  const collarGeo = sculptGarmentShell(
+    [
+      { y: 0.205, rx: 0.080, rz: 0.080 },
+      { y: 0.265, rx: 0.096, rz: 0.092, hemWave: 0.008 },
+    ],
+    { rSegs: 28, openFrontAngle: 0.78, hemOpenExtra: -0.18, thickness: 0.0048 }
+  );
+  addPart(chest, collarGeo, mCollar, { outline: 0.0038, name: "high_collar" });
 
-  // ---- STUDIO 3D ANIME HEAD (Sharp V-Chin + Upswept Profile Jaw + 3D Nose + 3D Ears + Planar Eyes!) ----
+  // Metallic twin collar pins
+  for (const sgn of [-1, 1] as const) {
+    addPart(chest, new THREE.CylinderGeometry(0.008, 0.008, 0.006, 10), mGold, {
+      pos: [sgn * 0.062, 0.215, 0.072],
+      rot: [Math.PI * 0.5, 0, sgn * 0.32],
+      outline: 0.002,
+    });
+  }
+
+  // Slender anatomical anime neck extending cleanly into skull base
+  addPart(neck, sculptLimbGeo(0.165, 0.044, 0.043, 0.052), mSkin, {
+    pos: [0, 0.148, -0.014],
+    outline: 0.0034,
+    outlineColor: skinInk,
+    name: "neck",
+  });
+
+  // ---- STUDIO 3D ANIME HEAD (Multi-Zone SDF Shadow + Jewel Eyes + Sculpted Multi-Facet Nose & Helix Ears!) ----
   buildAnimeHead3D(head, mFace, mSkin, {
     scale: 1.0,
     widthScale: 0.95,
-    jawSharpness: 1.04,
+    jawSharpness: 1.06,
     noseScale: 1.0,
     earScale: 1.0,
-    outline: 0.0040,
+    outline: 0.0038,
+    outlineColor: skinInk,
   });
 
-  // ---- Sculpted Curved S-Wave Multi-Lock 3D Anime Hair (Zero Forehead Scalp Poke-Through + Full Back Coverage!) ----
-  // Full top-skull hair cap seated cleanly along the upper hairline so scalp NEVER peeks between front spikes!
-  const hairBase = new THREE.SphereGeometry(0.104, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.56);
-  hairBase.scale(0.99, 1.04, 1.09);
-  addPart(head, hairBase, mHair, { pos: [0, 0.168, -0.008], rot: [-0.10, 0, 0], outline: 0.0040, name: "hair_crown" });
-  // Back-of-skull hair cover (zero bald patch from rear 3/4 turnaround!)
-  const hairBack = new THREE.SphereGeometry(0.103, 22, 14, Math.PI * 0.06, Math.PI * 0.88, Math.PI * 0.18, Math.PI * 0.64);
-  addPart(head, hairBack, mHair, { pos: [0, 0.148, -0.012], rot: [0, Math.PI, 0], outline: 0.0038, name: "hair_back" });
-
-  // Back/Crown sweeping anime hair spikes (curved organic S-arcs, varied widths!)
-  const crownSpecs: [number, number, number, number][] = [
-    [-0.08, 0.25, -0.06, 0.036],
-    [-0.04, 0.27, -0.08, 0.040],
-    [0.00, 0.28, -0.09, 0.042],
-    [0.04, 0.27, -0.08, 0.040],
-    [0.08, 0.25, -0.06, 0.036],
-    [-0.10, 0.21, -0.02, 0.032],
-    [0.10, 0.21, -0.02, 0.032],
-    [-0.08, 0.16, -0.07, 0.034],
-    [0.08, 0.16, -0.07, 0.034],
-    [0.00, 0.15, -0.09, 0.038],
-    // Nape hair locks tapering cleanly down back of neck
-    [-0.048, 0.09, -0.085, 0.024],
-    [0.00, 0.08, -0.092, 0.026],
-    [0.048, 0.09, -0.085, 0.024],
+  // ---- Sculpted Crown Cap (Curved Hairline, ZERO Forehead Bowl-Cut Line!) + Layered Beveled Hair Ribbons ----
+  const hairCapRings: RingSpec[] = [
+    {
+      y: 0.165,
+      rx: 0.098,
+      rz: 0.106,
+      zOff: -0.009,
+      // Front hairline arches high behind upper bangs so bangs drape cleanly with zero exposed cap edge!
+      yMod: (th) => (Math.sin(th) > 0 ? 0.036 * Math.sin(th) : -0.068 * Math.pow(-Math.sin(th), 0.9)),
+    },
+    { y: 0.205, rx: 0.097, rz: 0.108, zOff: -0.011 },
+    { y: 0.238, rx: 0.082, rz: 0.094, zOff: -0.012 },
+    { y: 0.258, rx: 0.052, rz: 0.062, zOff: -0.010 },
+    { y: 0.268, rx: 0.014, rz: 0.018, zOff: -0.008 },
   ];
-  crownSpecs.forEach(([x, y, z, r], i) => {
-    const isNape = i >= 10;
-    const pts: [number, number, number][] = isNape
-      ? [[x * 0.8, y + 0.04, z], [x * 1.0, y - 0.01, z - 0.012], [x * 0.85, y - 0.065, z - 0.006]]
-      : [[x * 0.55, y - 0.02, z * 0.7], [x * 1.45, y + 0.065, z * 1.25], [x * 2.15, y + 0.115, z * 1.55]];
-    const lock = sculptCurveTube(pts, (t) => [r * (1 - t * 0.88), r * 0.62 * (1 - t * 0.88)], {
-      tubularSegs: 14,
-      radialSegs: 10,
-      ridgeSharpness: 0.28,
-    });
-    addPart(head, lock, mHair, { outline: 0.0036, name: `hair_spike_${i}` });
-  });
+  addPart(head, loftRings(hairCapRings, 32), mHairCrown, { outline: 0.0036, name: "hair_crown_cap" });
 
-  // Front framing swept bangs & slim temple side-locks (delicate anime strands framing forehead & eyes cleanly!)
-  const bangSpecs: [number, number, number][][] = [
-    [[-0.062, 0.238, 0.042], [-0.088, 0.195, 0.082], [-0.096, 0.135, 0.076]],
-    [[-0.022, 0.244, 0.048], [-0.032, 0.206, 0.094], [-0.012, 0.156, 0.094]],
-    [[0.024, 0.244, 0.048], [0.038, 0.204, 0.094], [0.056, 0.158, 0.090]],
-    [[0.062, 0.236, 0.042], [0.088, 0.192, 0.082], [0.096, 0.134, 0.074]],
-    // Slim tapered temple side-locks curving gently past cheekbones (leave ears clearly visible!)
-    [[-0.086, 0.205, 0.026], [-0.098, 0.136, 0.056], [-0.078, 0.064, 0.062]],
-    [[0.086, 0.205, 0.026], [0.098, 0.136, 0.056], [0.078, 0.064, 0.062]],
+  // Sweeping Layered Crown & Back Anime Hair Ribbons (natural flow & lush mass, zero thin stick antennas!)
+  const crownRibbons: Array<{ pts: [number, number, number][]; w: number; forkAt?: number }> = [
+    // Upper crown voluminous swept tufts arching outward/back
+    { pts: [[-0.036, 0.242, -0.02], [-0.108, 0.282, -0.056], [-0.165, 0.268, -0.092]], w: 0.054 },
+    { pts: [[-0.018, 0.252, -0.03], [-0.052, 0.305, -0.072], [-0.088, 0.312, -0.115]], w: 0.058 },
+    { pts: [[0.000, 0.256, -0.035], [0.006, 0.312, -0.078], [0.014, 0.318, -0.122]], w: 0.062 },
+    { pts: [[0.018, 0.252, -0.03], [0.052, 0.305, -0.072], [0.088, 0.312, -0.115]], w: 0.058 },
+    { pts: [[0.036, 0.242, -0.02], [0.108, 0.282, -0.056], [0.165, 0.268, -0.092]], w: 0.054 },
+    // Mid-side volume sweeping behind ears
+    { pts: [[-0.068, 0.206, -0.01], [-0.122, 0.204, -0.036], [-0.148, 0.156, -0.068]], w: 0.048 },
+    { pts: [[0.068, 0.206, -0.01], [0.122, 0.204, -0.036], [0.148, 0.156, -0.068]], w: 0.048 },
+    // Fuller lower back & nape locks overlapping skull down behind neck collar
+    { pts: [[-0.058, 0.162, -0.062], [-0.082, 0.105, -0.096], [-0.068, 0.030, -0.098]], w: 0.044 },
+    { pts: [[-0.022, 0.155, -0.074], [-0.026, 0.092, -0.106], [-0.014, 0.016, -0.105]], w: 0.046 },
+    { pts: [[0.022, 0.155, -0.074], [0.026, 0.092, -0.106], [0.014, 0.016, -0.105]], w: 0.046 },
+    { pts: [[0.058, 0.162, -0.062], [0.082, 0.105, -0.096], [0.068, 0.030, -0.098]], w: 0.044 },
   ];
-  bangSpecs.forEach((pts, i) => {
-    const bang = sculptCurveTube(pts, (t) => [0.019 * (1 - t * 0.84), 0.011 * (1 - t * 0.84)], {
-      tubularSegs: 12,
-      radialSegs: 8,
-      ridgeSharpness: 0.30,
-    });
-    addPart(head, bang, mHair, { outline: 0.0030, name: `hair_bang_${i}` });
+  crownRibbons.forEach((spec, i) => {
+    const geo = sculptHairRibbon(
+      spec.pts.map((p) => new THREE.Vector3(...p)),
+      (t) => spec.w * (1 - Math.pow(t, 1.35) * 0.88),
+      {
+        curveSegs: 14,
+        thickRatio: 0.42,
+        ridgeCrest: 0.36,
+        refNormal: new THREE.Vector3(spec.pts[0][0], 0.35, spec.pts[0][2] - 0.10).normalize(),
+      }
+    );
+    addPart(head, geo, mHair, { outline: 0.0032, name: `hair_ribbon_${i}` });
   });
 
-  // ---- Arms + Articulated 5-Finger Hands (`side: -1 = Right, +1 = Left`) ----
+  // Layered Swept Front Fringe Bangs (staggered over upper forehead so ZERO hairline seam shows, parted above eyes!)
+  const bangRibbons: Array<{ pts: [number, number, number][]; w: number; forkAt?: number }> = [
+    { pts: [[-0.072, 0.244, 0.026], [-0.096, 0.194, 0.078], [-0.106, 0.130, 0.072]], w: 0.032 },
+    { pts: [[-0.042, 0.252, 0.036], [-0.060, 0.204, 0.096], [-0.064, 0.148, 0.094]], w: 0.034 },
+    { pts: [[-0.014, 0.256, 0.042], [-0.022, 0.208, 0.104], [-0.004, 0.148, 0.104]], w: 0.036, forkAt: 0.68 },
+    { pts: [[0.018, 0.256, 0.042], [0.028, 0.206, 0.104], [0.038, 0.150, 0.100]], w: 0.034 },
+    { pts: [[0.046, 0.250, 0.034], [0.068, 0.202, 0.094], [0.074, 0.144, 0.090]], w: 0.033 },
+    { pts: [[0.072, 0.242, 0.026], [0.096, 0.192, 0.078], [0.104, 0.128, 0.072]], w: 0.032 },
+    // Slim temple side-locks framing jawline cleanly while keeping sculpted ears visible!
+    { pts: [[-0.088, 0.204, 0.026], [-0.102, 0.132, 0.062], [-0.078, 0.056, 0.066]], w: 0.022 },
+    { pts: [[0.088, 0.204, 0.026], [0.102, 0.132, 0.062], [0.078, 0.056, 0.066]], w: 0.022 },
+  ];
+  bangRibbons.forEach((spec, i) => {
+    const geo = sculptHairRibbon(
+      spec.pts.map((p) => new THREE.Vector3(...p)),
+      (t) => spec.w * (1 - Math.pow(t, 1.3) * 0.86),
+      {
+        curveSegs: 12,
+        thickRatio: 0.34,
+        ridgeCrest: 0.34,
+        forkAt: spec.forkAt,
+        forkSpread: 0.015,
+        refNormal: new THREE.Vector3(spec.pts[0][0] * 0.35, 0.25, 1.0).normalize(),
+      }
+    );
+    addPart(head, geo, mHair, { outline: 0.0026, name: `hair_bang_${i}` });
+  });
+
+  // ---- Seamless GPU-Skinned Sleeves (`buildSkinnedLimb`) + Shoulder Yoke + Cuffs + 3-Phalanx Hands! ----
   const makeArm = (side: -1 | 1) => {
     const sh = new THREE.Group();
-    sh.position.set(side * 0.205, 0.195, 0);
+    sh.position.set(side * 0.202, 0.195, 0);
     chest.add(sh);
-    addPart(sh, new THREE.SphereGeometry(0.052, 14, 12), mSuit, { outline: 0.0042 });
-    addPart(sh, sculptLimbGeo(0.275, 0.048, 0.044, 0.038), mSuit, { outline: 0.0042 });
+
     const el = new THREE.Group();
     el.position.set(0, -0.275, 0);
     sh.add(el);
-    addPart(el, sculptLimbGeo(0.255, 0.039, 0.036, 0.029), mSuit, { outline: 0.0040 });
+
     const wr = new THREE.Group();
     wr.position.set(0, -0.255, 0);
     el.add(wr);
+
+    // Sculpted tailored shoulder yoke blending seamlessly from coat chest -> sleeve top (zero boxy step!)
+    addPart(
+      sh,
+      loftRings(
+        [
+          { y: -0.058, rx: 0.050, rz: 0.048 },
+          { y: -0.012, rx: 0.051, rz: 0.049, xOff: -side * 0.008 },
+          { y: 0.022, rx: 0.036, rz: 0.038, xOff: -side * 0.026 },
+        ],
+        18
+      ),
+      mCoat,
+      { outline: 0.0038, name: side < 0 ? "shoulder_cap_R" : "shoulder_cap_L" }
+    );
+
+    // Continuous GPU-skinned coat sleeve spanning shoulder -> elbow -> wrist with smooth fold bend!
+    buildSkinnedLimb(
+      [sh, el, wr],
+      [0.275, 0.255],
+      (t) => {
+        if (t < 0.52) {
+          const u = t / 0.52;
+          const r = 0.049 - 0.009 * u;
+          return [r, r * 0.94];
+        }
+        const u = (t - 0.52) / 0.48;
+        const r = 0.040 + Math.sin(u * Math.PI) * 0.004 - 0.008 * u;
+        return [r, r * 0.94];
+      },
+      mCoat,
+      { steps: 22, rSegs: 20, outline: 0.0040, name: side < 0 ? "sleeve_R" : "sleeve_L" }
+    );
+
+    // Turned coat sleeve cuff covering wrist joint seam + slender bare skin wrist bridge!
+    addPart(
+      wr,
+      loftRings(
+        [
+          { y: -0.008, rx: 0.034, rz: 0.031 },
+          { y: 0.036, rx: 0.039, rz: 0.036 },
+        ],
+        18
+      ),
+      mCollar,
+      { outline: 0.0034, name: side < 0 ? "wrist_cuff_R" : "wrist_cuff_L" }
+    );
+    addPart(wr, sculptLimbGeo(0.026, 0.025, 0.024, 0.025), mSkin, {
+      pos: [0, 0.014, 0],
+      outline: 0.0028,
+      name: side < 0 ? "wrist_bridge_R" : "wrist_bridge_L",
+    });
+
     const hand = buildHand3D(side, mSkin, { scale: 0.96, claws: !!opts?.claws });
     wr.add(hand.root);
     return { sh, el, wr, hand };
@@ -226,25 +459,65 @@ export function buildGuestRig3D(opts?: { intense?: boolean; claws?: boolean; exp
   const armR = makeArm(-1);
   const armL = makeArm(1);
 
-  // ---- Sleek Long Shonen Legs + Sculpted Footwear ----
+  // ---- Tailored Combat Slacks + Knee Guards + Lugged Sculpted Boots (Grounded at y = 0!) ----
   const makeLeg = (side: -1 | 1) => {
     const th = new THREE.Group();
     th.position.set(side * 0.096, -0.02, 0);
     hips.add(th);
-    addPart(th, sculptLimbGeo(0.45, 0.070, 0.062, 0.048), mSuit, { outline: 0.0046 });
+
     const kn = new THREE.Group();
     kn.position.set(0, -0.45, 0);
     th.add(kn);
-    addPart(kn, sculptLimbGeo(0.45, 0.050, 0.047, 0.036), mSuit, { outline: 0.0044 });
+
     const an = new THREE.Group();
     an.position.set(0, -0.45, 0);
     kn.add(an);
-    const bootRings: RingSpec[] = [
-      { y: -0.072, rx: 0.048, rz: 0.112, zOff: 0.038 },
-      { y: -0.032, rx: 0.045, rz: 0.096, zOff: 0.026 },
-      { y: 0.030, rx: 0.041, rz: 0.046, zOff: 0.002 },
-    ];
-    addPart(an, loftRings(bootRings, 18), mCollar, { outline: 0.0042 });
+
+    // Continuous GPU-skinned pant leg across thigh -> knee -> boot shaft
+    buildSkinnedLimb(
+      [th, kn, an],
+      [0.45, 0.45],
+      (t) => {
+        if (t < 0.50) {
+          const u = t / 0.50;
+          const r = 0.072 - 0.020 * (u * u * (3 - 2 * u));
+          return [r, r * 0.96];
+        }
+        const u = (t - 0.50) / 0.50;
+        const r = 0.052 + Math.sin(u * Math.PI * 0.7) * 0.005 - 0.014 * u;
+        return [r, r * 0.96];
+      },
+      mPants,
+      { steps: 24, rSegs: 22, outline: 0.0044, name: side < 0 ? "trouser_R" : "trouser_L" }
+    );
+
+    // Boot cuff + sculpted combat boot + thick tread sole (bottom exact at y = -0.070 => world y = 0.000!)
+    addPart(
+      an,
+      loftRings(
+        [
+          { y: -0.050, rx: 0.044, rz: 0.098, zOff: 0.028 },
+          { y: -0.018, rx: 0.043, rz: 0.082, zOff: 0.018 },
+          { y: 0.068, rx: 0.044, rz: 0.048, zOff: 0.002 },
+          { y: 0.090, rx: 0.048, rz: 0.051, zOff: 0.002 },
+        ],
+        20
+      ),
+      mLeather,
+      { outline: 0.0040, name: side < 0 ? "boot_R" : "boot_L" }
+    );
+    addPart(
+      an,
+      loftRings(
+        [
+          { y: -0.070, rx: 0.050, rz: 0.114, zOff: 0.036 },
+          { y: -0.050, rx: 0.048, rz: 0.108, zOff: 0.033 },
+        ],
+        18
+      ),
+      mCollar,
+      { outline: 0.0036, name: side < 0 ? "boot_sole_R" : "boot_sole_L" }
+    );
     return { th, kn, an };
   };
   const legR = makeLeg(-1);
