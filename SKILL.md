@@ -255,7 +255,7 @@ python3 scripts/remote_pc_bridge.py ping
 | BGM (`ACE-Step 1.5 Turbo`) | `python3 scripts/remote_pc_bridge.py audio --engine acestep --prompt "<bespoke score>" --duration 62 --out projects/<slug>/audio/music.wav` |
 | Native 2K 30 fps render + QA | `python3 scripts/remote_pc_bridge.py render --zip <bundle>.zip --out-dir projects/<slug>/out` |
 
-Rules: run `align-voice` (stable-ts) locally on the downloaded `voice.wav` as usual; one GPU job at a time (the PC returns HTTP 409 when busy — wait and retry); desktop GUI routes are blocked over the tunnel by design. The user starts the bridge with `Start_Remote_Bridge.bat` on their PC and keeps that window open.
+Rules: run `align-voice` (stable-ts) locally on the downloaded `voice.wav` as usual; one GPU job at a time (the PC returns HTTP 409 when busy — wait and retry); desktop GUI routes are blocked over the tunnel by design. The user starts the bridge with `Start_Remote_Bridge_ngrok.bat` on their PC (Cloudflare quick tunnels are blocked for Google-Agent with HTTP 403; ngrok is verified working) and keeps that window open. A 403 `Your request was blocked` means the tunnel provider blocked the agent, not the PC: tell the user and fall back to the local `package-pc` flow.
 ## Locked Technical & Channel Contracts
 
 | Contract | Locked Rule |

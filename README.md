@@ -35,6 +35,8 @@ A 100% zero-hardcoding, end-to-end production workflow pack and AI agent skill f
 
 ## Using This Pack Inside Codex / Gemini Tasks (Choose Your Mode!)
 
+> **Fastest start:** copy the single fill-in-the-blanks prompt in [`MASTER_PROMPT.md`](MASTER_PROMPT.md). It covers all 7 stages and offloads audio + 2K rendering to your PC through the Remote PC Bridge (`scripts/remote_pc_bridge.py`, tunnel via ngrok). The three mode prompts below are the shorter manual variants.
+
 ### Mode 1: `OVERNIGHT_AUTOPILOT` (Upload `.glb`/`.vrm` + Voiceover & Wake Up to the Ready PC `.zip`)
 
 ```text
