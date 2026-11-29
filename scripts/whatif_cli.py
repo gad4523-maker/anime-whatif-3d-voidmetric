@@ -2893,6 +2893,36 @@ def _video_phase_speeds(video_path: Path) -> tuple[list[float], float]:
     return speeds, n / 15.0
 
 
+def _camera_staging_variety(samples: list[dict[str, Any]], shots: list[dict[str, Any]]) -> dict[str, float]:
+    by_shot: dict[Any, list[dict[str, Any]]] = {}
+    for c in samples:
+        by_shot.setdefault(c["sid"], []).append(c)
+    angles: list[float] = []
+    looks: list[list[float]] = []
+    for sh in shots:
+        rows = by_shot.get(sh["id"])
+        if not rows:
+            continue
+        mid = rows[len(rows) // 2]
+        p, lk = mid["pos"], mid["look"]
+        angles.append((math.degrees(math.atan2(p[0] - lk[0], p[2] - lk[2])) + 360.0) % 360.0)
+        looks.append([float(lk[0]), float(lk[1]), float(lk[2])])
+    angles.sort()
+    if len(angles) >= 2:
+        gaps = [angles[i + 1] - angles[i] for i in range(len(angles) - 1)]
+        gaps.append(360.0 - angles[-1] + angles[0])
+        azimuth_span = round(360.0 - max(gaps), 1)
+    else:
+        azimuth_span = 0.0
+    max_look_travel = 0.0
+    for i, a in enumerate(looks):
+        for b in looks[i + 1:]:
+            d = math.dist(a, b)
+            if d > max_look_travel:
+                max_look_travel = d
+    return {"azimuth_span_deg": azimuth_span, "look_travel_m": round(max_look_travel, 2)}
+
+
 def cmd_check_camera(args: argparse.Namespace) -> None:
     if not args.story_ts and not args.video:
         fail("Pass either --story-ts (+ --remotion-root) OR --video to `check-camera`.")
@@ -2979,6 +3009,7 @@ def cmd_check_camera(args: argparse.Namespace) -> None:
     bursts_per_10s = bursts / max(0.1, dur_s / 10.0)
 
     failures: list[str] = []
+    variety = _camera_staging_variety(samples, data.get("shots", [])) if mode == "story_ts" else None
     if med < min_median:
         failures.append(f"Median camera speed {med:.2f} px/f < {min_median:.2f} px/f (feels like a static tripod! Target 1.5-3.6 px/f)")
     if hold_pct > max_hold:
@@ -2987,6 +3018,11 @@ def cmd_check_camera(args: argparse.Namespace) -> None:
         failures.append(f"Deliberate camera bursts {bursts_per_10s:.2f}/10s < {min_bursts:.2f}/10s (Target 4.5-7.6/10s via multi-keyframe runCamKeys!)")
     if tripod_shots:
         failures.append(f"Static tripod shots detected (>=2.5s): {', '.join(tripod_shots)}")
+    if variety and len(data.get("shots", [])) >= 5 and variety["azimuth_span_deg"] < 42.0 and variety["look_travel_m"] < 2.8:
+        failures.append(
+            f"Frontal camera monotony across {len(data['shots'])} shots: azimuth_span={variety['azimuth_span_deg']}deg (<42deg) "
+            f"and look_travel={variety['look_travel_m']}m (<2.8m). Stage multi-angle shots (3/4, profile, OTS, reverse) or distinct set zones!"
+        )
 
     report = {
         "mode": mode,
@@ -2998,6 +3034,7 @@ def cmd_check_camera(args: argparse.Namespace) -> None:
         "move_pct": round(move_pct, 1),
         "bursts_total": bursts,
         "bursts_per_10s": round(bursts_per_10s, 2),
+        **({"azimuth_span_deg": variety["azimuth_span_deg"], "look_travel_m": variety["look_travel_m"]} if variety else {}),
         "overall_status": "PASS" if not failures else "FAIL",
         "failures": failures,
         "shots": shot_reports,

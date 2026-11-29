@@ -24,28 +24,29 @@ HIGH-ROI WORKFLOW RULES (STRICT)
    - Trace exact spoken clauses to primary evidence and run check-script --strict with SCRIPT.md and LORE_FACT_SHEET.md before production.
    - Write a 52–62s (150–175 word) script. Open with a power-specific paradox in 16 words or fewer and two distinct visual changes by f84. Map every sentence to visible action and earn the final payoff through the canon mechanic.
    - Include:
-     * `On-Screen Named Cast Roster` (keep visible named cast tightly focused and accurate to canon!)
-     * **Explicit Stage 3 Asset Request Checklist (in `MODE: INTERACTIVE`):** before moving to Stage 4, explicitly ask me to confirm spoilers/script AND attach any 2D reference images (or optional `.vrm`/`.glb`) for **every named guest character**, signature weapon/prop, world style, and narration `.wav`/`.mp3` (or confirm sculpting from canon refs + Tab 4 audio later)!
+     * `On-Screen Named Cast Roster` + **`On-Screen Signature Powers & Visual Mechanics`** (lock exact canon visual appearance of every ability/domain like `ROOM`, weapon stance, and major prop!)
+     * **Explicit Stage 3 Asset Request Checklist (in `MODE: INTERACTIVE`):** before moving to Stage 4, explicitly ask me to confirm spoilers/script AND attach any 2D reference images (or optional `.vrm`/`.glb`) for **every named guest character**, **every signature ability/domain (`ROOM`, Awakening, etc.)**, signature weapon/prop, distinct set locations, and narration `.wav`/`.mp3` (or confirm sculpting/building from canon refs + Tab 4 audio later)!
      * Ready-to-copy-paste **Voidmetric Studio Tab 4 Prompts**:
        1) Clean Narrator Script (`Kokoro-82M` or rights-cleared recording — do not use stock `F5-TTS` weights for commercial releases)
        2) 5–8 bespoke `MOSS-SoundEffect-v2.0` SFX prompts (with target cue filenames & timestamps)
        3) 1 bespoke `ACE-Step 1.5 Turbo` instrumental BGM prompt (with BPM & duration)
      * Adversarial Lore Audit `PASS`.
 
-2. STAGE 3–4 — AI-SCULPTED 3D ANIME RIGS FIRST (DO NOT ASK ME FOR HUNYUAN/ACCURIG .GLBs):
-   - Use locked Channel MC (`rig3d_mc.ts`) + sculpt canonical 3D anime characters via `rig3d_core.ts` (`buildAnimeHead3D`, `createAnimeFaceController`, `makeAnimeMat` SDF face + Angel Ring hair, `sculptCurveTube` layered hair, `buildHand3D` 5-finger hands, closed-form `applyTwoBoneIK`, `bakeSpringChain`).
+2. STAGE 3–4 — AI-SCULPTED 3D ANIME RIGS & ACCURATE HAND GRIPS FIRST (DO NOT ASK ME FOR HUNYUAN/ACCURIG .GLBs):
+   - Use locked Channel MC (`rig3d_mc.ts`) + sculpt canonical 3D anime characters via `rig3d_core.ts` (`buildAnimeHead3D`, `createAnimeFaceController`, `makeAnimeMat` SDF face + Angel Ring hair, `sculptHairRibbon`, `buildHand3D` 5-finger hands, closed-form `applyTwoBoneIK`, `bakeSpringChain`).
+   - Socket ALL held weapons via `attachWeaponGrip(hand, prop, side, { guardY, stance })` (switching `.setStance(...)` cleanly per shot!) and ALL held fruits/orbs/hearts via `attachPalmProp` — ZERO guessed Euler grips through handguards or floating chest props in `cast.ts`!
    - Only use `loadAnimeGLB` / `loadVRMCharacter` if I explicitly attached a `.glb`/`.vrm` to this message (with outer `delayRender()` preload & `NOINK`).
-   - Render Stage 4 `CastSheet3D` (`f0..f5`: turnaround, face close-ups, canon scale lineup vs 1.72m MC) and run autonomous visual self-critique (up to 2 iterations). [If MODE is INTERACTIVE, stop here + after Stage 3 for my approval; if OVERNIGHT_AUTOPILOT or FAST_REDO, proceed nonstop.]
+   - Render Stage 4 `CastSheet3D` (`f0..f6`: turnaround, face close-ups, canon scale lineup vs 1.74m MC, AND `f6` close-up hand-grip/prop check!) and run autonomous visual self-critique (up to 2 iterations). [If MODE is INTERACTIVE, stop here + after Stage 3 for my approval; if OVERNIGHT_AUTOPILOT or FAST_REDO, proceed nonstop.]
 
 3. STAGE 5 — AUDIO SETUP (FOR 1-CLICK TAB 4 UPGRADE ON MY PC):
    - Copy the planned Twist silence window to audio_cues.json and run check-script against the aligned words and locked plan when available.
    - If I uploaded a voiceover, align it via `align-voice --script-text SCRIPT.md` (`stable-ts`) and `sync-subtitles`.
    - If NO voiceover was uploaded yet: author exact word-timed beats + clean `subtitles_data.ts` & `shots.json`, configure `audio_cues.json` naming all Tab 4 SFX slots + `music.wav`, and synthesize physical Node.js fallback SFX/music via `audio_studio.mjs` so `-14.5 LUFS` `mix.wav` works immediately AND upgrades in 1 click when I inject real AI WAVs in PC Studio Tab 4!
 
-4. STAGE 6 — BESPOKE WORLDS, STUDIO SAKUGA CEL VFX & ANTI-TRIPOD CAMERA (ZERO HARDCODING):
+4. STAGE 6 — BESPOKE MULTI-ZONE WORLDS, ACCURATE CANON VFX & ANTI-TRIPOD MULTI-ANGLE CAMERA (ZERO HARDCODING):
    - Before writing scene or story code, follow the camera and film look guide, lock the shot and beat table in `PLAN.md`, run `check-blueprint`, and run `init-episode --start-production`.
-   - Build bespoke painted 3D sets (`makePaintedMat` + `hash01()`), custom lighting (`makeLightPreset` synced to all 5 `ANIME_LIGHT` uniforms), bespoke acting (`talk = false` during off-screen narration!), anti-tripod `runCamKeys` + `focusOnPoint` + `cInf: 10-15` bokeh + `XFADE`.
-   - Upgrade visual punch with Studio Sakuga Cel VFX (`vfx3d_core.ts`, `particles3d_core.ts`, `destruct3d_core.ts`, `sakuga_fx.tsx`): layer `createToonVFXMat` (quantized cel bands + sharp ink rim), `createSlashArcMesh`, `createBranchingBoltRig`, `three.quarks` (`trail`/`mesh`/`stretched` + `star`/`toon` sprites), `Voronoi`/`Rapier3D` shatter, `HitStop`, `ImpactFrameCue`, and Kanada speed wedges — zero blurry generic blobs!
+   - Build **3+ distinct set zones** matching `SCRIPT.md` (`makePaintedMat` + `hash01()`, sculpted warships/architecture — ZERO cube stand-ins or 1-plaza loops!), custom lighting (`makeLightPreset` synced to all 5 `ANIME_LIGHT` uniforms), bespoke non-repetitive acting (`talk = false` during off-screen narration!), and varied multi-angle `runCamKeys` (`azimuth_span >= 42°` or distinct set zones `>= 2.8m`, `focusOnPoint` + `cInf: 10-15` bokeh + `XFADE`).
+   - Author accurate canon VFX (`vfx3d_core.ts`, `particles3d_core.ts`, `destruct3d_core.ts`, `sakuga_fx.tsx`): use `createSpatialDomeRig` (`style: "spatial_dome"`) for translucent crystal-clear operating domes like `ROOM` (never murky cloudy spheres obscuring faces!), `createBladeSheathAuraRig` for extended blade coatings (`K-ROOM`), `createSlashArcMesh`, slender `createBranchingBoltRig` (`radius: 0.012-0.018`), `three.quarks`, `Voronoi`/`Rapier3D`, `HitStop`, `ImpactFrameCue`, and Kanada speed wedges — zero blurry blobs or floating world props!
 
 5. STAGE 7 — VERIFY & PACKAGE FOR LOCAL 2K PC RENDER:
    - Pass ALL checks: `npx tsc --noEmit`, `check-script --strict`, `check-framing --scene --story-ts ... --plan ...`, `check-camera --story-ts ...`, `check-determinism --story-ts ...`, `check-beats --story-ts ... --shots-json ...`, and inspect all `EpisodeLookCheck3D` tiles (`preview_lookcheck_sheet.jpg`), fixing any flaws (up to 2 iterations).

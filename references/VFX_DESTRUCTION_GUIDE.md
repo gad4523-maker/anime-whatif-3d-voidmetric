@@ -64,7 +64,10 @@ Instead of static fuzzy dots (`getGlowSpriteTex`), drive `particles3d_core.ts` w
 - **Melee / Blade Combos:** Drive `createLimbSmearRibbon` from `bone.localToWorld(...)` (`root.updateMatrixWorld(true)` FIRST!) paired with angled `createSlashArcMesh` (`progress` snapping fast `0.0 -> 0.45` in `4 f`, then cel-eroding `0.45 -> 1.0` over `10 f`).
 - **Beams & Energy Blasts:** Use `createEnergyBeamRig` (white-hot HDR core + cel-eroded outer sheath + dual helical orbiting ribbons + muzzle shock torus).
 - **Explosions & Smoke Plumes:** Use `createVertexExplosionRig` (GLSL 3D FBM normal displacement pushing icosphere vertices outward into billowing cel blobs while fragment step-bands shade core yellow/white -> mid orange/magenta -> dark ink rim + FBM alpha dissolve!).
-- **Aura Domes / Barriers / Ground Impacts:** Use `createEnergyShellMesh` + `createShockwaveDecalRig`.
+- **Aura Domes / Barriers / Ground Impacts:**
+  - For **spatial operating domes** (like Law's `ROOM`, barrier spheres where characters must stay crystal clear inside!), ALWAYS use **`createSpatialDomeRig`** (or `createEnergyShellMesh({ style: "spatial_dome" })`) — its center interior stays ~96% crystal transparent with ZERO murky noise over faces/hair while projecting a razor-crisp glowing spherical boundary rim and a floor-slice ring (`groundRing`). Note: `createEnergyShellMesh.update` preserves caller `mesh.scale` unless `pulseScale` is passed.
+  - For **energy-coated blades** (`K-ROOM Anesthesia`, Haki/aura sheaths), use **`createBladeSheathAuraRig`** parented inside the weapon socket so the aura hugs & extends along the blade itself.
+  - For shockwaves and craters, pair **`createShockwaveDecalRig`** with fine-radius tapered **`createBranchingBoltRig`** (`radius: 0.012–0.018`, never oversized `0.03+` blocky pipe fences!).
 
 ### Step 5 — Stage Destruction (`destruct3d_core.ts`) with Clean Manifolds & Synced Collision Puffs
 - Only pass **watertight manifold** meshes (`BoxGeometry`, `CylinderGeometry`, closed `loftRings`, CSG shapes) into `createVoronoiFracture` / `bakeRapierDestruction`.

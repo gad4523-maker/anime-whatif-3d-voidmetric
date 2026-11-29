@@ -26,8 +26,9 @@ Complete this table after voice alignment and before authoring `world.ts`, `stor
 
 ## Review before render
 
-- [ ] Cast matches the verified canon roster. CastSheet3D shows grounded rigs, scale, and close-up details.
+- [ ] Cast matches the verified canon roster. CastSheet3D (`f0..f6`) shows grounded rigs, scale, close-up details, AND accurate wrist/finger grips below guards (`attachWeaponGrip` / `attachPalmProp`, zero floating chest/air props).
+- [ ] Spatial domes use `createSpatialDomeRig` (`style: "spatial_dome"`, clear interior + crisp perimeter rim + floor ring) and at least 3 distinct set zones / camera azimuths prevent a flat single-plaza look.
 - [ ] All async assets finish loading before ThreeCanvas mounts. Skinned meshes, atmospheric volumes, and transparent effect cards use `NOINK`.
 - [ ] Sets, lights, props, camera moves and film envelopes are authored for this episode. Shadows retain colour and characters share the scene lighting.
-- [ ] Camera, beat sync, TypeScript, and `check-framing --story-ts --plan` pass. Inspect tight-margin findings and the reported extreme poses against the actual geometry.
-- [ ] Review every EpisodeLookCheck3D sample and any extra frames for animated bounds, dissolve handles, near props, focus pulls, optical peaks, and subtitles.
+- [ ] Camera (`azimuth_span >= 42°` or distinct set zones), beat sync, TypeScript, and `check-framing --scene --story-ts --plan` (including active hero props in `framingBindings`) pass.
+- [ ] Review every EpisodeLookCheck3D sample and reject any floating handheld object, reversed blade, murky dome interior, cube stand-in for named nouns, or untouched repeated pose before packaging!

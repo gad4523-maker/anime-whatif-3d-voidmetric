@@ -12,7 +12,7 @@ export const RemotionRoot: React.FC = () => {
       <Composition
         id="EpisodeCastSheet3D"
         component={CastSheet3D}
-        durationInFrames={6}
+        durationInFrames={7}
         fps={30}
         width={1600}
         height={1000}

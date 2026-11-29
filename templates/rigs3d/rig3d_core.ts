@@ -1456,7 +1456,8 @@ export type HandGesture3D =
   | "grip_staff"
   | "grip_blade"
   | "finger_gun"
-  | "peace";
+  | "peace"
+  | "snap";
 
 export type Hand3D = {
   root: THREE.Group;
@@ -1592,11 +1593,19 @@ export function buildHand3D(
       curl(th, 0.62, 0.68, 0.65, side * 0.36);
       for (const f of [idx, mid, rng, pnk]) curl(f, 1.32, 1.46, 1.05, 0);
     } else if (g === "grip_staff" || g === "grip_blade") {
-      curl(th, 0.45, 0.55, 0.48, side * 0.24);
-      const a1 = g === "grip_blade" ? 1.15 : 1.04;
-      const a2 = g === "grip_blade" ? 1.24 : 1.12;
-      const a3 = g === "grip_blade" ? 0.92 : 0.85;
+      // Closed anatomical fist around a cylinder tunnel centered at (0, -0.062, +0.026) along palm X axis
+      curl(th, 0.62, 0.72, 0.56, side * 0.34);
+      const a1 = g === "grip_blade" ? 1.24 : 1.12;
+      const a2 = g === "grip_blade" ? 1.36 : 1.20;
+      const a3 = g === "grip_blade" ? 1.02 : 0.92;
       for (const f of [idx, mid, rng, pnk]) curl(f, a1, a2, a3, 0);
+    } else if (g === "snap") {
+      // Crisp thumb + middle-finger Shambles snap pinch with expressive index/ring/pinky spread
+      curl(th, 0.68, 0.74, 0.54, side * 0.36);
+      curl(idx, 0.08, 0.10, 0.08, -side * 0.14);
+      curl(mid, 1.06, 1.18, 0.88, 0);
+      curl(rng, 0.72, 0.84, 0.64, side * 0.08);
+      curl(pnk, 0.38, 0.44, 0.34, side * 0.18);
     } else if (g === "point_up") {
       curl(th, 0.52, 0.55, 0.48, side * 0.22);
       curl(idx, -0.06, -0.04, -0.02, -side * 0.04);

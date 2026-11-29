@@ -29,8 +29,16 @@ Lock the exact on-screen names and their asset sources before building. Add ever
 
 | Character | Role | Named canon? | 3D model source | Asset status | CastSheet3D frames |
 |---|---|---|---|---|---|
-| Channel MC | Recurring host | No | `rig3d_mc.ts` or supplied `channel_mc.vrm` | Locked | `f2`, `f3` |
-| [Canon character, if shown] | [Role] | Yes | [Verified visual refs + procedural rig, or user-supplied VRM/GLB] | [Locked once source is agreed] | [Turnaround, face, lineup] |
+| Channel MC | Recurring host | No | `rig3d_mc.ts` or supplied `channel_mc.vrm` | Locked | `f2`, `f3`, `f6` |
+| [Canon character, if shown] | [Role] | Yes | [Verified visual refs + procedural rig, or user-supplied VRM/GLB] | [Locked once source is agreed] | [Turnaround, face, lineup, hand grips `f6`] |
+
+## On-Screen Signature Powers & Visual Mechanics
+
+Lock the canon visual mechanics of EVERY signature power, domain, transformation, or iconic weapon attack before Stage 4/6 so VFX never degrades into noisy blobs or stand-in boxes.
+
+| Power / Technique | Canon visual geometry, rim & interior transparency | Activation gesture / Hand socket (`attachWeaponGrip` / `attachPalmProp`) | Visual reference status |
+|---|---|---|---|
+| [e.g., `ROOM` / `Domain` / `K-ROOM`] | [e.g., `createSpatialDomeRig`: crystal-clear interior + sharp luminous cyan spherical rim + floor cut ring; or sleek blade sheath aura] | [e.g., open `power_palm` orb expands outward -> `snap` for Shambles -> `attachWeaponGrip` combat_forward/thrust_aim] | [Canon ref verified or user ref requested] |
 
 ## Voidmetric v6.5 Local AI Audio Studio Prompts
 
@@ -44,5 +52,6 @@ Lock the exact on-screen names and their asset sources before building. Add ever
 *(In `MODE: INTERACTIVE`, explicitly list and ask the user for ALL required references below BEFORE starting Stage 4 sculpting!)*
 - [ ] **Spoilers & Script Approval:** Confirm which flagged unadapted manga/novel spoilers to keep vs. omit, and approve `SCRIPT.md`.
 - [ ] **Named Character 2D Refs (or Optional `.vrm`/`.glb`):** List every named guest character + outfit/variant from `On-Screen Named Cast Roster` — ask user to attach 2D face/costume screenshots (or confirm canon sculpting via `rig3d_core.ts`).
-- [ ] **Signature Prop / Weapon / World Style Refs (Optional):** List key episode artifacts/weapons/settings (e.g., signature blade, cloak, island/city look) to match visually.
+- [ ] **Signature Powers, Domain (`ROOM`) / VFX & Prop Visual Refs:** List EVERY major ability/effect & held prop (e.g., spatial dome appearance, palm activation, weapon grip stance, vehicle/monster nouns) and ask the user to attach 2D reference screenshots/clips OR confirm the canon mechanics locked in `On-Screen Signature Powers & Visual Mechanics`.
+- [ ] **World Locations & Set Zones:** Confirm the distinct set locations across Act 1 / Act 2 / Climax (never a single static plaza across the whole short!).
 - [ ] **Narration Audio:** User attaches `.wav`/`.mp3` narration OR confirms `Kokoro-82M` / PC Tab 4 batch replacement later.

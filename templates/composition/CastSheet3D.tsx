@@ -1,10 +1,11 @@
-// Stage 4 Mandatory 3D Character Rig Studio Showcase (1600x1000, 6 plates: frames 0..5)
+// Stage 4 Mandatory 3D Character Rig Studio Showcase (1600x1000, 7 plates: frames 0..6)
 //   f0: Guest Character 4-Panel Turnaround + Action Pose + X-Ray Skeleton
 //   f1: Guest Character Dual Extreme Face & 3/4 Profile Close-Ups
 //   f2: Locked Channel MC 4-Panel Turnaround + X-Ray Skeleton
 //   f3: Full Cast Canon Scale Lineup (Guest + Locked Channel MC side-by-side!)
 //   f4: Guest Live Facial Expressions Sheet A (SMIRK | GRIN | SHOUT | SHOCK)
 //   f5: Guest Live Facial Expressions Sheet B (INTENSE | SNARL | PAIN | SMUG CLOSED)
+//   f6: Close-Up Hand Grips, Wrists & Held Prop Socket Clearance
 import React, { useMemo } from "react";
 import * as THREE from "three";
 import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "remotion";
@@ -80,7 +81,7 @@ const StudioScene: React.FC = () => {
     root.add(key);
 
     const stages: THREE.Group[] = [];
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 7; i++) {
       const sg = new THREE.Group();
       sg.visible = false;
       root.add(sg);
@@ -208,10 +209,26 @@ const StudioScene: React.FC = () => {
       });
     }
 
+    // Stage 6: Close-Up Hand-Grip, Wrist, Finger Wrap & Held Prop Check (Catches inverted blades / floating chest props!)
+    {
+      const s = stages[6];
+      const gCombat = buildGuestRig3D({ intense: true });
+      gCombat.setPose("power_point", 0.2);
+      gCombat.root.position.set(-0.48, 0, 0);
+      gCombat.root.rotation.y = -0.36;
+      s.add(gCombat.root);
+
+      const mAction = buildMCRig3D({ powerEyes: true });
+      mAction.setPose("wake_orb", 0.15);
+      mAction.root.position.set(0.48, 0, 0);
+      mAction.root.rotation.y = 0.28;
+      s.add(mAction.root);
+    }
+
     return { root, stages };
   }, []);
 
-  const idx = Math.max(0, Math.min(5, f));
+  const idx = Math.max(0, Math.min(6, f));
   world.stages.forEach((sg, i) => {
     sg.visible = i === idx;
   });
@@ -233,6 +250,10 @@ const StudioScene: React.FC = () => {
     cam.position.set(0, 1.70, 2.58);
     cam.fov = 30;
     cam.lookAt(0, 1.66, 0.04);
+  } else if (idx === 6) {
+    cam.position.set(0, 1.18, 2.28);
+    cam.fov = 30;
+    cam.lookAt(0, 1.12, 0.08);
   } else {
     cam.position.set(0, 1.18, 4.35);
     cam.fov = 35;
@@ -286,6 +307,10 @@ const LABELS: { title: string; cols: string[] }[] = [
   {
     title: "GUEST CHARACTER — LIVE FACIAL EXPRESSIONS (SET B)",
     cols: ["INTENSE", "SNARL", "PAIN (WINCE)", "SMUG CLOSED (^ ^)"],
+  },
+  {
+    title: "CAST HAND GRIPS, WRISTS & HELD PROP SOCKET CLEARANCE",
+    cols: ["GUEST HAND / WEAPON GRIP STANCE", "LOCKED CHANNEL MC HAND STANCE"],
   },
 ];
 

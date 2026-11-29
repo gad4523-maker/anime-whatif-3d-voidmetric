@@ -24,7 +24,7 @@ Before writing a single line of character code, an AI agent MUST understand the 
 | `rig3d_core.ts` | `paintAnimeFaceTex` / `paintAnimeEyeEmissiveTex` / `createAnimeFaceController` | Lazy-cached 1024×1024 jewel-eye painter (radial iris fiber spokes, mid-ring halo, outer lash feathers, lacrimal accent, brow furrows) supporting 10 expressions, deterministic blink, `talk` lip-flap (`0\|1\|2`), smooth `0.1`-step `setGaze(gx, gy)`, optional `getEmissiveTexture()`, and `customDraw`. |
 | `rig3d_core.ts` | `attachBoneVisualizer` / `applyXRayMode` | Octahedral bone & joint sphere overlay inside `RigJoints` (`hips -> spine -> chest -> neck -> head`, `L/R` arms, `L/R` legs, plus `joints.extra`). |
 | `anim3d_core.ts` | `createPose`, `applyPoseSnapshot`, `blendPoseSnapshots`, `applyTwoBoneIK`, `applyFootLockIK`, `applyHandReachIK`, `bakeSpringChain`, `applySecondarySway` | Custom 26-bone posing, 18 optional motion clips, closed-form law-of-cosines Two-Bone IK (zero foot-sliding), and deterministic Verlet spring chains with spherical body colliders. |
-| `props3d_core.ts` | `attachToHand`, `attachThroughGrip` | Sockets custom props/weapons cleanly into `Hand3D` palms at exact grip offsets. |
+| `props3d_core.ts` | `attachWeaponGrip`, `attachPalmProp`, `attachToHand`, `attachThroughGrip` | Anatomically calibrated side-aware hand weapon grips (`shoulder_rest`, `combat_forward`, `thrust_aim`, `low_ready`, `reverse_grip`) and palm sockets (`palm_rest`, `energy_blade`). |
 
 ### 1.2 Proven Production Craft Already Discovered in Workspace Rigs
 From inspecting `senku_ishigami_rig3d.ts` and `aizen-complete-hypnosis/captains.ts`:
@@ -212,10 +212,10 @@ Follow the strict 3-tier hair construction order (inspired by `img2threejs` + `r
 
 ---
 
-### Step 6 — Hands & Gripped Signature Props
+### Step 6 — Hands, Gripped Weapons & Palm Props (ZERO Floating or Inverted Props!)
 1. Attach `buildHand3D(side, mSkin, { scale, claws, outline: 0.0022, outlineColor: skinInk })` to `wristL` and `wristR`.
-2. Build any signature weapon/tool (katana, flask, staff, scroll, orb) using pure primitives (`loftRings`, `sculptCurveTube`, `makePaintedMat`) and socket via `attachThroughGrip(hand, prop, { gripY, rot })` (`props3d_core.ts`).
-3. When a prop must lock precisely across frames (e.g., two-handed sword or cane planted on ground), call `applyTwoBoneIK` / `applyHandReachIK` / `applyFootLockIK` after `applyPoseSnapshot` + `rig.root.updateMatrixWorld(true)`.
+2. **Signature Weapons/Blades:** Build along `+Y` (pommel < 0, hilt around `0`, guard/tsuba at `guardY`, blade extending `+Y`) and attach with **`attachWeaponGrip(hand, prop, side, { guardY, gripY, stance })`** (`props3d_core.ts`) — NEVER guess manual Euler angles with bare `attachThroughGrip`. Use the returned controller's `.setStance("shoulder_rest" | "combat_forward" | "thrust_aim" | "low_ready")` per shot so pointing an arm forward NEVER aims the blade backward through the guard or thighs!
+3. **Fruits, Energy Orbs, Cubes & Hand-Blades:** **NEVER** float held items at guessed world coordinates inside `cast.ts`! Parent them inside `hand.root` via **`attachPalmProp(hand, prop, { mode: "palm_rest" | "energy_blade" })`**, then pose the arm/wrist or call `applyTwoBoneIK` / `applyHandReachIK` / `applyFootLockIK` after `applyPoseSnapshot` + `rig.root.updateMatrixWorld(true)`.
 
 ---
 
@@ -228,11 +228,12 @@ Follow the strict 3-tier hair construction order (inspired by `img2threejs` + `r
 ---
 
 ### Step 8 — Mandatory Stage 4 `CastSheet3D` Visual Self-Critique Gate
-Render all 6 plates (`f0..f5`) of `CastSheet3D` and visually verify every check before touching Stage 5/6:
+Render all 7 plates (`f0..f6`) of `CastSheet3D` and visually verify every check before touching Stage 5/6:
 - [ ] **`f0` (Guest 4-Panel Turnaround + X-Ray):** Clean grounding at `y = 0` on pedestal; zero bald back-of-head gap in panel 3; octahedral X-ray bones centered inside limbs/torso in panel 4.
 - [ ] **`f1` (Extreme Face & 3/4 Profile Close-Up):** Sharp V-chin & upswept profile jaw; clean 3D nose & ears (no blobby outline); crystal-clear eyes & brows unobstructed by bangs; warm shadow hue (no muddy grey).
 - [ ] **`f2` & `f3` (MC Turnaround + Scale Lineup):** Guest height accurately scaled next to `~1.74 m` locked Channel MC; cohesive cel shading & outline weights between MC and Guest.
 - [ ] **`f4` & `f5` (8 Live Expressions):** `smirk`, `grin`, `shout`, `shock`, `intense`, `snarl`, `pain`, `smug_closed` all read unmistakably from mobile distance, with `customDraw` scars/markings intact across all 8!
+- [ ] **`f6` (Close-Up Hand Grips, Wrists & Held Props):** Every gripped sword/staff sits cleanly around the hilt *below* any guard (`tsuba`), curled fingers wrap around the handle without clipping through the guard, and active blades/fruits/palm orbs align naturally outward in combat & palm poses!
 - [ ] **Export `.glb` Backup:** Verify `node scripts/export_rigs_glb.mjs ...` exports cleanly with zero NaN vertices.
 
 ---

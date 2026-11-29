@@ -355,6 +355,51 @@ class PipelineContracts(unittest.TestCase):
                 cli.cmd_seal_episode(args)
             self.assertFalse((root / "episode.json").exists())
 
+    def test_camera_check_flags_frontal_plaza_monotony_and_passes_multiangle(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            story = root / "story.ts"
+            story.touch()
+            shots = [{"id": i + 1, "name": f"s{i + 1}", "a": i * 30, "b": (i + 1) * 30} for i in range(6)]
+            # High speed drift but stuck in a narrow ~22 deg frontal corridor & single look zone
+            flat_samples = []
+            for f in range(180):
+                sid = f // 30 + 1
+                u = (f % 30) / 30.0
+                flat_samples.append({
+                    "f": f, "sid": sid, "pos": [-0.5 + u * 1.4, 1.3, 4.0],
+                    "look": [0.0, 1.2, 0.0], "fov": 38, "roll": 0,
+                })
+            with patch.object(cli, "_eval_story_cam_samples", return_value={"fps": 30, "shots": shots, "samples": flat_samples}), \
+                 self.assertRaises(SystemExit):
+                cli.cmd_check_camera(argparse.Namespace(
+                    story_ts=str(story), remotion_root=str(root), video="", min_median=0.85,
+                    max_hold_pct=45.0, min_bursts_per_10s=2.5, warn_only=False, output=str(root / "cam_bad.json"),
+                ))
+            bad_report = cli.release.read_json(root / "cam_bad.json")
+            self.assertEqual(bad_report["overall_status"], "FAIL")
+            self.assertLess(bad_report["azimuth_span_deg"], 42.0)
+
+            # Vary angles across shots (front, 3/4, profile, OTS, reverse)
+            varied_samples = []
+            for f in range(180):
+                sid = f // 30 + 1
+                u = (f % 30) / 30.0
+                ang = (sid - 1) * 0.7 + u * 0.35
+                varied_samples.append({
+                    "f": f, "sid": sid,
+                    "pos": [4.0 * math.sin(ang), 1.3, 4.0 * math.cos(ang)],
+                    "look": [0.0, 1.2, 0.0], "fov": 38, "roll": 0,
+                })
+            with patch.object(cli, "_eval_story_cam_samples", return_value={"fps": 30, "shots": shots, "samples": varied_samples}):
+                cli.cmd_check_camera(argparse.Namespace(
+                    story_ts=str(story), remotion_root=str(root), video="", min_median=0.85,
+                    max_hold_pct=45.0, min_bursts_per_10s=2.5, warn_only=False, output=str(root / "cam_ok.json"),
+                ))
+            ok_report = cli.release.read_json(root / "cam_ok.json")
+            self.assertEqual(ok_report["overall_status"], "PASS")
+            self.assertGreaterEqual(ok_report["azimuth_span_deg"], 42.0)
+
 
 if __name__ == "__main__":
     unittest.main()
