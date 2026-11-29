@@ -79,8 +79,8 @@ Reuse the uploaded voiceover, script, and existing character assets, rebuild the
 
 ## Fast Native 2K Rendering on Your PC (`Voidmetric PC Render Studio`)
 
-1. Export `episode_<slug>_pc_bundle.zip` via `whatif_cli.py package-pc`.
-2. Open **Voidmetric PC Render Studio** (`http://127.0.0.1:7860`), drag & drop the `.zip`, and click **Start PC Render** — renders native **2K (`1440×2560`, 30 fps)** on local GPU (`EFFECT_MSAA = 4`, `--gl=angle`), muxes `mix.wav`, renders `EpisodeThumb`, and runs `short_qa.py`.
+1. Export `episode_<slug>_pc_bundle.zip` via `whatif_cli.py seal-episode` + `package-pc` (or `package-pc --draft` if finalizing local AI audio / MP4 opening review on PC).
+2. Open **Voidmetric PC Render Studio** (`http://127.0.0.1:7860`), drag & drop the `.zip`, optionally inject **Tab 4 Local AI Audio** (automatically updates commercial provenance & re-seals `episode.json`), and click **Start PC Render** — renders native **2K (`1440×2560`, 30 fps)** on local GPU (`EFFECT_MSAA = 4`, `--gl=angle`), muxes `mix.wav`, renders `EpisodeThumb`, and runs `qa-audit`.
 
 ---
 
@@ -96,13 +96,18 @@ python3 scripts/whatif_cli.py sync-subtitles --fps 30 --max-words 3 --words-json
 # Complete PLAN.md after aligning the words, then unlock scene and story authoring.
 python3 scripts/whatif_cli.py check-blueprint --plan ./workspace-remotion/projects/<slug>/PLAN.md --output /tmp/blueprint.json
 python3 scripts/whatif_cli.py init-episode --slug <slug> --title "<Title>" --remotion-root ./workspace-remotion --start-production --output /tmp/production.json
-python3 scripts/whatif_cli.py check-framing --story-ts ./workspace-remotion/src/videos/<slug>/story.ts --remotion-root ./workspace-remotion --plan ./workspace-remotion/projects/<slug>/PLAN.md --output /tmp/framing.json
+python3 scripts/whatif_cli.py check-framing --scene --story-ts ./workspace-remotion/src/videos/<slug>/story.ts --remotion-root ./workspace-remotion --plan ./workspace-remotion/projects/<slug>/PLAN.md --height 1920 --output /tmp/framing.json
 python3 scripts/whatif_cli.py check-camera --story-ts ./workspace-remotion/src/videos/<slug>/story.ts --remotion-root ./workspace-remotion --output /tmp/cam.json
+python3 scripts/whatif_cli.py check-determinism --story-ts ./workspace-remotion/src/videos/<slug>/story.ts --remotion-root ./workspace-remotion --output /tmp/det.json
 python3 scripts/whatif_cli.py extract-events --story-ts ./workspace-remotion/src/videos/<slug>/story.ts --remotion-root ./workspace-remotion --output ./workspace-remotion/projects/<slug>/audio/events.json
 node ./workspace-remotion/projects/<slug>/audio/audio_studio.mjs
-python3 scripts/whatif_cli.py check-beats --words-json ./workspace-remotion/projects/<slug>/voice/words.json --beats-json ./beats.json --fps 30 --story-ts ./workspace-remotion/src/videos/<slug>/story.ts --remotion-root ./workspace-remotion --output /tmp/beats.json
+python3 scripts/whatif_cli.py check-beats --words-json ./workspace-remotion/projects/<slug>/voice/words.json --beats-json ./workspace-remotion/projects/<slug>/out/beats.json --fps 30 --story-ts ./workspace-remotion/src/videos/<slug>/story.ts --shots-json ./workspace-remotion/projects/<slug>/out/shots.json --remotion-root ./workspace-remotion --output /tmp/beats.json
 python3 scripts/whatif_cli.py forge-asset --mode triposg --input ./ref.png --out-glb ./workspace-remotion/public/assets/hero.glb --bake-texture --optimize
 python3 scripts/whatif_cli.py convert-motion --input ./mixamo_dash.fbx --out-vrma ./workspace-remotion/public/assets/dash.vrma --fps 30
 python3 scripts/whatif_cli.py forge-audio --engine kokoro --text "What if you woke up with..." --voice am_michael --out-wav ./workspace-remotion/projects/<slug>/voice/voice.wav
-python3 scripts/whatif_cli.py package-pc --remotion-root ./workspace-remotion --slug <slug> --out-zip ./episode_<slug>_pc_bundle.zip --output /tmp/pkg.json
+# Preview / pre-render handoff bundle (before MP4 opening review or Tab 4 audio replacement):
+python3 scripts/whatif_cli.py package-pc --draft --remotion-root ./workspace-remotion --slug <slug> --out-zip ./episode_<slug>_pc_bundle.zip --output /tmp/pkg.json
+# Or, when all release inputs (provenance.json, out/hook-review.json, voice.wav) are complete:
+python3 scripts/whatif_cli.py seal-episode --remotion-root ./workspace-remotion --slug <slug> --profile local-2k --output ./workspace-remotion/episode.json
+python3 scripts/whatif_cli.py package-pc --remotion-root ./workspace-remotion --slug <slug> --profile local-2k --out-zip ./episode_<slug>_pc_bundle.zip --output /tmp/pkg.json
 ```

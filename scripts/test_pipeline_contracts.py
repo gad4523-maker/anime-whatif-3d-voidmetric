@@ -255,6 +255,106 @@ class PipelineContracts(unittest.TestCase):
                 cli.cmd_check_determinism(args)
             self.assertEqual(cli.release.read_json(root / "replay.json")["overall_status"], "FAIL")
 
+    def test_starter_package_pins_gltf_validator(self):
+        pkg_path = cli.TEMPLATES_DIR / "starter-remotion" / "package.json"
+        pkg = cli.release.read_json(pkg_path)
+        dev_deps = pkg.get("devDependencies", {})
+        self.assertEqual(dev_deps.get("gltf-validator"), "2.0.0-dev.3.10")
+
+    def test_release_checks_include_camera_gate(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            qa_dir = root / "qa"
+            qa_dir.mkdir()
+            manifest = {
+                "fps": 30,
+                "render": {"height": 1920},
+                "files": {
+                    "script": "s.md", "lore": "l.md", "plan": "p.md", "cues": "c.json",
+                    "words": "w.json", "story": "st.ts", "beats": "b.json",
+                    "shots": "sh.json", "hook_review": "h.json",
+                },
+                "sha256": {},
+            }
+            calls = []
+
+            def fake_run(cmd, capture_output=True, encoding="utf-8", errors="replace"):
+                tool = cmd[2]
+                out = Path(cmd[-1])
+                calls.append(tool)
+                cli.write_json(out, {"overall_status": "FAIL" if tool == "check-camera" else "PASS"})
+                return types.SimpleNamespace(returncode=1 if tool == "check-camera" else 0, stderr="", stdout="")
+
+            failures, incomplete = [], []
+            with patch.object(cli.subprocess, "run", side_effect=fake_run):
+                reports = cli._run_release_checks(root, manifest, None, qa_dir, failures, incomplete)
+            self.assertIn("check-camera", calls)
+            self.assertEqual(reports["camera"]["status"], "FAIL")
+            self.assertIn("camera gate failed", failures)
+            self.assertEqual(incomplete, [])
+
+    def test_replacement_allows_unanchored_drift_but_blocks_locked_beat_drift(self):
+        with tempfile.TemporaryDirectory() as td:
+            project = Path(td)
+            plan = project / "PLAN.md"
+            plan.write_text(
+                "# Shot Plan — Demo\n\nTotal frames: 120\n\n"
+                "## Shot-by-Shot Cinematography & Action Blueprint\n\n"
+                "| Shot ID | Frame Range [a..b] | Word/Beat Anchor | Action | Shot Scale & 9:16 Placement | Camera Lens & Motion Keys | DOF Focus & Blur | Foreground Parallax & Sightlines | Lighting Transition & Grade |\n"
+                "|---|---|---|---|---|---|---|---|---|\n"
+                "| 1 | 0..120 | word snap @ 30 -> 28 | Snap happens | medium; eyes=0.0,0.25; subtitle=clear | keys=0,60,119; fov=40; move=push; peak=12px/f; roll=0..0deg | cInf=0; focus=off | foreground=none; sightlines=clear eyes | light=day; XFADE=0; grade=ok; cues=none |\n",
+                encoding="utf-8",
+            )
+            cues = project / "audio" / "audio_cues.json"
+            cues.parent.mkdir(parents=True, exist_ok=True)
+            cli.write_json(cues, {"fps": 30, "total_frames": 120})
+            beats = project / "out" / "beats.json"
+            beats.parent.mkdir(parents=True, exist_ok=True)
+            cli.write_json(beats, {"beats": [{"name": "snap", "frame": 29, "keyword": "snap"}]})
+            script_raw = (
+                "## Voiceover Script\n```text\nHello world snap end.\n```\n"
+                "## Beat & Retention Map\nHook word: Hello\nTwist silence: 3.10..3.50\n"
+            )
+            narration = cli._words_in("Hello world snap end.")
+            words_ok = project / "stage_ok.json"
+            cand_ok = {
+                "duration_s": 4.0,
+                "words": [
+                    {"word": "Hello", "start": 0.10, "end": 0.40},
+                    {"word": "world", "start": 0.65, "end": 0.90},
+                    {"word": "snap", "start": 1.00, "end": 1.25},
+                    {"word": "end.", "start": 3.55, "end": 3.90},
+                ],
+            }
+            cli.write_json(words_ok, cand_ok)
+            self.assertEqual(cli._replacement_timing_ok(project, words_ok, cand_ok, script_raw, narration, 120, 30), [])
+
+            cli.write_json(beats, {"beats": [{"name": "snap", "frame": 25, "keyword": "snap"}]})
+            bad = cli._replacement_timing_ok(project, words_ok, cand_ok, script_raw, narration, 120, 30)
+            self.assertTrue(any("-3..+1f" in msg for msg in bad))
+
+    def test_seal_episode_refuses_to_write_manifest_when_prechecks_fail(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            manifest = {
+                "schema_version": 1, "slug": "demo", "fps": 30, "frames": 120,
+                "profile": "cloud-1080p", "render": {"width": 1080, "height": 1920, "msaa": 2, "composition": "EpisodeShort1080"},
+                "compositions": {"master": "EpisodeShort1080"}, "files": {}, "intentional_impacts": [], "sha256": {},
+            }
+            args = argparse.Namespace(remotion_root=str(root), slug="demo", profile="cloud-1080p", gl="swangle", output=str(root / "seal.json"))
+
+            def fail_checks(_root, _manifest, _video, _tmp, failures, _incomplete):
+                failures.append("camera gate failed")
+                return {}
+
+            with patch.object(cli.release, "build_manifest", return_value=manifest), \
+                 patch.object(cli.release, "validate_mastering", return_value={}), \
+                 patch.object(cli, "_validate_authored_impacts"), \
+                 patch.object(cli, "_run_release_checks", side_effect=fail_checks), \
+                 self.assertRaises(SystemExit):
+                cli.cmd_seal_episode(args)
+            self.assertFalse((root / "episode.json").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

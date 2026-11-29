@@ -6,7 +6,7 @@ Copy the block below into a **new** Codex or Gemini Tasks conversation. Fill in 
 1. **In Codex / Gemini Tasks:** Paste this prompt -> it runs full-canon research, builds AI-sculpted 3D anime characters (full limbs, IK, spring cloth/hair, 10 live expressions!), bespoke worlds, Studio Sakuga Cel VFX, camera pacing, subtitles, and fallback physical audio -> hands you **`episode_<slug>_pc_bundle.zip`** + copy-paste **Voice / SFX / BGM prompts**.
 2. **On Your PC (`Voidmetric PC Render Studio v6.5`, `http://127.0.0.1:7860`):**
    - Drop the `.zip` into **Tab 1 (`Render Studio`)**
-   - Generate voice (`Kokoro-82M`/`F5-TTS`), SFX (`MOSS-SFX`), and music (`ACE-Step 1.5`) in **Tab 4 (`Local AI Audio`)** -> click **Inject into Episode** & re-master `-14.5 LUFS`
+   - Generate voice (`Kokoro-82M`), SFX (`MOSS-SFX`), and music (`ACE-Step 1.5`) in **Tab 4 (`Local AI Audio`)** -> click **Inject into Episode** & re-master `-14.5 LUFS` (auto-updates provenance & re-seals sealed bundles!)
    - Click **Start PC Render** -> native **2K (`1440×2560`, 30 fps)** MP4 on your RTX 4060!
 
 ---
@@ -48,6 +48,6 @@ HIGH-ROI WORKFLOW RULES (STRICT)
    - Upgrade visual punch with Studio Sakuga Cel VFX (`vfx3d_core.ts`, `particles3d_core.ts`, `destruct3d_core.ts`, `sakuga_fx.tsx`): layer `createToonVFXMat` (quantized cel bands + sharp ink rim), `createSlashArcMesh`, `createBranchingBoltRig`, `three.quarks` (`trail`/`mesh`/`stretched` + `star`/`toon` sprites), `Voronoi`/`Rapier3D` shatter, `HitStop`, `ImpactFrameCue`, and Kanada speed wedges — zero blurry generic blobs!
 
 5. STAGE 7 — VERIFY & PACKAGE FOR LOCAL 2K PC RENDER:
-   - Pass ALL checks: `npx tsc --noEmit`, `check-framing --story-ts ... --plan ...`, `check-camera --story-ts`, `check-beats --story-ts ... --remotion-root ...`, and inspect all `EpisodeLookCheck3D` tiles (`preview_lookcheck_sheet.jpg`), fixing any flaws (up to 2 iterations).
-   - Deliver `./episode_<slug>_pc_bundle.zip` via `package-pc` (DO NOT CPU-render the MP4 in cloud!) alongside `preview_cast_sheet.jpg`, `preview_lookcheck_sheet.jpg`, and the copy-paste **Tab 4 Voice / MOSS-SFX / ACE-Step BGM prompts**!
+   - Pass ALL checks: `npx tsc --noEmit`, `check-script --strict`, `check-framing --scene --story-ts ... --plan ...`, `check-camera --story-ts ...`, `check-determinism --story-ts ...`, `check-beats --story-ts ... --shots-json ...`, and inspect all `EpisodeLookCheck3D` tiles (`preview_lookcheck_sheet.jpg`), fixing any flaws (up to 2 iterations).
+   - If full release inputs (`voice.wav`, commercial `provenance.json`, `out/hook-review.json`, `--release` lore URLs) are ready, run `seal-episode` then `package-pc`. When delivering from Cloud WITHOUT a full MP4 encode / final PC Tab 4 voiceover (`DO NOT CPU-render the MP4 in cloud!`), write `projects/<slug>/provenance.json` for your assets and export `./episode_<slug>_pc_bundle.zip` via `package-pc --draft` alongside `preview_cast_sheet.jpg`, `preview_lookcheck_sheet.jpg`, and the copy-paste **Tab 4 Voice / MOSS-SFX / ACE-Step BGM prompts**!
 ```

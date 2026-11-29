@@ -1269,18 +1269,21 @@ def _valid_impact_still(path: Path, width: int, height: int) -> bool:
     return .04 <= stats.mean[0] / 255 <= .93 and stats.stddev[0] > 2.55
 
 
-def _run_release_checks(root: Path, manifest: dict, video: Path, qa_dir: Path, failures: list, incomplete: list) -> dict:
+def _run_release_checks(root: Path, manifest: dict, video: Path | None, qa_dir: Path, failures: list, incomplete: list) -> dict:
     inputs = {name: str(root / value) for name, value in manifest["files"].items()}
     story = ["--story-ts", inputs["story"], "--remotion-root", str(root)]
     words = ["--words-json", inputs["words"]]
+    beats_cmd = ["check-beats", *story, *words, "--fps", str(manifest["fps"]),
+                 "--beats-json", inputs["beats"], "--shots-json", inputs["shots"]]
+    if video is not None:
+        beats_cmd += ["--release", "--video", str(video), "--hook-review", inputs["hook_review"]]
     checks = {
         "script": ["check-script", "--script-md", inputs["script"], "--lore-md", inputs["lore"],
                    "--plan-md", inputs["plan"], "--cues-json", inputs["cues"], "--strict", "--release", *words],
         "framing": ["check-framing", *story, *words, "--scene", "--plan", inputs["plan"],
                     "--height", str(manifest["render"]["height"])],
-        "beats": ["check-beats", *story, *words, "--release", "--fps", str(manifest["fps"]),
-                  "--beats-json", inputs["beats"], "--shots-json", inputs["shots"],
-                  "--video", str(video), "--hook-review", inputs["hook_review"]],
+        "beats": beats_cmd,
+        "camera": ["check-camera", *story],
         "determinism": ["check-determinism", *story],
     }
     reports = {}
@@ -1497,9 +1500,15 @@ def cmd_seal_episode(args: argparse.Namespace) -> None:
     root = Path(args.remotion_root).resolve()
     try:
         manifest = release.build_manifest(root, args.slug, args.profile)
+        release.validate_mastering(root, manifest)
         _validate_authored_impacts(root, manifest)
         with tempfile.TemporaryDirectory(prefix="voidmetric-seal-") as directory:
             tmp = Path(directory)
+            failures: list[str] = []
+            incomplete: list[str] = []
+            _run_release_checks(root, manifest, None, tmp, failures, incomplete)
+            if failures or incomplete:
+                raise ValueError("Cannot seal episode: " + "; ".join(failures + incomplete))
             config = tmp / "config.json"
             write_json(config, {"root": str(root), "manifest": manifest, "gl": args.gl,
                                 "receipt": str(tmp / "composition.json")})
@@ -1544,6 +1553,55 @@ def _validate_authored_impacts(root: Path, manifest: dict) -> None:
         raise ValueError("Sealed impact frames extend outside the authored story IMPACT_FRAMES")
 
 
+def _replacement_timing_ok(project: Path, stage_words: Path, candidate: dict[str, Any],
+                           script_raw: str, narration: list[str], frames: int, fps: int = 30) -> list[str]:
+    issues: list[str] = []
+    if float(candidate["duration_s"]) > frames / fps + 1 / fps:
+        issues.append("Replacement narration exceeds the locked timeline duration.")
+    new_rows = _normalized_aligned_words(candidate)
+    new_tokens = _timed_tokens(new_rows)
+    coverage, _ = _alignment_coverage(narration, new_tokens)
+    if coverage < 0.98:
+        issues.append(f"Replacement narration covers only {coverage:.1%} of spoken words.")
+    plan = _blueprint_report(project / "PLAN.md", stage_words)
+    issues.extend(plan["issues"])
+    if not plan["issues"] and plan["total_frames"] != frames:
+        issues.append("Locked blueprint frame total differs from audio_cues.json.")
+
+    beats_path = next((p for p in (project / "out" / "beats.json", project / "beats.json") if p.is_file()), None)
+    if beats_path:
+        beats_raw = release.read_json(beats_path)
+        beats = beats_raw if isinstance(beats_raw, list) else beats_raw.get("beats", [])
+        for beat in beats:
+            kw = str(beat.get("keyword") or beat.get("word") or beat.get("text") or "")
+            if not kw:
+                continue
+            occ = int(beat.get("occurrence", 1))
+            v_frame = int(beat.get("frame", beat.get("impact_frame", 0)))
+            matches = _phrase_times(new_rows, kw)
+            if not 1 <= occ <= len(matches):
+                issues.append(f"Beat keyword {kw!r} (occ {occ}) could not be matched cleanly.")
+                continue
+            delta = v_frame - round(matches[occ - 1][0] * fps)
+            if not -3 <= delta <= 1:
+                issues.append(f"Beat {beat.get('name', kw)!r} shifted outside -3..+1f sync (delta={delta}f).")
+
+    beat_map = _md_section(script_raw, r"Beat & Retention Map") or ""
+    hook_field = re.search(r"^Hook word:[ \t]*(.+)$", beat_map, re.M | re.I)
+    hook = _words_in(hook_field[1]) if hook_field and not _unfilled(hook_field[1]) else []
+    sentences = _script_sentences(_narration_from_text(script_raw))
+    opener = _words_in(sentences[0]) if sentences else []
+    cues_path = project / "audio" / "audio_cues.json"
+    windows = _twist_windows(release.read_json(cues_path)) if cues_path.is_file() else []
+    if opener:
+        metrics = _aligned_voice_metrics(candidate, windows, opener, hook, narration=narration)
+        if metrics["first_word_s"] > _HOOK_SECONDS or (metrics["hook_word_start_s"] or 0) > _HOOK_SECONDS:
+            issues.append("Replacement pushes opening or hook cue past 2.8s.")
+        if metrics["unexplained_trailing_silence_s"] > _MAX_VOICE_PAUSE_SECONDS:
+            issues.append("Replacement leaves excessive unexplained trailing silence.")
+    return issues
+
+
 def cmd_replace_narration(args: argparse.Namespace) -> None:
     root = Path(args.remotion_root).resolve()
     project = release.bundle_path(root, f"projects/{args.slug}")
@@ -1560,11 +1618,10 @@ def cmd_replace_narration(args: argparse.Namespace) -> None:
     try:
         if journal.exists():
             raise ValueError(f"A previous narration publication needs recovery from {journal}")
+        script_raw = script.read_text(encoding="utf-8-sig")
         narration = _words_in(_extract_script_voice_text(script))
         if not narration:
             raise ValueError("Complete the locked spoken script before replacing its audio")
-        old_words = release.read_json(words_path)
-        old_tokens = _timed_tokens(_normalized_aligned_words(old_words))
         cues = release.read_json(audio / "audio_cues.json")
         frames = int(cues["total_frames"])
         if frames <= 0 or cues.get("fps", 30) != 30:
@@ -1578,17 +1635,9 @@ def cmd_replace_narration(args: argparse.Namespace) -> None:
             cmd_align_voice(argparse.Namespace(input=args.input, wav_out=str(stage_voice), words_out=str(stage_words),
                            fps=30, script_text=str(script), engine="stable-ts", model=args.model, language="en", output=None))
             candidate = release.read_json(stage_words)
-            new_tokens = _timed_tokens(_normalized_aligned_words(candidate))
-            coverage, mapping = _alignment_coverage(narration, new_tokens)
-            _, previous = _alignment_coverage(narration, old_tokens)
-            if coverage < 0.98 or candidate["duration_s"] > frames / 30 + 1 / 30:
-                raise ValueError("Replacement narration fails coverage or exceeds the locked timeline")
-            two_clocks = set(previous) == set(mapping) and all(
-                abs(round(old_tokens[previous[i]][1] * 30) - round(new_tokens[mapping[i]][1] * 30)) <= 1
-                for i in previous)
-            plan = _blueprint_report(project / "PLAN.md", stage_words)
-            if not two_clocks or plan["issues"] or plan["total_frames"] != frames:
-                raise ValueError("Replacement changes the locked directing timing. Retime the blueprint and review it before promotion.")
+            timing_issues = _replacement_timing_ok(project, stage_words, candidate, script_raw, narration, frames, 30)
+            if timing_issues:
+                raise ValueError("Replacement changes the locked directing timing: " + "; ".join(timing_issues))
             cmd_sync_subtitles(argparse.Namespace(words_json=str(stage_words), fps=30, max_words=4,
                                accent_purple=args.accent_purple, accent_gold=args.accent_gold,
                                ts_out=str(stage_captions), output=str(stage / "caption-report.json")))
@@ -1622,6 +1671,17 @@ def cmd_replace_narration(args: argparse.Namespace) -> None:
                 shutil.rmtree(journal)
                 raise
             shutil.rmtree(journal)
+            manifest_path = root / "episode.json"
+            if not getattr(args, "no_reseal", False) and manifest_path.is_file() and (root / "node_modules").exists():
+                existing = release.read_json(manifest_path)
+                profile = existing.get("profile", "local-2k") if isinstance(existing, dict) else "local-2k"
+                cmd_seal_episode(argparse.Namespace(
+                    remotion_root=str(root),
+                    slug=args.slug,
+                    profile=profile,
+                    gl="angle" if sys.platform == "win32" else "swangle",
+                    output=str(manifest_path),
+                ))
             print("Narration, aligned words, karaoke captions and mastered mix promoted together")
     except (OSError, ValueError, TypeError, KeyError) as exc:
         fail(str(exc))
@@ -3574,6 +3634,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_voice.add_argument("--model", default="tiny")
     p_voice.add_argument("--accent-purple", default="")
     p_voice.add_argument("--accent-gold", default="")
+    p_voice.add_argument("--no-reseal", action="store_true", help="Skip re-sealing episode.json after promoting narration")
     p_voice.set_defaults(func=cmd_replace_narration)
     p_pkg = sub.add_parser("package-pc", help="Create a clean .zip bundle for Voidmetric PC Render Studio (excludes node_modules/temp caches)")
     p_pkg.add_argument("--remotion-root", required=True, help="Path to Remotion workspace root")

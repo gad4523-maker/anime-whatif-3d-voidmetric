@@ -218,21 +218,27 @@ Use the [release qualification workflow](references/RELEASE_QUALIFICATION.md) to
    - **Optional Uploaded `.VRM` (`vrm_core.ts`):** Drive via `playVrma` / `applyProceduralActing`, `setExpr(expr, t)` (`talk = false`!), `setGaze`/`lookAtWorld`, `attachPropToHand`, and `setFrame(f, 30)`.
    - Always call `root.updateMatrixWorld(true)` BEFORE bone-locking VFX or smear ribbons via `bone.localToWorld(...)` on layer `NOINK`.
 6. **Mandatory Automated Gates and Visual Look-Check**
-   - Pass ALL 4 checks BEFORE packaging: `npx tsc --noEmit` (`0` errors), `whatif_cli.py check-framing --story-ts ... --plan ...` (`PASS`), `whatif_cli.py check-camera --story-ts` (`PASS`), and `whatif_cli.py check-beats --story-ts ... --remotion-root ...` (`PASS`). The pacing report must show two distinct visual frames in f0..f84 and a largest visual gap of 135f or less. Declare meaningful nonverbal `VISUAL_BEATS` when an action does not change the shot.
+   - Pass ALL automated gates BEFORE packaging: `npx tsc --noEmit` (`0` errors), `whatif_cli.py check-framing --scene --story-ts ... --plan ... --height ...` (`PASS`), `whatif_cli.py check-camera --story-ts` (`PASS`), `whatif_cli.py check-determinism --story-ts ...` (`PASS`), and `whatif_cli.py check-beats --story-ts ... --shots-json ... --remotion-root ...` (`PASS`). The pacing report must show two distinct visual frames in f0..f84 and a largest visual gap of 135f or less. Declare meaningful nonverbal `VISUAL_BEATS` when an action does not change the shot.
    - Render every sampled frame of `EpisodeLookCheck3D` (`540×960`), tile into `preview_lookcheck_sheet.jpg`, and **visually inspect EVERY tile** — fix any blank frame-0, flipped/floating `.glb`, ghost T-pose outline, clipped limb, out-of-focus hero, untextured surface, or off-model detail!
 
 ### Stage 7 — Package `.zip` for Voidmetric PC Render Studio `v6.5` (Primary) & Final Delivery
 
-Seal the episode with `seal-episode` before packaging for release. Use `package-pc --draft` with preview builds while evidence is still being assembled.
+`seal-episode` enforces release script/lore traceability, `--scene` framing, anti-tripod `check-camera`, `check-determinism`, `check-beats`, mastering telemetry, `gltf-validator`, and Remotion composition identity before writing `episode.json`. Use `package-pc --draft` for Cloud handoff bundles that finish Tab 4 local AI audio or MP4 opening review on PC (Voidmetric PC Render Studio automatically records Tab 4 model provenance and re-seals existing `episode.json` bundles on audio injection).
 1. **DEFAULT CLOUD / CODEX DELIVERY (Codex / Gemini Tasks → Voidmetric PC Render Studio `v6.5` — Native 2K GPU):**
    - Confirm `workspace-remotion/public/assets/` contains all used `.glb`/`.vrm`/`.vrma` files, `projects/<slug>/out/shots.json` exists, and mastered `projects/<slug>/audio/mix.wav` (`-14.5 LUFS`) exists.
-   - Package cleanly via:
+   - Run `seal-episode` first if all release inputs (`voice.wav`, `provenance.json`, `out/hook-review.json`) are complete, then run `package-pc`; otherwise add `--draft` for pre-audio / pre-encode PC handoff:
      ```bash
+     # When all release inputs are complete:
+     python3 scripts/whatif_cli.py seal-episode \
+       --remotion-root ./workspace-remotion --slug <slug> --profile local-2k \
+       --output ./workspace-remotion/episode.json
      python3 scripts/whatif_cli.py package-pc \
-       --remotion-root ./workspace-remotion \
-       --slug <slug> \
-       --out-zip ./episode_<slug>_pc_bundle.zip \
-       --output /tmp/pkg_pc.json
+       --remotion-root ./workspace-remotion --slug <slug> --profile local-2k \
+       --out-zip ./episode_<slug>_pc_bundle.zip --output /tmp/pkg_pc.json
+     # Or for pre-MP4 / pre-Tab-4 Cloud handoff:
+     python3 scripts/whatif_cli.py package-pc --draft \
+       --remotion-root ./workspace-remotion --slug <slug> \
+       --out-zip ./episode_<slug>_pc_bundle.zip --output /tmp/pkg_pc.json
      ```
    - Verify `/tmp/pkg_pc.json` shows `contains_mastered_mix_wav: true`, `contains_shots_json: true`, and lists every `.glb`/`.vrm`/`.vrma` inside `bundled_3d_assets`!
    - Deliver `./episode_<slug>_pc_bundle.zip` + `preview_cast_sheet.jpg` + `preview_lookcheck_sheet.jpg` + **ready-to-paste `Tab 4 Local AI Audio` prompts** (`Kokoro-82M` narrator script, 5–8 bespoke `MOSS-SoundEffect-v2.0` SFX prompts, 1 bespoke `ACE-Step 1.5 Turbo` instrumental BGM prompt) + concise QA summary for 1-click drag-and-drop into **Voidmetric PC Render Studio `v6.5`** (`http://127.0.0.1:7860`: inject Tab 4 audio -> click **Start PC Render** for native **2K `1440×2560`, 30 fps**).
