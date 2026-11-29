@@ -40,7 +40,7 @@ def _env_cfg(args: argparse.Namespace) -> tuple[str, str]:
 
 def _req_json(url: str, token: str, method: str = "GET", payload: dict[str, Any] | None = None, timeout: int = 60) -> dict[str, Any]:
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    headers = {"Authorization": f"Bearer {token}", "User-Agent": "Voidmetric-Bridge/6.5"}
+    headers = {"Authorization": f"Bearer {token}", "User-Agent": "Voidmetric-Bridge/6.5", "ngrok-skip-browser-warning": "1"}
     if data is not None:
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
