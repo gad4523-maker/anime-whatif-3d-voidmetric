@@ -60,6 +60,8 @@ export type AnimeMatOpts = {
   faceSdf?: boolean;
   /** Optional custom 2D SDF face shadow threshold texture (overrides procedural multi-zone SDF map) */
   faceSdfMap?: THREE.Texture | null;
+  /** Optional SDF cheek/jaw terminator softness multiplier (default `1.0`) */
+  faceShadowSoftness?: number;
   /** Enable Kajiya-Kay anisotropic "Angel Ring" anime hair specular highlight! */
   isHair?: boolean;
   /** Angel-Ring hair highlight color (default warm-white `#fff5ec`) */
@@ -228,6 +230,7 @@ uniform float uIsFace;
 uniform float uFaceSdf;
 uniform float uHasFaceSdfMap;
 uniform sampler2D uFaceSdfMap;
+uniform float uFaceShadowSoftness;
 uniform float uIsHair;
 uniform vec3 uHairRingColor;
 uniform float uHairRingStrength;
@@ -276,21 +279,27 @@ void main() {
   float lit = smoothstep(mix(-0.04, -0.02, uIsFace), mix(0.08, 0.04, uIsFace), ndl);
 
   if (uIsFace > 0.5 && uFaceSdf > 0.5) {
-    vec2 fwdXZ = normalize(vec2(vObjFwd.x, vObjFwd.z) + vec2(1e-5, 0.0));
-    vec2 rgtXZ = normalize(vec2(vObjRight.x, vObjRight.z) + vec2(1e-5, 0.0));
-    vec2 lgtXZ = normalize(vec2(L.x, L.z) + vec2(1e-5, 0.0));
-    float fDotL = dot(fwdXZ, lgtXZ);          // +1 front-lit, -1 back-lit
-    float rDotL = dot(rgtXZ, lgtXZ);          // sign selects which cheek receives light
-    vec2 sdfUv = vec2(rDotL >= 0.0 ? vUv.x : (1.0 - vUv.x), vUv.y);
+    // Project light into full 3D head-local basis so tilted/pitched heads preserve cheek, jaw & brow SDF contours
+    vec3 headRight = normalize(vObjRight);
+    vec3 headUp = normalize(vObjUp);
+    vec3 headFwd = normalize(vObjFwd);
+    float fDotL = dot(headFwd, L);
+    float rDotL = dot(headRight, L);
+    float uDotL = dot(headUp, L);
+    vec2 lgtHeadXZ = vec2(rDotL, fDotL);
+    float xzLen = length(lgtHeadXZ);
+    float horizSign = rDotL >= 0.0 ? 1.0 : -1.0;
+    vec2 sdfUv = vec2(horizSign > 0.0 ? vUv.x : (1.0 - vUv.x), vUv.y);
     float sdfThresh = uHasFaceSdfMap > 0.5
       ? texture2D(uFaceSdfMap, sdfUv).r
       : evalAnalyticFaceSdf(sdfUv);
-    // Remap horizontal light yaw into [0..1] shadow sweep (keeps front-lit faces cleanly open, dramatic side/rim shadow!)
-    float lightSweep = clamp(0.5 - 0.52 * fDotL, 0.0, 1.0);
-    float sdfFeather = uHasFaceSdfMap > 0.5 ? 0.022 : 0.032;
+    // Combine head-local horizontal yaw + vertical pitch cue (top-down sun stays natural without clipping chin)
+    float fNorm = xzLen > 1e-4 ? (fDotL / xzLen) : 1.0;
+    float pitchBias = clamp(uDotL * 0.14, -0.10, 0.12);
+    float lightSweep = clamp(0.5 - 0.50 * fNorm - pitchBias, 0.0, 1.0);
+    float sdfFeather = (uHasFaceSdfMap > 0.5 ? 0.022 : 0.032) * max(0.25, uFaceShadowSoftness);
     float sdfLit = smoothstep(lightSweep - sdfFeather, lightSweep + sdfFeather, sdfThresh);
-    // Keep front-facing pixels under clean SDF face shadow while back-of-head uses normal cel shading
-    float frontFaceMask = smoothstep(-0.05, 0.25, dot(N, normalize(vObjFwd)));
+    float frontFaceMask = smoothstep(-0.05, 0.25, dot(N, headFwd));
     lit = mix(lit, sdfLit, frontFaceMask);
   }
 
@@ -407,6 +416,7 @@ export function makeAnimeMat(opts: AnimeMatOpts = {}): THREE.ShaderMaterial {
       uFaceSdf: { value: useFaceSdf },
       uHasFaceSdfMap: { value: resolvedFaceSdfMap ? 1.0 : 0.0 },
       uFaceSdfMap: { value: resolvedFaceSdfMap },
+      uFaceShadowSoftness: { value: opts.faceShadowSoftness ?? 1.0 },
       uIsHair: { value: opts.isHair ? 1.0 : 0.0 },
       uHairRingColor: { value: new THREE.Color(opts.hairRingColor ?? "#fff6ee") },
       uHairRingStrength: { value: opts.hairRingStrength ?? (opts.isHair ? 0.44 : 0.0) },
@@ -1885,6 +1895,8 @@ export type AnimeFaceOpts = {
   eyeScale?: number;
   /** Optional deterministic blink timing seed so multiple characters on-screen never blink in robotic unison! */
   blinkSeed?: number;
+  /** Bounded LRU cache cap per face controller (default 16 textures, disposing oldest unused variants to cap VRAM) */
+  maxCacheEntries?: number;
   /** Optional character-specific overlay (e.g. Senku's stone cracks, Sukuna's markings, Gojo's Six Eyes, Luffy's scar!) */
   customDraw?: (ctx: CanvasRenderingContext2D, w: number, h: number, layout: AnimeFaceLayout) => void;
 };
@@ -2358,6 +2370,10 @@ export type AnimeFaceController = {
   getTexture: (expr: AnimeExpr, blink?: boolean, mouthOpen?: 0 | 1 | 2, gaze?: [number, number]) => THREE.CanvasTexture;
   /** Optional grayscale iris/catchlight emissive mask calibrated 1:1 to `eyeShape`/`gaze` for HDR eye-power glow! */
   getEmissiveTexture: (expr?: AnimeExpr, blink?: boolean, gaze?: [number, number]) => THREE.CanvasTexture;
+  /** Dispose all cached canvas textures owned by this face controller. */
+  dispose: () => void;
+  /** Return live LRU texture cache counts for VRAM diagnostics. */
+  cacheStats: () => { faceTextures: number; emissiveTextures: number; maxEntries: number };
 };
 
 const VALID_ANIME_EXPRS = new Set<string>([
@@ -2428,6 +2444,7 @@ export function paintAnimeEyeEmissiveTex(opts: Pick<AnimeFaceOpts, "expr" | "bli
 export function createAnimeFaceController(
   baseOpts: Omit<AnimeFaceOpts, "blink" | "mouthOpen"> = {}
 ): AnimeFaceController {
+  const maxEntries = Math.max(2, Math.round(baseOpts.maxCacheEntries ?? 16));
   const cache = new Map<string, THREE.CanvasTexture>();
   const emCache = new Map<string, THREE.CanvasTexture>();
   let boundMat: THREE.ShaderMaterial | null = null;
@@ -2436,6 +2453,35 @@ export function createAnimeFaceController(
   let curBlink = false;
   let curMouth: 0 | 1 | 2 = 0;
   let curGaze: [number, number] = baseOpts.gaze ? [...baseOpts.gaze] : [0, 0];
+
+  const lruGet = (m: Map<string, THREE.CanvasTexture>, key: string): THREE.CanvasTexture | undefined => {
+    const hit = m.get(key);
+    if (hit !== undefined) {
+      m.delete(key);
+      m.set(key, hit);
+    }
+    return hit;
+  };
+
+  const lruSet = (
+    m: Map<string, THREE.CanvasTexture>,
+    key: string,
+    tex: THREE.CanvasTexture,
+    protectedTex?: THREE.Texture | null
+  ) => {
+    m.set(key, tex);
+    while (m.size > maxEntries) {
+      let evicted = false;
+      for (const [oldKey, oldTex] of m.entries()) {
+        if (oldKey === key || oldTex === protectedTex) continue;
+        m.delete(oldKey);
+        oldTex.dispose();
+        evicted = true;
+        break;
+      }
+      if (!evicted) break;
+    }
+  };
 
   const normalizeExpr = (raw: string): AnimeExpr => {
     if (VALID_ANIME_EXPRS.has(raw)) return raw as AnimeExpr;
@@ -2456,10 +2502,11 @@ export function createAnimeFaceController(
     const gx = qGaze(gaze[0]);
     const gy = qGaze(gaze[1]);
     const key = `${expr}|${blink ? 1 : 0}|${mouthOpen}|${gx}|${gy}`;
-    let tex = cache.get(key);
+    let tex = lruGet(cache, key);
     if (!tex) {
       tex = paintAnimeFaceTex({ ...baseOpts, expr, blink, mouthOpen, gaze: [gx, gy] });
-      cache.set(key, tex);
+      const activeMap = boundMat?.uniforms?.uMap?.value as THREE.Texture | null | undefined;
+      lruSet(cache, key, tex, activeMap);
     }
     return tex;
   };
@@ -2472,7 +2519,7 @@ export function createAnimeFaceController(
     const gx = qGaze(gaze[0]);
     const gy = qGaze(gaze[1]);
     const key = `${expr}|${blink ? 1 : 0}|${gx}|${gy}`;
-    let tex = emCache.get(key);
+    let tex = lruGet(emCache, key);
     if (!tex) {
       tex = paintAnimeEyeEmissiveTex({
         expr,
@@ -2481,7 +2528,8 @@ export function createAnimeFaceController(
         eyeShape: baseOpts.eyeShape,
         eyeScale: baseOpts.eyeScale,
       });
-      emCache.set(key, tex);
+      const activeEm = boundMat?.uniforms?.uEmissiveMap?.value as THREE.Texture | null | undefined;
+      lruSet(emCache, key, tex, activeEm);
     }
     return tex;
   };
@@ -2545,6 +2593,17 @@ export function createAnimeFaceController(
       curMouth = talk && t >= 0 ? (([0, 1, 2, 1, 2, 0] as const)[Math.floor(t * 9.0) % 6]) : 0;
       applyCurrent();
     },
+    dispose: () => {
+      for (const tex of cache.values()) tex.dispose();
+      for (const tex of emCache.values()) tex.dispose();
+      cache.clear();
+      emCache.clear();
+    },
+    cacheStats: () => ({
+      faceTextures: cache.size,
+      emissiveTextures: emCache.size,
+      maxEntries,
+    }),
   };
 }
 

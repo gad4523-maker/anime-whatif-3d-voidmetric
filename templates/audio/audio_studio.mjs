@@ -600,13 +600,39 @@ function main() {
   writeWav(path.join(HERE, "stem_music.wav"), music.clone().gain(stemScale), 24);
   writeWav(path.join(HERE, "stem_sfx.wav"), sfx.clone().gain(stemScale), 24);
 
+  const voTakesPath = fs.existsSync(VOICE_WAV)
+    ? path.join(path.dirname(VOICE_WAV), "vo_takes.json")
+    : path.resolve(HERE, "../voice/vo_takes.json");
+  let voTakesSha256 = null;
+  let selectedVoTake = null;
+  if (fs.existsSync(voTakesPath)) {
+    const voRaw = fs.readFileSync(voTakesPath);
+    voTakesSha256 = createHash("sha256").update(voRaw).digest("hex");
+    try {
+      const parsed = JSON.parse(voRaw.toString("utf-8").replace(/^\uFEFF/, ""));
+      selectedVoTake = parsed.selected_take ?? parsed.selected_id ?? parsed.winner ?? null;
+      if (hasVoice && parsed.selected_voice_sha256) {
+        const curVoiceSha = createHash("sha256").update(fs.readFileSync(VOICE_WAV)).digest("hex");
+        if (parsed.selected_voice_sha256 !== curVoiceSha) {
+          throw new Error(`vo_takes.json selected_voice_sha256 (${parsed.selected_voice_sha256}) != voice.wav (${curVoiceSha})`);
+        }
+      }
+    } catch (err) {
+      throw new Error(`Invalid vo_takes.json at ${voTakesPath}: ${err.message}`);
+    }
+  }
+
   const finalLufs = measureLUFS(master);
   const finalTp = measureTruePeakDb(master);
+  const voiceSha256 = hasVoice ? createHash("sha256").update(fs.readFileSync(VOICE_WAV)).digest("hex") : null;
+  const wordsSha256 = fs.existsSync(WORDS_JSON) ? createHash("sha256").update(fs.readFileSync(WORDS_JSON)).digest("hex") : null;
   fs.writeFileSync(path.join(path.dirname(OUT_MIX), "mastering.json"), JSON.stringify({
     schema_version: 1, lufs: finalLufs, true_peak_estimate_dbtp: finalTp,
     mix_sha256: createHash("sha256").update(fs.readFileSync(OUT_MIX)).digest("hex"),
-    voice_sha256: hasVoice ? createHash("sha256").update(fs.readFileSync(VOICE_WAV)).digest("hex") : null,
-    words_sha256: fs.existsSync(WORDS_JSON) ? createHash("sha256").update(fs.readFileSync(WORDS_JSON)).digest("hex") : null,
+    voice_sha256: voiceSha256,
+    words_sha256: wordsSha256,
+    vo_takes_sha256: voTakesSha256,
+    selected_vo_take: selectedVoTake,
     limiter_peak_gr_db: -limWorst, glue_peak_gr_db: glueGr, voice_crest_peak_gr_db: voiceCrestGr,
     duration_s: durS, has_voice: hasVoice,
   }, null, 2) + "\n");
@@ -624,6 +650,7 @@ function main() {
     `- **Music Source:** \`${musicSource}\` (\`${finalMusicLufs.toFixed(2)} LUFS\`) | **Twist Silences:** \`${silenceDesc}\``,
     `- **SFX Stem (Active):** \`${finalSfxAct.toFixed(2)} LUFS\` | **Cues Placed:** \`${allCues.length}\` (auto-snapped from \`events.json\`: \`${picEvents.length}\`) | **Pre-Impact Rises:** \`${rises.length}\``,
     `- **Voiceover Stem:** ${hasVoice ? `\`${finalVoiceLufs.toFixed(2)} LUFS\` (${voiceUntouched ? "untouched" : "subsonic HPF + gentle sibilance/crest guard"} + dual-band 340Hz/2.4kHz bed carve)` : "*(instrumental / SFX test render — no voice.wav)*"}`,
+    `- **VO Takes Receipt:** ${voTakesSha256 ? `\`${selectedVoTake ?? "unspecified"}\` (\`sha256:${voTakesSha256.slice(0, 12)}...\`)` : "*(no vo_takes.json recorded)*"}`,
     ``,
     `## Cue Sheet`,
     ...(cueLog.length ? cueLog : ["- *(no SFX cues configured yet)*"]),

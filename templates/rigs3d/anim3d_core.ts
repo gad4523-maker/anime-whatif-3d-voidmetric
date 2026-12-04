@@ -720,3 +720,79 @@ export function bakeSpringChain(opts: {
     },
   };
 }
+
+export type TimingStepSpec = {
+  /** Base shot start frame (`0`-indexed in timeline) so stepped holds never depend on worker history. */
+  shotStart: number;
+  /** Number of 30 fps frames per distinct held pose (`1` = ones/smooth, `2` = twos/15pfs, `3` = threes/10fps). */
+  step?: 1 | 2 | 3;
+  /** Inclusive `[start, end]` frame windows that drop to smooth on-ones (`step=1`) for explosive contact/acceleration. */
+  onesWindows?: readonly [number, number][];
+};
+
+export type MultiTrackTiming = {
+  body: number;
+  face: number;
+  hands: number;
+  secondary: number;
+};
+
+/**
+ * Deterministic stepped anime timing primitive (`stepPoseFrame`):
+ * Quantizes integer frames against an explicit `shotStart` anchor so parallel 4-worker renders
+ * produce identical poses while leaving camera, DOF, subtitles, and audio smooth at 30 fps.
+ */
+export function stepPoseFrame(frame: number, spec: TimingStepSpec): number {
+  const f = Math.round(frame);
+  const step = Math.max(1, Math.min(3, Math.round(spec.step ?? 2)));
+  if (step === 1) return f;
+  if (spec.onesWindows?.some(([a, b]) => f >= Math.round(a) && f <= Math.round(b))) {
+    return f;
+  }
+  const rel = Math.max(0, f - Math.round(spec.shotStart));
+  return Math.round(spec.shotStart) + Math.floor(rel / step) * step;
+}
+
+/**
+ * Evaluate independent stepped timing tracks (`body`, `face`, `hands`, `secondary`) from one frame integer.
+ * Keeps facial blinks/eye-flicks on crisp beats while holding major body keys on twos/threes for sakuga weight.
+ */
+export function evaluateSteppedTracks(
+  frame: number,
+  shotStart: number,
+  opts: {
+    bodyStep?: 1 | 2 | 3;
+    faceStep?: 1 | 2 | 3;
+    handsStep?: 1 | 2 | 3;
+    secondaryStep?: 1 | 2 | 3;
+    onesWindows?: readonly [number, number][];
+  } = {}
+): MultiTrackTiming {
+  const wins = opts.onesWindows;
+  return {
+    body: stepPoseFrame(frame, { shotStart, step: opts.bodyStep ?? 2, onesWindows: wins }),
+    face: stepPoseFrame(frame, { shotStart, step: opts.faceStep ?? 1, onesWindows: wins }),
+    hands: stepPoseFrame(frame, { shotStart, step: opts.handsStep ?? 2, onesWindows: wins }),
+    secondary: stepPoseFrame(frame, { shotStart, step: opts.secondaryStep ?? 1, onesWindows: wins }),
+  };
+}
+
+/**
+ * Anime Anticipation -> Snap -> Asymmetric Overshoot-Settle scalar curve for normalized `u in [0..1]`.
+ * Zero worker memory — pure closed-form timing curve.
+ */
+export function evaluateAnticipationEase(u: number, anticipation = 0.14, overshoot = 0.08): number {
+  const t = Math.max(0, Math.min(1, u));
+  if (t < 0.22) {
+    const p = t / 0.22;
+    return -anticipation * Math.sin(p * Math.PI);
+  }
+  if (t < 0.62) {
+    const p = (t - 0.22) / 0.4;
+    const ease = 1 - Math.pow(1 - p, 3);
+    return ease * (1 + overshoot);
+  }
+  const p = (t - 0.62) / 0.38;
+  const decay = 1 - Math.pow(1 - p, 2);
+  return (1 + overshoot) * (1 - decay) + decay;
+}

@@ -57,6 +57,8 @@ export type GripContactSpec = {
   posToleranceM?: number;
   angleToleranceDeg?: number;
   maxTransferJumpM?: number;
+  applyScale?: boolean;
+  samplePointsLocal?: readonly [number, number, number][];
   forbiddenBoxes?: readonly THREE.Object3D[];
 };
 
@@ -66,14 +68,18 @@ export type GripCheckSample = {
   posErrorM: number;
   axisAngleDeg: number;
   rollAngleDeg: number;
+  signedAxisDeg: number;
+  signedRollDeg: number;
   guardClearanceM: number | null;
   minGuardClearance: number;
   penetrationCount: number;
+  mirroredHand: boolean;
   posToleranceM: number;
   angleToleranceDeg: number;
   maxTransferJumpM: number;
   worldPos: [number, number, number];
   worldAxisY: [number, number, number];
+  worldAxisZ: [number, number, number];
   pass: boolean;
   reasons: string[];
 };
@@ -95,10 +101,22 @@ export function makeGripMatrix(
   return new THREE.Matrix4().compose(_posTmp, _quatTmp, _sclTmp);
 }
 
+function orthonormalBasis(m: THREE.Matrix4): { x: THREE.Vector3; y: THREE.Vector3; z: THREE.Vector3 } {
+  const x = new THREE.Vector3();
+  const y = new THREE.Vector3();
+  const z = new THREE.Vector3();
+  m.extractBasis(x, y, z);
+  y.normalize();
+  z.addScaledVector(y, -z.dot(y)).normalize();
+  x.crossVectors(y, z).normalize();
+  return { x, y, z };
+}
+
 /**
  * Constraint-based prop contact solver:
  * Evaluates `worldProp = worldFromHand * handFromGrip * inverse(propFromGrip)`.
- * When `owner === "hand"`, writes local position & quaternion into `spec.prop` so it tracks the evaluated hand cleanly.
+ * When `owner === "hand"`, writes local position & quaternion (and optional scale if `applyScale: true`) into `spec.prop`.
+ * Handles mirrored (`det < 0`) hand transforms via positive-handed orthonormalization.
  */
 export function solveGripTransform(spec: GripContactSpec): THREE.Matrix4 {
   spec.hand.updateWorldMatrix(true, false);
@@ -113,9 +131,16 @@ export function solveGripTransform(spec: GripContactSpec): THREE.Matrix4 {
       spec.prop.parent.updateWorldMatrix(true, false);
       localProp = spec.prop.parent.matrixWorld.clone().invert().multiply(worldProp);
     }
-    localProp.decompose(_posTmp, _quatTmp, _sclTmp);
-    spec.prop.position.copy(_posTmp);
+    const pos = new THREE.Vector3().setFromMatrixPosition(localProp);
+    const { x, y, z } = orthonormalBasis(localProp);
+    const rotMat = new THREE.Matrix4().makeBasis(x, y, z);
+    _quatTmp.setFromRotationMatrix(rotMat);
+    spec.prop.position.copy(pos);
     spec.prop.quaternion.copy(_quatTmp);
+    if (spec.applyScale) {
+      localProp.decompose(_posTmp, new THREE.Quaternion(), _sclTmp);
+      spec.prop.scale.set(Math.abs(_sclTmp.x), Math.abs(_sclTmp.y), Math.abs(_sclTmp.z));
+    }
     spec.prop.updateMatrixWorld(true);
   }
   return worldProp;
@@ -130,38 +155,37 @@ function isTreeVisible(node: THREE.Object3D): boolean {
   return true;
 }
 
-/** Evaluate positional residual, primary/roll axis agreement, guard clearance, and forbidden penetration in world space. */
+function signedAngleAround(from: THREE.Vector3, to: THREE.Vector3, refAxis: THREE.Vector3): number {
+  const cross = new THREE.Vector3().crossVectors(from, to);
+  const sinA = cross.dot(refAxis);
+  const cosA = THREE.MathUtils.clamp(from.dot(to), -1, 1);
+  return THREE.MathUtils.radToDeg(Math.atan2(sinA, cosA));
+}
+
+/** Evaluate positional residual, primary/roll signed & unsigned orientation, guard clearance, and multi-landmark penetration. */
 export function evaluateGripContact(spec: GripContactSpec): GripCheckSample {
   spec.hand.updateWorldMatrix(true, false);
   spec.prop.updateWorldMatrix(true, false);
 
+  const mirroredHand = spec.hand.matrixWorld.determinant() < 0;
   const expectedGripWorld = spec.hand.matrixWorld.clone().multiply(spec.handFromGrip);
   const actualGripWorld = spec.prop.matrixWorld.clone().multiply(spec.propFromGrip);
 
   const expPos = new THREE.Vector3().setFromMatrixPosition(expectedGripWorld);
   const actPos = new THREE.Vector3().setFromMatrixPosition(actualGripWorld);
 
-  const expX = new THREE.Vector3();
-  const expY = new THREE.Vector3();
-  const expZ = new THREE.Vector3();
-  expectedGripWorld.extractBasis(expX, expY, expZ);
-  expY.normalize();
-  expZ.normalize();
-
-  const actX = new THREE.Vector3();
-  const actY = new THREE.Vector3();
-  const actZ = new THREE.Vector3();
-  actualGripWorld.extractBasis(actX, actY, actZ);
-  actY.normalize();
-  actZ.normalize();
+  const expB = orthonormalBasis(expectedGripWorld);
+  const actB = orthonormalBasis(actualGripWorld);
 
   const posErrorM = expPos.distanceTo(actPos);
   const axisAngleDeg = THREE.MathUtils.radToDeg(
-    Math.acos(THREE.MathUtils.clamp(expY.dot(actY), -1, 1))
+    Math.acos(THREE.MathUtils.clamp(expB.y.dot(actB.y), -1, 1))
   );
   const rollAngleDeg = THREE.MathUtils.radToDeg(
-    Math.acos(THREE.MathUtils.clamp(expZ.dot(actZ), -1, 1))
+    Math.acos(THREE.MathUtils.clamp(expB.z.dot(actB.z), -1, 1))
   );
+  const signedAxisDeg = signedAngleAround(expB.y, actB.y, expB.x);
+  const signedRollDeg = signedAngleAround(expB.z, actB.z, expB.y);
 
   const minGuardClearance = spec.minGuardClearance ?? 0.035;
   let guardClearanceM: number | null = null;
@@ -174,12 +198,27 @@ export function evaluateGripContact(spec: GripContactSpec): GripCheckSample {
 
   let penetrationCount = 0;
   if (spec.forbiddenBoxes?.length) {
+    const samplePts: THREE.Vector3[] = [];
+    if (spec.samplePointsLocal?.length) {
+      for (const pt of spec.samplePointsLocal) {
+        samplePts.push(new THREE.Vector3(pt[0], pt[1], pt[2]).applyMatrix4(spec.prop.matrixWorld));
+      }
+    } else {
+      samplePts.push(actPos.clone());
+      if (spec.guardY !== undefined) {
+        samplePts.push(new THREE.Vector3(0, spec.guardY, 0).applyMatrix4(spec.prop.matrixWorld));
+        samplePts.push(new THREE.Vector3(0, spec.guardY + 0.18, 0).applyMatrix4(spec.prop.matrixWorld));
+      }
+    }
     const box = new THREE.Box3();
     for (const blocker of spec.forbiddenBoxes) {
       if (!isTreeVisible(blocker)) continue;
       box.setFromObject(blocker);
-      if (!box.isEmpty() && box.containsPoint(actPos)) {
-        penetrationCount += 1;
+      if (box.isEmpty()) continue;
+      for (const pt of samplePts) {
+        if (box.containsPoint(pt)) {
+          penetrationCount += 1;
+        }
       }
     }
   }
@@ -188,8 +227,25 @@ export function evaluateGripContact(spec: GripContactSpec): GripCheckSample {
   const angleToleranceDeg = spec.angleToleranceDeg ?? 15;
   const maxTransferJumpM = spec.maxTransferJumpM ?? 0.02;
 
+  const finiteOk =
+    Number.isFinite(posErrorM) &&
+    Number.isFinite(axisAngleDeg) &&
+    Number.isFinite(rollAngleDeg) &&
+    Number.isFinite(actPos.x) &&
+    Number.isFinite(actPos.y) &&
+    Number.isFinite(actPos.z) &&
+    Number.isFinite(actB.y.x) &&
+    Number.isFinite(actB.y.y) &&
+    Number.isFinite(actB.y.z) &&
+    Number.isFinite(actB.z.x) &&
+    Number.isFinite(actB.z.y) &&
+    Number.isFinite(actB.z.z) &&
+    (guardClearanceM === null || Number.isFinite(guardClearanceM));
+
   const reasons: string[] = [];
-  if (spec.owner !== "released") {
+  if (!finiteOk) {
+    reasons.push("nonfinite grip transform or residual");
+  } else if (spec.owner !== "released") {
     if (posErrorM > posToleranceM) {
       reasons.push(`posErrorM=${posErrorM.toFixed(4)}m > ${posToleranceM.toFixed(4)}m`);
     }
@@ -210,17 +266,21 @@ export function evaluateGripContact(spec: GripContactSpec): GripCheckSample {
   return {
     id: spec.id,
     owner: spec.owner,
-    posErrorM: Number(posErrorM.toFixed(5)),
-    axisAngleDeg: Number(axisAngleDeg.toFixed(3)),
-    rollAngleDeg: Number(rollAngleDeg.toFixed(3)),
-    guardClearanceM: guardClearanceM !== null ? Number(guardClearanceM.toFixed(5)) : null,
+    posErrorM: Number.isFinite(posErrorM) ? Number(posErrorM.toFixed(5)) : Number.NaN,
+    axisAngleDeg: Number.isFinite(axisAngleDeg) ? Number(axisAngleDeg.toFixed(3)) : Number.NaN,
+    rollAngleDeg: Number.isFinite(rollAngleDeg) ? Number(rollAngleDeg.toFixed(3)) : Number.NaN,
+    signedAxisDeg: Number.isFinite(signedAxisDeg) ? Number(signedAxisDeg.toFixed(3)) : Number.NaN,
+    signedRollDeg: Number.isFinite(signedRollDeg) ? Number(signedRollDeg.toFixed(3)) : Number.NaN,
+    guardClearanceM: guardClearanceM !== null && Number.isFinite(guardClearanceM) ? Number(guardClearanceM.toFixed(5)) : null,
     minGuardClearance,
     penetrationCount,
+    mirroredHand,
     posToleranceM,
     angleToleranceDeg,
     maxTransferJumpM,
     worldPos: [Number(actPos.x.toFixed(5)), Number(actPos.y.toFixed(5)), Number(actPos.z.toFixed(5))],
-    worldAxisY: [Number(actY.x.toFixed(5)), Number(actY.y.toFixed(5)), Number(actY.z.toFixed(5))],
+    worldAxisY: [Number(actB.y.x.toFixed(5)), Number(actB.y.y.toFixed(5)), Number(actB.y.z.toFixed(5))],
+    worldAxisZ: [Number(actB.z.x.toFixed(5)), Number(actB.z.y.toFixed(5)), Number(actB.z.z.toFixed(5))],
     pass: reasons.length === 0,
     reasons,
   };

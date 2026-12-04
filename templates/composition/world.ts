@@ -142,7 +142,8 @@ export class EpisodeWorld {
     const toCam = new THREE.Vector3().subVectors(cam.position, look).normalize();
     const camRight = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), toCam).normalize();
     const heroLight = toCam.clone().multiplyScalar(0.72).addScaledVector(camRight, 0.46).add(new THREE.Vector3(0, 0.56, 0)).normalize();
-    ANIME_LIGHT.uLightDir.value.copy(sDir).lerp(heroLight, 0.72).normalize();
+    const camBias = THREE.MathUtils.clamp((story as { CHAR_LIGHT_CAMERA_BIAS?: number }).CHAR_LIGHT_CAMERA_BIAS ?? 0.32, 0, 1);
+    ANIME_LIGHT.uLightDir.value.copy(sDir).lerp(heroLight, camBias).normalize();
     ANIME_LIGHT.uKeyColor.value.setRGB(...L.charTint);
     ANIME_LIGHT.uAmbientTint.value.setRGB(...L.charAmbient);
     ANIME_LIGHT.uRimTint.value.set(L.charRimTint);

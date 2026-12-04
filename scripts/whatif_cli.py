@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import glob
+import hashlib
 import json
 import math
 import os
@@ -214,12 +215,134 @@ def cmd_check_blueprint(args: argparse.Namespace) -> None:
     print(f"Directing blueprint PASS ({len(report['shots'])} shots, {report['total_frames']} frames).")
 
 
+MANAGED_BRIDGE_ENGINE_FILES = (
+    ("engine/ink.ts", "ink.ts"),
+    ("engine/lensblur.ts", "lensblur.ts"),
+    ("engine/whipblur.ts", "whipblur.ts"),
+    ("engine/grade.ts", "grade.ts"),
+    ("engine/filmoptics.ts", "filmoptics.ts"),
+    ("engine/kuwahara.ts", "kuwahara.ts"),
+    ("engine/ao.ts", "ao.ts"),
+    ("engine/shade.ts", "shade.ts"),
+    ("engine/cardshade.ts", "cardshade.ts"),
+)
+MANAGED_EPISODE_SRC_ENGINE_FILES = (
+    ("rigs3d/rig3d_core.ts", "rig3d_core.ts"),
+    ("rigs3d/rig3d_mc.ts", "rig3d_mc.ts"),
+    ("rigs3d/gltf_source.ts", "gltf_source.ts"),
+    ("rigs3d/anim3d_core.ts", "anim3d_core.ts"),
+    ("rigs3d/props3d_core.ts", "props3d_core.ts"),
+    ("rigs3d/vrm_core.ts", "vrm_core.ts"),
+    ("rigs3d/asset3d_core.ts", "asset3d.ts"),
+    ("vfx/vfx3d_core.ts", "vfx3d.ts"),
+    ("vfx/destruct3d_core.ts", "destruct3d.ts"),
+    ("vfx/particles3d_core.ts", "particles3d.ts"),
+    ("composition/world_fx_core.ts", "world_fx.ts"),
+    ("composition/Subtitles.tsx", "Subtitles.tsx"),
+    ("composition/caption_layout.ts", "caption_layout.ts"),
+    ("composition/sakuga_fx.tsx", "sakuga_fx.tsx"),
+    ("composition/cam3d_core.ts", "cam3d_core.ts"),
+    ("composition/env3d_core.ts", "env3d_core.ts"),
+    ("composition/lights.ts", "lights.ts"),
+    ("composition/scene_framing.ts", "scene_framing.ts"),
+    ("composition/LookCheck3D.tsx", "LookCheck3D.tsx"),
+)
+MANAGED_EPISODE_AUDIO_ENGINE_FILES = (
+    ("audio/dsp_core.mjs", "dsp_core.mjs"),
+    ("audio/phys_sfx.mjs", "phys_sfx.mjs"),
+    ("audio/phys_inst.mjs", "phys_inst.mjs"),
+    ("audio/audio_studio.mjs", "audio_studio.mjs"),
+    ("audio/mix_template.py", "mix_episode.py"),
+    ("audio/dsp.py", "dsp.py"),
+)
+PROTECTED_AUTHORED_FILES = (
+    "story.ts", "cast.ts", "world.ts", "rig3d_guest.ts", "subtitles_data.ts",
+    "directing_data.ts", "EpisodeShort.tsx", "CastSheet3D.tsx",
+    "SCRIPT.md", "LORE_FACT_SHEET.md", "PLAN.md", "audio_cues.json",
+)
+
+
+def _git_commit_short() -> str:
+    proc = subprocess.run(["git", "-C", str(PACK_ROOT), "rev-parse", "--short", "HEAD"], capture_output=True, text=True)
+    return proc.stdout.strip() if proc.returncode == 0 and proc.stdout.strip() else "unknown"
+
+
+def _sync_managed_engine_files(remotion_root: Path, slug: str | None = None, dry_run: bool = False) -> dict[str, Any]:
+    pairs: list[tuple[Path, Path]] = [
+        (TEMPLATES_DIR / "starter-remotion" / "src" / "voidmetric_deps.d.ts", remotion_root / "src" / "voidmetric_deps.d.ts"),
+    ]
+    bridge_dir = remotion_root / "src" / "videos" / "bridge"
+    for src_rel, dst_name in MANAGED_BRIDGE_ENGINE_FILES:
+        pairs.append((TEMPLATES_DIR / src_rel, bridge_dir / dst_name))
+
+    slugs: list[str] = []
+    if slug:
+        slugs = [slug]
+    elif (remotion_root / "src" / "videos").is_dir():
+        slugs = sorted(p.name for p in (remotion_root / "src" / "videos").iterdir() if p.is_dir() and p.name != "bridge")
+
+    for ep in slugs:
+        ep_src = remotion_root / "src" / "videos" / ep
+        ep_aud = remotion_root / "projects" / ep / "audio"
+        in_production = (ep_src / "story.ts").is_file()
+        if ep_src.is_dir():
+            for src_rel, dst_name in MANAGED_EPISODE_SRC_ENGINE_FILES:
+                if not in_production and dst_name in {"LookCheck3D.tsx", "scene_framing.ts"}:
+                    continue
+                pairs.append((TEMPLATES_DIR / src_rel, ep_src / dst_name))
+        if ep_aud.is_dir():
+            for src_rel, dst_name in MANAGED_EPISODE_AUDIO_ENGINE_FILES:
+                pairs.append((TEMPLATES_DIR / src_rel, ep_aud / dst_name))
+
+    updated: list[str] = []
+    unchanged: list[str] = []
+    diffs: list[dict[str, str]] = []
+    for src, dst in pairs:
+        if not src.is_file():
+            fail(f"Missing pack template for engine upgrade: {src}")
+        src_hash = release.content_hash(src)
+        dst_hash = release.content_hash(dst) if dst.is_file() else None
+        if dst_hash == src_hash:
+            unchanged.append(str(dst))
+            continue
+        diffs.append({"file": str(dst), "action": "create" if dst_hash is None else "update", "src_sha256": src_hash, "dst_sha256": dst_hash or ""})
+        if not dry_run:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            updated.append(str(dst))
+    return {
+        "status": "ok",
+        "dry_run": dry_run,
+        "git_commit": _git_commit_short(),
+        "remotion_root": str(remotion_root),
+        "slugs": slugs,
+        "protected_authored_files": list(PROTECTED_AUTHORED_FILES),
+        "diffs": diffs,
+        "updated": updated,
+        "unchanged_count": len(unchanged),
+    }
+
+
+def cmd_upgrade_engine(args: argparse.Namespace) -> None:
+    slug = re.sub(r"[^a-z0-9_-]+", "-", args.slug.strip().lower()).strip("-") if args.slug else None
+    report = _sync_managed_engine_files(Path(args.remotion_root).resolve(), slug=slug, dry_run=bool(args.dry_run))
+    if args.output:
+        write_json(Path(args.output).resolve(), report)
+    mode = "DRY-RUN" if args.dry_run else "APPLIED"
+    print(f"Engine upgrade [{mode}] commit={report['git_commit']}: {len(report['diffs'])} pending change(s), {len(report['updated'])} written.")
+
+
 def cmd_init_episode(args: argparse.Namespace) -> None:
     slug = re.sub(r"[^a-z0-9_-]+", "-", args.slug.strip().lower()).strip("-")
     if not slug:
         fail("Slug must contain alphanumeric characters.")
 
     remotion_root = Path(args.remotion_root).resolve()
+    if getattr(args, "upgrade_engine", False) and getattr(args, "dry_run", False):
+        upgrade_report = _sync_managed_engine_files(remotion_root=remotion_root, slug=slug, dry_run=True)
+        write_json(Path(args.output).resolve(), upgrade_report)
+        print(f"Engine upgrade [DRY-RUN] commit={upgrade_report['git_commit']}: {len(upgrade_report['diffs'])} pending change(s).")
+        return
     proj_dir = remotion_root / "projects" / slug
     src_dir = remotion_root / "src" / "videos" / slug
     production = args.start_production
@@ -268,9 +391,18 @@ def cmd_init_episode(args: argparse.Namespace) -> None:
     root_cast = re.sub(r"(?ms)^// BEGIN PRODUCTION\n.*?^// END PRODUCTION\n"
                       r"|^      \{/\* BEGIN PRODUCTION \*/\}\n.*?^      \{/\* END PRODUCTION \*/\}\n", "", root_full)
     root_current = root_dst.read_text(encoding="utf-8") if root_dst.is_file() else None
-    if (bootstrap and root_current is None) or (production and (root_current == root_cast or bootstrap and args.force)):
+    target_root = root_full if production else root_cast
+    is_starter_root = bool(root_current and "EpisodeCastSheet3D" in root_current and 'from "./videos/' in root_current)
+    needs_slug_switch = is_starter_root and f'from "./videos/{slug}/' not in root_current
+    should_write_root = (
+        root_current is None
+        or needs_slug_switch
+        or (production and (root_current == root_cast or (bootstrap and args.force)))
+        or bool(args.force)
+    )
+    if should_write_root and root_current != target_root:
         root_dst.parent.mkdir(parents=True, exist_ok=True)
-        root_dst.write_text(root_full if production else root_cast, encoding="utf-8")
+        root_dst.write_text(target_root, encoding="utf-8")
         copied_files.append(str(root_dst))
 
     # Always ensure bundled OFL Montserrat-Black font + public/assets drop folder exist!
@@ -362,6 +494,14 @@ def cmd_init_episode(args: argparse.Namespace) -> None:
             copied_files.append(str(dst))
 
     out_path = Path(args.output).resolve()
+    upgrade_report = None
+    if getattr(args, "upgrade_engine", False):
+        upgrade_report = _sync_managed_engine_files(
+            remotion_root=remotion_root,
+            slug=slug,
+            dry_run=bool(getattr(args, "dry_run", False)),
+        )
+        copied_files.extend(upgrade_report.get("updated", []))
     payload = {
         "status": "ok",
         "slug": slug,
@@ -374,6 +514,7 @@ def cmd_init_episode(args: argparse.Namespace) -> None:
         "src_dir": str(src_dir),
         "created_dirs": created_dirs,
         "files_written": copied_files,
+        "engine_upgrade": upgrade_report,
         "next_steps": [
             "1. If on a fresh cloud sandbox, run `npm install` in remotion_root and `pip install numpy scipy pillow`.",
             "2. Complete Canon Fact-Check & fill LORE_FACT_SHEET.md (flagging any manga spoilers).",
@@ -1144,10 +1285,12 @@ def cmd_qa_audit(args: argparse.Namespace) -> None:
     out_path = Path(args.output).resolve()
     report: dict[str, Any] = {
         "schema_version": 1, "status": "INCOMPLETE", "fingerprint": None,
+        "seal_scope": "unsealed", "release_approved": False,
         "profile": args.profile, "video": str(video), "failures": [], "missing_evidence": [],
     }
     failures, incomplete = report["failures"], report["missing_evidence"]
     manifest = None
+    root = None
     receipt: dict[str, Any] = {}
     try:
         if args.manifest:
@@ -1155,6 +1298,7 @@ def cmd_qa_audit(args: argparse.Namespace) -> None:
             root = location.parent
             manifest = release.validate_manifest(root, release.read_json(location))
             report["fingerprint"] = manifest["fingerprint"]
+            report["seal_scope"] = manifest.get("seal_scope", "input_sealed")
             report["slug"] = manifest["slug"]
             if root / manifest["files"]["shots"] != shots or manifest["profile"] != args.profile:
                 raise ValueError("Audit shots or render profile differs from the sealed bundle")
@@ -1249,6 +1393,22 @@ def cmd_qa_audit(args: argparse.Namespace) -> None:
             failures.append("Unexpected frozen spans or more than 5% held frames")
         if manifest and receipt:
             report["checks"] = _run_release_checks(root, manifest, video, qa_dir, failures, incomplete)
+        verdict_arg = getattr(args, "reviewer_verdict", None)
+        verdict_rel = manifest["files"].get("reviewer_verdict") if manifest else None
+        verdict_path = Path(verdict_arg).resolve() if verdict_arg else ((root / verdict_rel) if (root and verdict_rel) else None)
+        if verdict_path is not None:
+            if not verdict_path.is_file():
+                failures.append(f"Missing reviewer verdict: {verdict_path}")
+            else:
+                try:
+                    verdict_data = release.validate_reviewer_verdict(verdict_path, manifest=manifest, video=video, root=root)
+                    report["release_approved"] = True
+                    report["reviewer"] = verdict_data["reviewer"]
+                    report["builder"] = verdict_data["builder"]
+                except ValueError as exc:
+                    failures.append(f"Reviewer verdict rejected: {exc}")
+        elif getattr(args, "require_reviewer", False):
+            incomplete.append("Independent reviewer verdict required (--reviewer-verdict / out/reviewer-verdict.json)")
     except (OSError, ValueError, TypeError, KeyError, ImportError) as exc:
         incomplete.append(str(exc))
     report["status"] = "FAIL" if failures else "INCOMPLETE" if incomplete else "PASS"
@@ -1287,6 +1447,8 @@ def _run_release_checks(root: Path, manifest: dict, video: Path | None, qa_dir: 
         "determinism": ["check-determinism", *story],
         "grips": ["check-grips", *story],
     }
+    if "ref_pack" in inputs:
+        checks["ref_pack"] = ["check-ref-pack", "--manifest", inputs["ref_pack"], "--remotion-root", str(root), "--strict-release"]
     reports = {}
     try:
         models = release.validate_gltf_assets(root, list(manifest["sha256"]))
@@ -2782,6 +2944,7 @@ process.stdout.write(JSON.stringify({
     camera_keys: framing && typeof exp.cameraKeysForShot === "function" ? exp.cameraKeysForShot(s.id) : undefined,
   })),
   hasTargets: scene || exp.FRAMING_TARGETS != null, hasOccluders: scene || exp.OCCLUDERS != null, samples,
+  grip_ledger: scene ? (exp.GRIP_LEDGER ?? exp.gripLedger ?? null) : undefined,
   caption_layout: exp.CAPTION_LAYOUT, caption_chunks: exp.SUBTITLE_CHUNKS,
 }));
 }
@@ -2812,6 +2975,18 @@ def cmd_check_determinism(args: argparse.Namespace) -> None:
         sys.exit(1)
 
 
+def _finite_number(value: Any, label: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+        raise ValueError(f"Non-finite or missing numeric field: {label}")
+    return float(value)
+
+
+def _finite_vec3(value: Any, label: str) -> list[float]:
+    if not isinstance(value, (list, tuple)) or len(value) != 3:
+        raise ValueError(f"Expected length-3 vector for {label}")
+    return [_finite_number(value[i], f"{label}[{i}]") for i in range(3)]
+
+
 def cmd_check_grips(args: argparse.Namespace) -> None:
     try:
         scene_data = _eval_story_cam_samples(Path(args.story_ts).resolve(), Path(args.remotion_root).resolve(), scene=True)
@@ -2822,6 +2997,7 @@ def cmd_check_grips(args: argparse.Namespace) -> None:
             "unique_grips": [],
             "frame_samples": 0,
             "transfer_checks": 0,
+            "transfer_proofs": [],
             "failed_count": 0,
             "failures": [],
             "missing_evidence": [str(exc)],
@@ -2830,112 +3006,389 @@ def cmd_check_grips(args: argparse.Namespace) -> None:
         print(f"Grip check INCOMPLETE. Report: {args.output}")
         sys.exit(1)
 
+    ledger = None
+    if getattr(args, "ledger", None):
+        ledger = release.read_json(Path(args.ledger).resolve())
+    elif scene_data.get("grip_ledger") is not None:
+        ledger = scene_data["grip_ledger"]
+
+    ledger_entries: list[dict[str, Any]] = []
+    if ledger is not None:
+        raw_entries = ledger.get("intervals", ledger.get("grips", [])) if isinstance(ledger, dict) else ledger
+        if not isinstance(raw_entries, list) or not raw_entries:
+            fail("Grip ledger must be a non-empty list (or object with intervals/grips array)")
+        for idx, entry in enumerate(raw_entries):
+            if not isinstance(entry, dict):
+                fail(f"Grip ledger entry #{idx + 1} must be an object")
+            eid = str(entry.get("id") or "").strip()
+            e_owner = str(entry.get("owner") or "").strip()
+            a, b = entry.get("a"), entry.get("b")
+            if not eid or e_owner not in {"hand", "world", "released", "none"} or type(a) is not int or type(b) is not int or not 0 <= a < b:
+                fail(f"Invalid grip ledger entry #{idx + 1}: {entry}")
+            ledger_entries.append({**entry, "id": eid, "owner": e_owner, "a": a, "b": b})
+
     samples = scene_data.get("samples", [])
     grips_checked = 0
+    active_count = 0
+    released_count = 0
     transfer_checks = 0
     unique_grips: set[str] = set()
     failures: list[dict[str, Any]] = []
-    prev_by_id: dict[str, tuple[int, str, list[float], list[float]]] = {}
+    transfer_proofs: list[dict[str, Any]] = []
+    prev_by_id: dict[str, tuple[int, str, list[float], list[float], list[float]]] = {}
+    observed_by_frame_id: dict[int, dict[str, set[str]]] = {}
 
     for sample in samples:
         f = int(sample.get("f", 0))
         sid = sample.get("sid")
+        seen_in_sample: set[str] = set()
         for g in sample.get("grips") or []:
             grips_checked += 1
-            gid = str(g.get("id", "unnamed_grip"))
-            unique_grips.add(gid)
-            owner = str(g.get("owner", "hand"))
-            pos_err = float(g.get("posErrorM", 0.0))
-            axis_deg = float(g.get("axisAngleDeg", 0.0))
-            roll_deg = float(g.get("rollAngleDeg", 0.0))
-            guard_clr = g.get("guardClearanceM")
-            min_guard = float(g.get("minGuardClearance", 0.035))
-            pen_count = int(g.get("penetrationCount", 0))
-            tol_pos = float(args.max_pos_error if args.max_pos_error is not None else g.get("posToleranceM", 0.01))
-            tol_ang = float(args.max_angle_deg if args.max_angle_deg is not None else g.get("angleToleranceDeg", 15.0))
-            tol_transfer = float(args.max_transfer_jump if args.max_transfer_jump is not None else g.get("maxTransferJumpM", 0.02))
-            world_pos = [float(v) for v in g.get("worldPos", [0.0, 0.0, 0.0])]
-            world_axis_y = [float(v) for v in g.get("worldAxisY", [0.0, 1.0, 0.0])]
+            if not isinstance(g, dict):
+                failures.append({"frame": f, "shot_id": sid, "grip_id": "", "owner": "", "reasons": ["non_object_grip_sample"]})
+                continue
+            gid_raw = g.get("id")
+            gid = gid_raw.strip() if isinstance(gid_raw, str) else ""
+            owner_raw = g.get("owner")
+            owner = owner_raw.strip() if isinstance(owner_raw, str) else ""
             reasons = list(g.get("reasons") or [])
+            if not gid:
+                reasons.append("missing_or_blank_grip_id")
+            if owner not in {"hand", "world", "released"}:
+                reasons.append(f"invalid_grip_owner:{owner_raw!r}")
+            if gid:
+                unique_grips.add(gid)
+                if gid in seen_in_sample:
+                    reasons.append(f"duplicate_grip_id_in_sample:{gid}")
+                seen_in_sample.add(gid)
+                observed_by_frame_id.setdefault(f, {}).setdefault(gid, set()).add(owner)
 
-            if owner != "released":
+            if owner == "released":
+                released_count += 1
+            elif owner in {"hand", "world"}:
+                active_count += 1
+
+            pos_err = axis_deg = roll_deg = math.nan
+            signed_axis = signed_roll = math.nan
+            guard_clr: float | None = None
+            pen_count = -1
+            world_pos = [0.0, 0.0, 0.0]
+            world_axis_y = [0.0, 1.0, 0.0]
+            world_axis_z = [0.0, 0.0, 1.0]
+
+            try:
+                pos_err = _finite_number(g.get("posErrorM"), "posErrorM")
+                axis_deg = _finite_number(g.get("axisAngleDeg"), "axisAngleDeg")
+                roll_deg = _finite_number(g.get("rollAngleDeg"), "rollAngleDeg")
+                signed_axis = _finite_number(g.get("signedAxisDeg"), "signedAxisDeg")
+                signed_roll = _finite_number(g.get("signedRollDeg"), "signedRollDeg")
+                pen_val = g.get("penetrationCount")
+                if isinstance(pen_val, bool) or type(pen_val) is not int or pen_val < 0:
+                    raise ValueError(f"Invalid penetrationCount: {pen_val!r}")
+                pen_count = pen_val
+                if "guardClearanceM" in g and g["guardClearanceM"] is not None:
+                    guard_clr = _finite_number(g["guardClearanceM"], "guardClearanceM")
+                min_guard = _finite_number(g.get("minGuardClearance", 0.035), "minGuardClearance")
+                tol_pos = float(args.max_pos_error) if args.max_pos_error is not None else _finite_number(g.get("posToleranceM", 0.01), "posToleranceM")
+                tol_ang = float(args.max_angle_deg) if args.max_angle_deg is not None else _finite_number(g.get("angleToleranceDeg", 15.0), "angleToleranceDeg")
+                tol_transfer = float(args.max_transfer_jump) if args.max_transfer_jump is not None else _finite_number(g.get("maxTransferJumpM", 0.02), "maxTransferJumpM")
+                world_pos = _finite_vec3(g.get("worldPos"), "worldPos")
+                world_axis_y = _finite_vec3(g.get("worldAxisY"), "worldAxisY")
+                world_axis_z = _finite_vec3(g.get("worldAxisZ"), "worldAxisZ")
+                if not isinstance(g.get("pass"), bool):
+                    raise ValueError("Missing boolean pass field")
+            except ValueError as exc:
+                reasons.append(str(exc))
+                min_guard, tol_pos, tol_ang, tol_transfer = 0.035, 0.01, 15.0, 0.02
+
+            if owner in {"hand", "world"} and not reasons:
                 if pos_err > tol_pos:
-                    msg = f"posErrorM={pos_err:.5f} > {tol_pos:.5f}"
-                    if msg not in reasons:
-                        reasons.append(msg)
+                    reasons.append(f"posErrorM={pos_err:.5f} > {tol_pos:.5f}")
                 if axis_deg > tol_ang:
-                    msg = f"axisAngleDeg={axis_deg:.2f} > {tol_ang:.2f}"
-                    if msg not in reasons:
-                        reasons.append(msg)
+                    reasons.append(f"axisAngleDeg={axis_deg:.2f} > {tol_ang:.2f}")
                 if roll_deg > tol_ang:
-                    msg = f"rollAngleDeg={roll_deg:.2f} > {tol_ang:.2f}"
-                    if msg not in reasons:
-                        reasons.append(msg)
-                if guard_clr is not None and float(guard_clr) < min_guard:
-                    msg = f"guardClearanceM={float(guard_clr):.5f} < {min_guard:.5f}"
-                    if msg not in reasons:
-                        reasons.append(msg)
+                    reasons.append(f"rollAngleDeg={roll_deg:.2f} > {tol_ang:.2f}")
+                if guard_clr is not None and guard_clr < min_guard:
+                    reasons.append(f"guardClearanceM={guard_clr:.5f} < {min_guard:.5f}")
                 if pen_count > 0:
-                    msg = f"penetrationCount={pen_count}"
-                    if msg not in reasons:
-                        reasons.append(msg)
-                if not bool(g.get("pass", True)) and not reasons:
+                    reasons.append(f"penetrationCount={pen_count}")
+                if g.get("pass") is not True and not reasons:
                     reasons.append("evaluateGripContact reported pass=false")
 
-            prev = prev_by_id.get(gid)
-            if prev is not None:
-                prev_f, prev_owner, prev_pos, prev_axis = prev
-                if prev_f + 1 == f and {prev_owner, owner} == {"hand", "world"}:
-                    transfer_checks += 1
-                    jump = math.dist(prev_pos, world_pos)
-                    n_prev = math.sqrt(sum(v * v for v in prev_axis)) or 1.0
-                    n_cur = math.sqrt(sum(v * v for v in world_axis_y)) or 1.0
-                    dot = sum((a / n_prev) * (b / n_cur) for a, b in zip(prev_axis, world_axis_y))
-                    t_ang = math.degrees(math.acos(max(-1.0, min(1.0, dot))))
-                    if jump > tol_transfer:
-                        reasons.append(f"transfer_discontinuity: jump={jump:.4f}m > {tol_transfer:.4f}m ({prev_owner}-> {owner})")
-                    if t_ang > tol_ang:
-                        reasons.append(f"transfer_discontinuity: axisAngle={t_ang:.2f}deg > {tol_ang:.2f}deg ({prev_owner}->{owner})")
+            if gid and owner in {"hand", "world"} and math.isfinite(pos_err):
+                prev = prev_by_id.get(gid)
+                if prev is not None:
+                    prev_f, prev_owner, prev_pos, prev_y, prev_z = prev
+                    if prev_f + 1 == f and {prev_owner, owner} == {"hand", "world"}:
+                        transfer_checks += 1
+                        jump = math.dist(prev_pos, world_pos)
+                        ny0 = math.sqrt(sum(v * v for v in prev_y)) or 1.0
+                        ny1 = math.sqrt(sum(v * v for v in world_axis_y)) or 1.0
+                        dot_y = sum((a / ny0) * (b / ny1) for a, b in zip(prev_y, world_axis_y))
+                        t_ang_y = math.degrees(math.acos(max(-1.0, min(1.0, dot_y))))
+                        nz0 = math.sqrt(sum(v * v for v in prev_z)) or 1.0
+                        nz1 = math.sqrt(sum(v * v for v in world_axis_z)) or 1.0
+                        dot_z = sum((a / nz0) * (b / nz1) for a, b in zip(prev_z, world_axis_z))
+                        t_ang_z = math.degrees(math.acos(max(-1.0, min(1.0, dot_z))))
+                        transfer_proofs.append({
+                            "frame": f, "prev_frame": prev_f, "grip_id": gid,
+                            "from": prev_owner, "to": owner,
+                            "jumpM": round(jump, 5), "axisDeg": round(t_ang_y, 3), "rollDeg": round(t_ang_z, 3),
+                        })
+                        if jump > tol_transfer:
+                            reasons.append(f"transfer_discontinuity: jump={jump:.4f}m > {tol_transfer:.4f}m ({prev_owner}->{owner})")
+                        if t_ang_y > tol_ang:
+                            reasons.append(f"transfer_discontinuity: axisAngle={t_ang_y:.2f}deg > {tol_ang:.2f}deg ({prev_owner}->{owner})")
+                        if t_ang_z > tol_ang:
+                            reasons.append(f"transfer_discontinuity: rollAngle={t_ang_z:.2f}deg > {tol_ang:.2f}deg ({prev_owner}->{owner})")
+                prev_by_id[gid] = (f, owner, world_pos, world_axis_y, world_axis_z)
 
-            prev_by_id[gid] = (f, owner, world_pos, world_axis_y)
-
-            if reasons and owner != "released":
+            if reasons:
                 failures.append({
                     "frame": f,
                     "shot_id": sid,
                     "grip_id": gid,
                     "owner": owner,
-                    "posErrorM": pos_err,
-                    "axisAngleDeg": axis_deg,
-                    "rollAngleDeg": roll_deg,
+                    "posErrorM": pos_err if math.isfinite(pos_err) else None,
+                    "axisAngleDeg": axis_deg if math.isfinite(axis_deg) else None,
+                    "rollAngleDeg": roll_deg if math.isfinite(roll_deg) else None,
+                    "signedAxisDeg": signed_axis if math.isfinite(signed_axis) else None,
+                    "signedRollDeg": signed_roll if math.isfinite(signed_roll) else None,
                     "guardClearanceM": guard_clr,
                     "penetrationCount": pen_count,
                     "reasons": reasons,
                 })
 
-    if grips_checked == 0:
+    ledger_none_only = bool(ledger_entries) and all(e["owner"] == "none" for e in ledger_entries)
+    for entry in ledger_entries:
+        eid, expected_owner = entry["id"], entry["owner"]
+        for f in range(entry["a"], entry["b"]):
+            obs_owners = observed_by_frame_id.get(f, {}).get(eid)
+            if expected_owner == "none":
+                if obs_owners and any(o != "released" for o in obs_owners):
+                    failures.append({"frame": f, "shot_id": None, "grip_id": eid, "owner": ",".join(sorted(obs_owners)),
+                                     "reasons": [f"ledger_expected_none_but_active:{sorted(obs_owners)}"]})
+            elif not obs_owners:
+                failures.append({"frame": f, "shot_id": None, "grip_id": eid, "owner": "missing",
+                                 "reasons": [f"ledger_missing_grip_sample: expected {expected_owner}"]})
+            elif expected_owner not in obs_owners:
+                failures.append({"frame": f, "shot_id": None, "grip_id": eid, "owner": ",".join(sorted(obs_owners)),
+                                 "reasons": [f"ledger_owner_mismatch: expected {expected_owner}, got {sorted(obs_owners)}"]})
+
+    if grips_checked == 0 and not ledger_none_only:
         status = "INCOMPLETE" if args.require_grips else "PASS"
         note = "No grip constraints declared in framingBindings"
+    elif args.require_grips and not ledger_none_only and active_count == 0 and not failures:
+        failures.append({"frame": None, "shot_id": None, "grip_id": "*", "owner": "released",
+                         "reasons": ["all_grips_released_under_require_grips"]})
+        status = "FAIL"
+        note = "All grip samples reported owner='released' while --require-grips was requested"
     elif failures:
         status = "FAIL"
-        note = f"{len(failures)} grip sample(s) failed contact/orientation checks"
+        note = f"{len(failures)} grip sample(s) failed contact/orientation/ledger checks"
     else:
         status = "PASS"
-        note = "All declared grip constraints passed"
+        note = "Declared ledger confirmed no active grips required" if ledger_none_only else "All declared grip constraints passed"
 
     report = {
         "overall_status": status,
         "note": note,
         "grips_checked": grips_checked,
+        "active_samples": active_count,
+        "released_samples": released_count,
         "unique_grips": sorted(unique_grips),
         "frame_samples": len(samples),
         "transfer_checks": transfer_checks,
+        "transfer_proofs": transfer_proofs,
         "failed_count": len(failures),
         "failures": failures,
     }
     write_json(Path(args.output), report)
-    print(f"Grip check {status} (samples={grips_checked}, transfers={transfer_checks}, failures={len(failures)}). Report: {args.output}")
+    print(f"Grip check {status} (samples={grips_checked}, active={active_count}, transfers={transfer_checks}, failures={len(failures)}). Report: {args.output}")
     if status == "INCOMPLETE" or (status == "FAIL" and not args.warn_only):
+        sys.exit(1)
+
+
+def cmd_check_worker_parity(args: argparse.Namespace) -> None:
+    import numpy as np
+    from PIL import Image
+
+    remotion_root = Path(args.remotion_root).resolve()
+    frames = [int(part.strip()) for part in str(args.frames).split(",") if part.strip()]
+    if not frames:
+        fail("--frames requires at least one frame integer")
+    npx_bin = shutil.which("npx") or shutil.which("npx.cmd")
+    if not npx_bin:
+        fail("npx not found on PATH for remotion still parity check")
+
+    results: list[dict[str, Any]] = []
+    divergent: list[dict[str, Any]] = []
+    with tempfile.TemporaryDirectory(prefix="voidmetric_parity_") as tmp:
+        tmp_dir = Path(tmp)
+        for frame in frames:
+            p1 = tmp_dir / f"f{frame:06d}_w1.png"
+            pn = tmp_dir / f"f{frame:06d}_wn.png"
+            for workers, out_png in ((1, p1), (int(args.workers), pn)):
+                cmd = [
+                    npx_bin, "remotion", "still", args.composition, str(out_png),
+                    "--frame", str(frame), "--image-format", "png",
+                    "--concurrency", str(workers), "--gl", args.gl,
+                ]
+                proc = subprocess.run(cmd, cwd=str(remotion_root), capture_output=True, text=True)
+                if proc.returncode != 0 or not out_png.is_file():
+                    fail(f"remotion still failed at frame {frame} (concurrency={workers}): {(proc.stderr or proc.stdout)[-400:]}")
+            with Image.open(p1) as img1, Image.open(pn) as imgn:
+                a1 = np.asarray(img1.convert("RGBA"))
+                an = np.asarray(imgn.convert("RGBA"))
+            same_shape = a1.shape == an.shape
+            max_diff = int(np.max(np.abs(a1.astype(np.int16) - an.astype(np.int16)))) if same_shape else 255
+            h1 = hashlib.sha256(a1.tobytes()).hexdigest()
+            hn = hashlib.sha256(an.tobytes()).hexdigest()
+            entry = {
+                "frame": frame, "shape": list(a1.shape),
+                "w1_pixel_sha256": h1, "wn_pixel_sha256": hn,
+                "max_abs_diff": max_diff, "pass": bool(same_shape and max_diff <= int(args.max_diff)),
+            }
+            results.append(entry)
+            if not entry["pass"]:
+                divergent.append(entry)
+
+    status = "FAIL" if divergent else "PASS"
+    report = {
+        "overall_status": status, "composition": args.composition,
+        "gl": args.gl, "workers": int(args.workers), "max_diff": int(args.max_diff),
+        "frames": results, "divergent_frames": divergent,
+    }
+    write_json(Path(args.output).resolve(), report)
+    print(f"Worker parity [{args.gl}, w=1 vs w={args.workers}] {status} ({len(results)} frame(s)).")
+    if status != "PASS":
+        sys.exit(1)
+
+
+def cmd_check_ref_pack(args: argparse.Namespace) -> None:
+    manifest_path = Path(args.manifest).resolve()
+    root = Path(args.remotion_root).resolve() if args.remotion_root else manifest_path.parent.parent.parent
+    ref_dir = manifest_path.parent
+    failures: list[str] = []
+    sources_by_id: dict[str, dict[str, Any]] = {}
+
+    if not manifest_path.is_file():
+        failures.append(f"Missing ref_pack manifest: {manifest_path}")
+    else:
+        data = release.read_json(manifest_path)
+        if not isinstance(data, dict) or data.get("schema_version") != 1:
+            failures.append("ref_pack/manifest.json requires schema_version 1")
+        sources = data.get("sources") if isinstance(data, dict) else None
+        if not isinstance(sources, list) or not sources:
+            failures.append("ref_pack/manifest.json requires a non-empty sources array")
+        else:
+            valid_tiers = {"primary_manga", "primary_anime", "databook_official", "editorial_summary"}
+            valid_views = {"observed", "inferred", "unavailable"}
+            valid_uses = {"link_only", "private_study", "bake_allowed", "release_allowed"}
+            for idx, src in enumerate(sources):
+                if not isinstance(src, dict):
+                    failures.append(f"Source #{idx + 1} must be an object")
+                    continue
+                sid = str(src.get("id") or "").strip()
+                tier = src.get("canon_tier")
+                vstatus = src.get("view_status")
+                puse = src.get("permitted_use")
+                loc = str(src.get("locator") or "").strip()
+                if not sid or sid in sources_by_id:
+                    failures.append(f"Invalid or duplicate source id at #{idx + 1}: {sid!r}")
+                if not loc:
+                    failures.append(f"Source '{sid or idx + 1}' missing locator")
+                if tier not in valid_tiers:
+                    failures.append(f"Source '{sid}' invalid canon_tier: {tier!r}")
+                if vstatus not in valid_views:
+                    failures.append(f"Source '{sid}' invalid view_status: {vstatus!r}")
+                if puse not in valid_uses:
+                    failures.append(f"Source '{sid}' invalid permitted_use: {puse!r}")
+                sources_by_id[sid] = src
+
+                lpath = src.get("local_path")
+                if lpath:
+                    if puse == "link_only":
+                        failures.append(f"Source '{sid}' has permitted_use='link_only' so local_path is forbidden ({lpath})")
+                    elif args.strict_release and puse in {"private_study", "bake_allowed"}:
+                        failures.append(f"Source '{sid}' local asset ({lpath}) has permitted_use='{puse}', blocked under --strict-release")
+                    try:
+                        resolved = release.bundle_path(root, str(lpath))
+                        if not resolved.is_file():
+                            failures.append(f"Source '{sid}' missing local_path: {lpath}")
+                        elif src.get("sha256") and src["sha256"] != release.content_hash(resolved):
+                            failures.append(f"Source '{sid}' sha256 mismatch for {lpath}")
+                        elif args.strict_release and not src.get("sha256"):
+                            failures.append(f"Source '{sid}' missing sha256 under --strict-release")
+                    except ValueError as exc:
+                        failures.append(f"Source '{sid}' bad local_path: {exc}")
+
+    for bake_views in sorted((ref_dir / "bake").glob("*/views.json")) if (ref_dir / "bake").is_dir() else []:
+        bdata = release.read_json(bake_views)
+        ids = bdata.get("source_ids") if isinstance(bdata, dict) else None
+        if not isinstance(ids, list) or not ids:
+            failures.append(f"{bake_views.name} requires non-empty source_ids")
+            continue
+        for sid in ids:
+            src = sources_by_id.get(str(sid))
+            if not src:
+                failures.append(f"{bake_views}: unknown source_id '{sid}'")
+            elif src.get("permitted_use") not in {"bake_allowed", "release_allowed"}:
+                failures.append(f"{bake_views}: source '{sid}' has permitted_use='{src.get('permitted_use')}' (must be bake_allowed or release_allowed)")
+
+    for sock_file in sorted((ref_dir / "props").glob("*/socket.json")) if (ref_dir / "props").is_dir() else []:
+        sdata = release.read_json(sock_file)
+        if not isinstance(sdata, dict) or sdata.get("schema_version") != 1:
+            failures.append(f"{sock_file}: requires schema_version 1")
+            continue
+        try:
+            _finite_vec3(sdata.get("grip_origin"), f"{sock_file.name}.grip_origin")
+            fwd = _finite_vec3(sdata.get("forward_axis"), f"{sock_file.name}.forward_axis")
+            roll = _finite_vec3(sdata.get("roll_axis"), f"{sock_file.name}.roll_axis")
+            if sum(v * v for v in fwd) < 1e-8 or sum(v * v for v in roll) < 1e-8:
+                failures.append(f"{sock_file}: forward_axis and roll_axis must be non-zero")
+            for tol_key in ("pos_tolerance_m", "angle_tolerance_deg", "max_transfer_jump_m", "min_guard_clearance_m"):
+                if tol_key in sdata and _finite_number(sdata[tol_key], tol_key) <= 0:
+                    failures.append(f"{sock_file}: {tol_key} must be > 0")
+        except ValueError as exc:
+            failures.append(str(exc))
+
+    report = {
+        "overall_status": "FAIL" if failures else "PASS",
+        "manifest": str(manifest_path),
+        "sources_checked": len(sources_by_id),
+        "failures": failures,
+    }
+    write_json(Path(args.output).resolve(), report)
+    print(f"Ref-pack check {report['overall_status']} ({len(sources_by_id)} sources, {len(failures)} failures).")
+    if failures:
+        sys.exit(1)
+
+
+def cmd_check_reviewer(args: argparse.Namespace) -> None:
+    verdict_path = Path(args.verdict).resolve()
+    root = Path(args.remotion_root).resolve() if args.remotion_root else None
+    manifest_data = None
+    if args.manifest:
+        mpath = Path(args.manifest).resolve()
+        mroot = root or mpath.parent
+        manifest_data = release.validate_manifest(mroot, release.read_json(mpath))
+        root = mroot
+    video_path = Path(args.video).resolve() if args.video else None
+    try:
+        data = release.validate_reviewer_verdict(verdict_path, manifest=manifest_data, video=video_path, root=root)
+        report = {
+            "overall_status": "PASS",
+            "builder": data["builder"],
+            "reviewer": data["reviewer"],
+            "manifest_fingerprint": data.get("manifest_fingerprint"),
+            "video_sha256": data.get("video_sha256"),
+        }
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        report = {"overall_status": "FAIL", "error": str(exc)}
+    write_json(Path(args.output).resolve(), report)
+    print(f"Reviewer verdict {report['overall_status']}. Report: {args.output}")
+    if report["overall_status"] != "PASS":
         sys.exit(1)
 
 
@@ -3689,7 +4142,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--words-json", help="Aligned words for blueprint verification; defaults to projects/<slug>/voice/words.json")
     p_init.add_argument("--output", required=True, help="Path to write JSON manifest")
     p_init.add_argument("--force", action="store_true", help="Overwrite existing starter files")
+    p_init.add_argument("--upgrade-engine", action="store_true", help="Sync allowlisted shared engine files without touching authored episode files")
+    p_init.add_argument("--dry-run", action="store_true", help="Preview --upgrade-engine SHA-256 diff without modifying workspace")
     p_init.set_defaults(func=cmd_init_episode)
+
+    p_up = sub.add_parser("upgrade-engine", help="Upgrade allowlisted shared engine files safely (never touches story/world/cast/guest/script/plan)")
+    p_up.add_argument("--remotion-root", required=True, help="Path to Remotion workspace root")
+    p_up.add_argument("--slug", default="", help="Optional episode slug to target (defaults to all episodes under src/videos)")
+    p_up.add_argument("--dry-run", action="store_true", help="Preview SHA-256 changes without writing files")
+    p_up.add_argument("--output", default="", help="Optional JSON report path")
+    p_up.set_defaults(func=cmd_upgrade_engine)
 
     p_bp = sub.add_parser("check-blueprint", help="Verify the directing table and exact beat anchors before scene authoring")
     p_bp.add_argument("--plan", required=True, help="Path to episode PLAN.md")
@@ -3758,6 +4220,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_qa.add_argument("--manifest", help="Path to sealed episode.json")
     p_qa.add_argument("--render-receipt", help="Evaluated Remotion render receipt for this encoded video")
     p_qa.add_argument("--pre-effects", help="QA stills named by six-digit source frame, with screen effects disabled")
+    p_qa.add_argument("--reviewer-verdict", help="Path to independent out/reviewer-verdict.json approval receipt")
+    p_qa.add_argument("--require-reviewer", action="store_true", help="Fail/INCOMPLETE if no valid independent reviewer verdict is supplied")
     p_qa.set_defaults(func=cmd_qa_audit)
 
     p_al = sub.add_parser("align-voice", help="Convert voiceover to 48 kHz WAV and extract Whisper word-level timestamps")
@@ -3864,12 +4328,38 @@ def build_parser() -> argparse.ArgumentParser:
     p_gr.add_argument("--story-ts", required=True)
     p_gr.add_argument("--remotion-root", required=True)
     p_gr.add_argument("--output", required=True)
-    p_gr.add_argument("--require-grips", action="store_true", help="Fail as INCOMPLETE if zero grips are declared")
+    p_gr.add_argument("--ledger", default="", help="Optional grip interval ledger JSON path (or export GRIP_LEDGER in story.ts)")
+    p_gr.add_argument("--require-grips", action="store_true", help="Fail unless active grips pass or ledger explicitly declares owner='none'")
     p_gr.add_argument("--max-pos-error", type=float, default=None, help="Optional override max position error in meters")
     p_gr.add_argument("--max-angle-deg", type=float, default=None, help="Optional override max axis/roll angle error in degrees")
     p_gr.add_argument("--max-transfer-jump", type=float, default=None, help="Optional override max hand<->world transfer discontinuity in meters")
     p_gr.add_argument("--warn-only", action="store_true", help="Return exit code 0 even if grip checks fail")
     p_gr.set_defaults(func=cmd_check_grips)
+
+    p_wp = sub.add_parser("check-worker-parity", help="Compare lossless PNG stills at --concurrency 1 vs --workers N under the same GL backend")
+    p_wp.add_argument("--remotion-root", required=True)
+    p_wp.add_argument("--composition", default="EpisodeShort2K")
+    p_wp.add_argument("--frames", default="0,15,45", help="Comma-separated frame indices to sample")
+    p_wp.add_argument("--workers", type=int, default=4, help="Multi-worker concurrency to compare against 1")
+    p_wp.add_argument("--gl", default="angle", choices=["angle", "swangle", "angle-egl", "egl", "swiftshader"])
+    p_wp.add_argument("--max-diff", type=int, default=0, help="Max allowed per-channel pixel delta (default 0 lossless)")
+    p_wp.add_argument("--output", required=True)
+    p_wp.set_defaults(func=cmd_check_worker_parity)
+
+    p_rp = sub.add_parser("check-ref-pack", help="Validate Stage 3 ref_pack/manifest.json, bake rights, and prop sockets")
+    p_rp.add_argument("--manifest", required=True, help="Path to projects/<slug>/ref_pack/manifest.json")
+    p_rp.add_argument("--remotion-root", default="", help="Workspace root for verifying relative local_path files")
+    p_rp.add_argument("--strict-release", action="store_true", help="Require release_allowed rights and SHA-256 on all local assets")
+    p_rp.add_argument("--output", required=True)
+    p_rp.set_defaults(func=cmd_check_ref_pack)
+
+    p_rv = sub.add_parser("check-reviewer", help="Verify independent Builder != Reviewer verdict, evidence tags, and frozen hashes")
+    p_rv.add_argument("--verdict", required=True, help="Path to out/reviewer-verdict.json")
+    p_rv.add_argument("--manifest", default="", help="Optional episode.json to bind manifest_fingerprint")
+    p_rv.add_argument("--video", default="", help="Optional encoded MP4 to bind video_sha256")
+    p_rv.add_argument("--remotion-root", default="", help="Workspace root for verifying evidence paths")
+    p_rv.add_argument("--output", required=True)
+    p_rv.set_defaults(func=cmd_check_reviewer)
 
     p_ev = sub.add_parser("extract-events", help="Extract picture-locked AUDIO_EVENTS / SHOCKWAVES / IMPACT_FRAMES from story.ts into audio/events.json")
     p_ev.add_argument("--story-ts", required=True, help="Path to src/videos/<slug>/story.ts")

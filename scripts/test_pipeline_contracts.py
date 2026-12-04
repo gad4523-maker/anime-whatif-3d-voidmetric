@@ -432,9 +432,10 @@ class PipelineContracts(unittest.TestCase):
                 story.touch()
                 pass_samples = [{"f": 0, "sid": 1, "pos": [0, 1, 3], "look": [0, 1, 0], "fov": 40, "roll": 0, "grips": [{
                     "id": "sword", "owner": "hand", "posErrorM": 0.001, "axisAngleDeg": 1.0, "rollAngleDeg": 1.0,
+                    "signedAxisDeg": 1.0, "signedRollDeg": 1.0,
                     "guardClearanceM": 0.055, "minGuardClearance": 0.035, "penetrationCount": 0,
                     "posToleranceM": 0.01, "angleToleranceDeg": 15.0, "maxTransferJumpM": 0.02,
-                    "worldPos": [0.2, 1.1, 0.3], "worldAxisY": [0, 1, 0], "pass": True, "reasons": [],
+                    "worldPos": [0.2, 1.1, 0.3], "worldAxisY": [0, 1, 0], "worldAxisZ": [0, 0, 1], "pass": True, "reasons": [],
                 }]}]
                 with patch.object(cli, "_eval_story_cam_samples", return_value={"samples": pass_samples}):
                     cli.cmd_check_grips(argparse.Namespace(
@@ -511,15 +512,17 @@ class PipelineContracts(unittest.TestCase):
             good_samples = [
                 {"f": 0, "sid": 1, "pos": [0, 1, 3], "look": [0, 1, 0], "fov": 40, "roll": 0, "grips": [{
                     "id": "orb", "owner": "hand", "posErrorM": 0.0, "axisAngleDeg": 0.0, "rollAngleDeg": 0.0,
+                    "signedAxisDeg": 0.0, "signedRollDeg": 0.0,
                     "guardClearanceM": None, "minGuardClearance": 0.035, "penetrationCount": 0,
                     "posToleranceM": 0.01, "angleToleranceDeg": 15.0, "maxTransferJumpM": 0.02,
-                    "worldPos": [0.5, 1.2, 0.1], "worldAxisY": [0.0, 1.0, 0.0], "pass": True, "reasons": [],
+                    "worldPos": [0.5, 1.2, 0.1], "worldAxisY": [0.0, 1.0, 0.0], "worldAxisZ": [0.0, 0.0, 1.0], "pass": True, "reasons": [],
                 }]},
                 {"f": 1, "sid": 1, "pos": [0, 1, 3], "look": [0, 1, 0], "fov": 40, "roll": 0, "grips": [{
                     "id": "orb", "owner": "world", "posErrorM": 0.002, "axisAngleDeg": 1.0, "rollAngleDeg": 1.0,
+                    "signedAxisDeg": 1.0, "signedRollDeg": 1.0,
                     "guardClearanceM": None, "minGuardClearance": 0.035, "penetrationCount": 0,
                     "posToleranceM": 0.01, "angleToleranceDeg": 15.0, "maxTransferJumpM": 0.02,
-                    "worldPos": [0.503, 1.2, 0.1], "worldAxisY": [0.0, 1.0, 0.0], "pass": True, "reasons": [],
+                    "worldPos": [0.503, 1.2, 0.1], "worldAxisY": [0.0, 1.0, 0.0], "worldAxisZ": [0.0, 0.0, 1.0], "pass": True, "reasons": [],
                 }]},
             ]
             with patch.object(cli, "_eval_story_cam_samples", return_value={"samples": good_samples}):
@@ -530,6 +533,7 @@ class PipelineContracts(unittest.TestCase):
             ok_rep = cli.release.read_json(root / "t_ok.json")
             self.assertEqual(ok_rep["overall_status"], "PASS")
             self.assertEqual(ok_rep["transfer_checks"], 1)
+            self.assertEqual(len(ok_rep["transfer_proofs"]), 1)
 
             bad_samples = json.loads(json.dumps(good_samples))
             bad_samples[1]["grips"][0]["worldPos"] = [0.65, 1.2, 0.1]  # 15 cm teleport at hand->world handoff
@@ -542,6 +546,273 @@ class PipelineContracts(unittest.TestCase):
             bad_rep = cli.release.read_json(root / "t_bad.json")
             self.assertEqual(bad_rep["overall_status"], "FAIL")
             self.assertTrue(any("transfer_discontinuity" in r for r in bad_rep["failures"][0]["reasons"]))
+
+    def test_check_grips_fail_closed_and_ledger(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            story = root / "story.ts"
+            story.touch()
+            # 1. NaN / missing worldAxisZ / blank id / duplicate id must FAIL (never silent 0.0 defaults)
+            bad_samples = [{"f": 0, "sid": 1, "grips": [
+                {"id": "", "owner": "hand", "posErrorM": float("nan"), "axisAngleDeg": 0, "rollAngleDeg": 0,
+                 "signedAxisDeg": 0, "signedRollDeg": 0, "penetrationCount": 0, "worldPos": [0, 0, 0],
+                 "worldAxisY": [0, 1, 0], "pass": True},
+                {"id": "k", "owner": "hand", "posErrorM": 0, "axisAngleDeg": 0, "rollAngleDeg": 0,
+                 "signedAxisDeg": 0, "signedRollDeg": 0, "penetrationCount": 0, "worldPos": [0, 0, 0],
+                 "worldAxisY": [0, 1, 0], "worldAxisZ": [0, 0, 1], "pass": True},
+                {"id": "k", "owner": "hand", "posErrorM": 0, "axisAngleDeg": 0, "rollAngleDeg": 0,
+                 "signedAxisDeg": 0, "signedRollDeg": 0, "penetrationCount": 0, "worldPos": [0, 0, 0],
+                 "worldAxisY": [0, 1, 0], "worldAxisZ": [0, 0, 1], "pass": True},
+            ]}]
+            with patch.object(cli, "_eval_story_cam_samples", return_value={"samples": bad_samples}), \
+                 self.assertRaises(SystemExit):
+                cli.cmd_check_grips(argparse.Namespace(
+                    story_ts=str(story), remotion_root=str(root), output=str(root / "g_bad.json"),
+                    ledger="", require_grips=True, max_pos_error=None, max_angle_deg=None, max_transfer_jump=None, warn_only=False,
+                ))
+            rep = cli.release.read_json(root / "g_bad.json")
+            self.assertEqual(rep["overall_status"], "FAIL")
+            joined = " ".join(r for fail in rep["failures"] for r in fail["reasons"])
+            self.assertIn("missing_or_blank_grip_id", joined)
+            self.assertIn("duplicate_grip_id_in_sample", joined)
+
+            # 2. All-released fails under --require-grips unless ledger explicitly declares owner='none'
+            rel_samples = [{"f": 0, "sid": 1, "grips": [{
+                "id": "k", "owner": "released", "posErrorM": 0, "axisAngleDeg": 0, "rollAngleDeg": 0,
+                "signedAxisDeg": 0, "signedRollDeg": 0, "penetrationCount": 0, "worldPos": [0, 0, 0],
+                "worldAxisY": [0, 1, 0], "worldAxisZ": [0, 0, 1], "pass": True, "reasons": [],
+            }]}]
+            with patch.object(cli, "_eval_story_cam_samples", return_value={"samples": rel_samples}), \
+                 self.assertRaises(SystemExit):
+                cli.cmd_check_grips(argparse.Namespace(
+                    story_ts=str(story), remotion_root=str(root), output=str(root / "g_rel.json"),
+                    ledger="", require_grips=True, max_pos_error=None, max_angle_deg=None, max_transfer_jump=None, warn_only=False,
+                ))
+            self.assertEqual(cli.release.read_json(root / "g_rel.json")["overall_status"], "FAIL")
+
+            # 3. Explicit ledger owner='none' allows unarmed episode under --require-grips
+            ledger_none = root / "ledger_none.json"
+            cli.write_json(ledger_none, [{"id": "unarmed", "owner": "none", "a": 0, "b": 2}])
+            with patch.object(cli, "_eval_story_cam_samples", return_value={"samples": [{"f": 0, "sid": 1, "grips": []}, {"f": 1, "sid": 1, "grips": []}]}):
+                cli.cmd_check_grips(argparse.Namespace(
+                    story_ts=str(story), remotion_root=str(root), output=str(root / "g_none.json"),
+                    ledger=str(ledger_none), require_grips=True, max_pos_error=None, max_angle_deg=None, max_transfer_jump=None, warn_only=False,
+                ))
+            self.assertEqual(cli.release.read_json(root / "g_none.json")["overall_status"], "PASS")
+
+            # 4. Omitted frame inside active ledger interval fails
+            ledger_act = root / "ledger_act.json"
+            cli.write_json(ledger_act, [{"id": "blade", "owner": "hand", "a": 0, "b": 2}])
+            one_frame = [{"f": 0, "sid": 1, "grips": [{
+                "id": "blade", "owner": "hand", "posErrorM": 0, "axisAngleDeg": 0, "rollAngleDeg": 0,
+                "signedAxisDeg": 0, "signedRollDeg": 0, "penetrationCount": 0, "worldPos": [0, 0, 0],
+                "worldAxisY": [0, 1, 0], "worldAxisZ": [0, 0, 1], "pass": True, "reasons": [],
+            }]}, {"f": 1, "sid": 1, "grips": []}]
+            with patch.object(cli, "_eval_story_cam_samples", return_value={"samples": one_frame}), \
+                 self.assertRaises(SystemExit):
+                cli.cmd_check_grips(argparse.Namespace(
+                    story_ts=str(story), remotion_root=str(root), output=str(root / "g_omit.json"),
+                    ledger=str(ledger_act), require_grips=True, max_pos_error=None, max_angle_deg=None, max_transfer_jump=None, warn_only=False,
+                ))
+            omit_rep = cli.release.read_json(root / "g_omit.json")
+            self.assertTrue(any("ledger_missing_grip_sample" in r for f in omit_rep["failures"] for r in f["reasons"]))
+
+    def test_check_grips_mirrored_hand_and_apply_scale(self):
+        nm_src = self._find_node_modules()
+        if nm_src is None:
+            self.skipTest("node_modules with three/esbuild unavailable")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            rem = root / "remotion"
+            vid = rem / "src" / "videos" / "mirror-demo"
+            vid.mkdir(parents=True)
+            (rem / "public").mkdir()
+            (rem / "package.json").write_text(json.dumps({"name": "mirror-demo", "private": True}), encoding="utf-8")
+            self._link_node_modules(rem / "node_modules", nm_src)
+            try:
+                (vid / "props3d_core.ts").write_text((cli.TEMPLATES_DIR / "rigs3d" / "props3d_core.ts").read_text(encoding="utf-8"), encoding="utf-8")
+                (vid / "scene_framing.ts").write_text((cli.TEMPLATES_DIR / "composition" / "scene_framing.ts").read_text(encoding="utf-8"), encoding="utf-8")
+                (vid / "caption_layout.ts").write_text("export const CAPTION_LAYOUT = {};\n", encoding="utf-8")
+                (vid / "subtitles_data.ts").write_text("export const SUBTITLE_CHUNKS = [];\n", encoding="utf-8")
+                (vid / "story.ts").write_text(
+                    "export const FPS = 30;\nexport const TOTAL = 1;\n"
+                    "export const SHOTS = [{ id: 1, name: 's1', a: 0, b: 1 }];\n"
+                    "export const camAt = () => ({ pos: [0, 1.2, 3], look: [0, 1.0, 0], fov: 40, roll: 0 });\n"
+                    "export const layersAt = () => [{ id: 1, alpha: 1 }];\n",
+                    encoding="utf-8",
+                )
+                (vid / "world.ts").write_text(
+                    "import * as THREE from 'three';\n"
+                    "import { makeGripMatrix, solveGripTransform, evaluateGripContact } from './props3d_core';\n"
+                    "import { readSceneFraming, readPlaybackState } from './scene_framing';\n"
+                    "export async function createSceneFramingSampler(aspect: number) {\n"
+                    "  const cam = new THREE.PerspectiveCamera(40, aspect, 0.12, 100);\n"
+                    "  const root = new THREE.Group();\n"
+                    "  const hand = new THREE.Group(); hand.position.set(0.2, 1.1, 0.1); hand.scale.set(-1.15, 1.15, 1.15);\n"
+                    "  const prop = new THREE.Group(); root.add(hand, prop);\n"
+                    "  const handFromGrip = makeGripMatrix([0, -0.05, 0.02], [0.4, 0, 0]);\n"
+                    "  const propFromGrip = makeGripMatrix([0, 0.04, 0], [0, 0, 0]);\n"
+                    "  return (_id: number, _animF: number, _f: number, verifyPlayback = false) => {\n"
+                    "    const spec = { id: 'mirrorBlade', hand, prop, owner: 'hand' as const, handFromGrip, propFromGrip, guardY: 0.12, applyScale: true };\n"
+                    "    solveGripTransform(spec);\n"
+                    "    const g = evaluateGripContact(spec);\n"
+                    "    root.updateMatrixWorld(true);\n"
+                    "    const fr = readSceneFraming(cam, { targets: [], occluders: [], grips: [g] });\n"
+                    "    return verifyPlayback ? { ...fr, state: readPlaybackState(root) } : fr;\n"
+                    "  };\n"
+                    "}\n",
+                    encoding="utf-8",
+                )
+                out_json = root / "g_mirror.json"
+                cli.cmd_check_grips(argparse.Namespace(
+                    story_ts=str(vid / "story.ts"), remotion_root=str(rem), output=str(out_json),
+                    ledger="", require_grips=True, max_pos_error=None, max_angle_deg=None, max_transfer_jump=None, warn_only=False,
+                ))
+                rep = cli.release.read_json(out_json)
+                self.assertEqual(rep["overall_status"], "PASS")
+            finally:
+                if (rem / "node_modules").exists():
+                    (rem / "node_modules").rmdir()
+
+    def test_upgrade_engine_and_second_slug_root(self):
+        with tempfile.TemporaryDirectory() as td:
+            rem = Path(td) / "ws"
+            cli.cmd_init_episode(argparse.Namespace(
+                slug="slug-one", title="First", remotion_root=str(rem), profile="local-2k",
+                bootstrap_remotion=True, start_production=False, words_json=None,
+                output=str(rem / "init1.json"), force=False, upgrade_engine=False, dry_run=False,
+            ))
+            root_tsx = (rem / "src" / "Root.tsx").read_text(encoding="utf-8")
+            self.assertIn("./videos/slug-one/", root_tsx)
+
+            # Second slug on same workspace MUST switch Root.tsx automatically!
+            cli.cmd_init_episode(argparse.Namespace(
+                slug="slug-two", title="Second", remotion_root=str(rem), profile="local-2k",
+                bootstrap_remotion=False, start_production=False, words_json=None,
+                output=str(rem / "init2.json"), force=False, upgrade_engine=False, dry_run=False,
+            ))
+            root_tsx2 = (rem / "src" / "Root.tsx").read_text(encoding="utf-8")
+            self.assertIn("./videos/slug-two/", root_tsx2)
+
+            # Mutate one engine file and one protected authored file; dry-run then upgrade
+            rig_core = rem / "src" / "videos" / "slug-one" / "rig3d_core.ts"
+            guest = rem / "src" / "videos" / "slug-one" / "rig3d_guest.ts"
+            rig_core.write_text("// stale engine\n", encoding="utf-8")
+            guest.write_text("// custom authored guest\n", encoding="utf-8")
+
+            cli.cmd_upgrade_engine(argparse.Namespace(
+                remotion_root=str(rem), slug="slug-one", dry_run=True, output=str(rem / "up_dry.json"),
+            ))
+            dry_rep = cli.release.read_json(rem / "up_dry.json")
+            self.assertGreaterEqual(len(dry_rep["diffs"]), 1)
+            self.assertEqual(rig_core.read_text(encoding="utf-8"), "// stale engine\n")
+
+            cli.cmd_upgrade_engine(argparse.Namespace(
+                remotion_root=str(rem), slug="slug-one", dry_run=False, output=str(rem / "up_apply.json"),
+            ))
+            self.assertNotEqual(rig_core.read_text(encoding="utf-8"), "// stale engine\n")
+            self.assertEqual(guest.read_text(encoding="utf-8"), "// custom authored guest\n")
+
+    def test_check_ref_pack_blocks_unlicensed_bakes(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ref_dir = root / "projects" / "demo" / "ref_pack"
+            asset = root / "public" / "assets" / "hero.glb"
+            asset.parent.mkdir(parents=True)
+            asset.write_bytes(b"glb-test")
+            h = cli.release.content_hash(asset)
+            manifest = ref_dir / "manifest.json"
+            cli.write_json(manifest, {
+                "schema_version": 1,
+                "slug": "demo",
+                "sources": [
+                    {"id": "ref_link", "locator": "Manga Ch 1", "canon_tier": "primary_manga", "view_status": "observed", "permitted_use": "link_only"},
+                    {"id": "hero_glb", "locator": "Blender authored", "canon_tier": "primary_manga", "view_status": "observed", "permitted_use": "release_allowed", "local_path": "public/assets/hero.glb", "sha256": h},
+                ],
+            })
+            cli.write_json(ref_dir / "props" / "sword" / "socket.json", {
+                "schema_version": 1, "prop_id": "sword", "grip_origin": [0, 0, 0],
+                "forward_axis": [0, 1, 0], "roll_axis": [0, 0, 1], "pos_tolerance_m": 0.01,
+            })
+            cli.write_json(ref_dir / "bake" / "sword" / "views.json", {"schema_version": 1, "asset_id": "sword", "source_ids": ["hero_glb"]})
+            cli.cmd_check_ref_pack(argparse.Namespace(manifest=str(manifest), remotion_root=str(root), strict_release=True, output=str(root / "rp_ok.json")))
+            self.assertEqual(cli.release.read_json(root / "rp_ok.json")["overall_status"], "PASS")
+
+            # Link-only referenced inside bake/views.json MUST FAIL
+            cli.write_json(ref_dir / "bake" / "sword" / "views.json", {"schema_version": 1, "asset_id": "sword", "source_ids": ["ref_link"]})
+            with self.assertRaises(SystemExit):
+                cli.cmd_check_ref_pack(argparse.Namespace(manifest=str(manifest), remotion_root=str(root), strict_release=True, output=str(root / "rp_bad.json")))
+            self.assertEqual(cli.release.read_json(root / "rp_bad.json")["overall_status"], "FAIL")
+
+    def test_check_reviewer_blocks_self_approval_and_seal_scope(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            manifest = {"schema_version": 1, "slug": "demo", "fingerprint": "abc123"}
+            video = root / "master.mp4"
+            video.write_bytes(b"mp4")
+            vhash = cli.release.content_hash(video)
+            verdict = root / "verdict.json"
+
+            # Self-approval MUST fail
+            cli.write_json(verdict, {
+                "schema_version": 1, "slug": "demo", "builder": "agent_a", "reviewer": "Agent_A",
+                "status": "APPROVED", "manifest_fingerprint": "abc123", "video_sha256": vhash,
+                "evidence_reviewed": ["cast_sheet", "opening_strip", "crops"], "issues": [],
+            })
+            with self.assertRaises(ValueError):
+                cli.release.validate_reviewer_verdict(verdict, manifest=manifest, video=video)
+
+            # Unresolved reviewer issue MUST fail cmd_check_reviewer
+            cli.write_json(verdict, {
+                "schema_version": 1, "slug": "demo", "builder": "agent_a", "reviewer": "reviewer_b",
+                "status": "APPROVED", "manifest_fingerprint": "abc123", "video_sha256": vhash,
+                "evidence_reviewed": ["cast_sheet", "opening_strip", "crops"],
+                "issues": [{"shot": "s1", "frame": 12, "expected": "grip", "observed": "slip", "severity": "major", "fix": "socket", "resolved": False}],
+            })
+            with self.assertRaises(SystemExit):
+                cli.cmd_check_reviewer(argparse.Namespace(
+                    verdict=str(verdict), manifest="", video=str(video), remotion_root="", output=str(root / "rv_bad.json"),
+                ))
+            self.assertEqual(cli.release.read_json(root / "rv_bad.json")["overall_status"], "FAIL")
+
+            # Independent reviewer passes cmd_check_reviewer
+            cli.write_json(verdict, {
+                "schema_version": 1, "slug": "demo", "builder": "agent_a", "reviewer": "reviewer_b",
+                "status": "APPROVED", "manifest_fingerprint": "abc123", "video_sha256": vhash,
+                "evidence_reviewed": ["cast_sheet", "opening_strip", "crops"], "issues": [],
+            })
+            res = cli.release.validate_reviewer_verdict(verdict, manifest=manifest, video=video)
+            self.assertEqual(res["reviewer"], "reviewer_b")
+            cli.cmd_check_reviewer(argparse.Namespace(
+                verdict=str(verdict), manifest="", video=str(video), remotion_root="", output=str(root / "rv_ok.json"),
+            ))
+            self.assertEqual(cli.release.read_json(root / "rv_ok.json")["overall_status"], "PASS")
+
+            # build_manifest must record seal_scope="input_sealed" and populate actual episode engine_hashes
+            ws = root / "ws"
+            src = ws / "src" / "videos" / "demo"
+            proj = ws / "projects" / "demo"
+            (src).mkdir(parents=True)
+            (proj / "voice").mkdir(parents=True)
+            (proj / "audio").mkdir(parents=True)
+            (proj / "out").mkdir(parents=True)
+            (ws / "public").mkdir(parents=True)
+            (ws / "package.json").write_text(json.dumps({"name": "ws", "dependencies": {"remotion": "4.0.0"}}), encoding="utf-8")
+            (ws / "src" / "index.ts").write_text("// index\n", encoding="utf-8")
+            (ws / "src" / "Root.tsx").write_text("// root\n", encoding="utf-8")
+            for f in (src / "story.ts", src / "EpisodeShort.tsx", src / "subtitles_data.ts", src / "rig3d_core.ts",
+                      proj / "SCRIPT.md", proj / "LORE_FACT_SHEET.md", proj / "PLAN.md",
+                      proj / "voice" / "voice.wav", proj / "voice" / "words.json",
+                      proj / "audio" / "mix.wav", proj / "audio" / "audio_cues.json"):
+                f.write_text("{}", encoding="utf-8")
+            (proj / "audio" / "mastering.json").write_text(json.dumps({"schema_version": 1}), encoding="utf-8")
+            (proj / "out" / "beats.json").write_text(json.dumps({"beats": []}), encoding="utf-8")
+            (proj / "out" / "hook-review.json").write_text(json.dumps({}), encoding="utf-8")
+            (proj / "out" / "shots.json").write_text(json.dumps({"shots": [{"id": 1, "a": 0, "b": 60}]}), encoding="utf-8")
+            (proj / "provenance.json").write_text(json.dumps({"models": [], "assets": []}), encoding="utf-8")
+            built = cli.release.build_manifest(ws, "demo", "local-2k")
+            self.assertEqual(built["seal_scope"], "input_sealed")
+            self.assertIn("src/videos/demo/rig3d_core.ts", built["engine_hashes"])
 
 
 if __name__ == "__main__":

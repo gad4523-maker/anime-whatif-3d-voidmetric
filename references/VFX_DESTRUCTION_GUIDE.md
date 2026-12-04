@@ -52,7 +52,7 @@ Apply **Big / Medium / Small (60 / 30 / 10) Contrast:**
 ### Step 2 — Respect Layer `NOINK` & `BloomEffect` Threshold (`1.0`)
 - Call `setNoInkTree(vfxRoot)` on **EVERY** particle system, ribbon, bolt, explosion dome, decal, and additive shader mesh so `InkPass` (layer `0`) NEVER draws dirty gray outlines around energy.
 - **HDR Bloom Control:** `ShortTemplate.tsx` sets `BloomEffect` `luminanceThreshold = 1.0`. Multiply core colors by `1.4–2.6` (e.g. `col * 2.1`) **only** on inner hot cores/sparks/lightning centers; keep outer ink edges & dark smoke puffs below `0.85` so ink lines stay razor black against blooming cores!
-- On **solid physical rubble** (`createVoronoiFracture`, `createPlaneSlice`, `bakeRapierDestruction`), attach cel toon materials + optional `outline: 0.004` (`NOINK` inverted hull OR keep shards on layer `0` if using painted world stone material so `InkPass` inks every broken fracture edge automatically!).
+- On **solid physical rubble** (`createVoronoiFracture`, `createPlaneSlice`, `bakeRapierDestruction`), attach cel toon materials + optional `outline: 0.004` (`NOINK` inverted hull OR keep shards on layer `0` if using painted world stone material so `InkPass` inks every broken fracture edge automatically!). Never add supernatural magic, energy domes, or glowing overlays to grounded realistic episodes.
 
 ### Step 3 — Use Procedural Animated Flipbooks in `three.quarks` (Zero Blender!)
 Instead of static fuzzy dots (`getGlowSpriteTex`), drive `particles3d_core.ts` with procedural **Canvas2D 4×4 sprite-sheet generators** + `uTileCount: 4, vTileCount: 4, FrameOverLife`:

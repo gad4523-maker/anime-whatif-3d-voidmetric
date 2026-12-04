@@ -17,6 +17,14 @@ PROFILES = {
 ASSET_SUFFIXES = {".glb", ".gltf", ".vrm", ".vrma"}
 REVIEW_CATEGORIES = ("hook_and_payoff", "framing", "acting_and_contact", "lighting_and_color",
                      "effects_readability", "dialogue_clarity")
+ENGINE_EPISODE_SRC = (
+    "rig3d_core.ts", "rig3d_mc.ts", "anim3d_core.ts", "props3d_core.ts",
+    "scene_framing.ts", "LookCheck3D.tsx", "CastSheet3D.tsx", "EpisodeShort.tsx",
+)
+ENGINE_BRIDGE_FILES = (
+    "ink.ts", "lensblur.ts", "whipblur.ts", "grade.ts", "filmoptics.ts",
+    "kuwahara.ts", "ao.ts", "shade.ts", "cardshade.ts",
+)
 
 
 def read_json(path: Path):
@@ -96,6 +104,12 @@ def build_manifest(root: Path, slug: str, profile: str) -> dict:
     missing = [path for path in files.values() if not bundle_path(root, path).is_file()]
     if missing:
         raise ValueError("Missing release inputs: " + ", ".join(missing))
+    ref_pack_manifest = f"{project}/ref_pack/manifest.json"
+    if (root / ref_pack_manifest).is_file():
+        files["ref_pack"] = ref_pack_manifest
+    reviewer_verdict = f"{project}/out/reviewer-verdict.json"
+    if (root / reviewer_verdict).is_file():
+        files["reviewer_verdict"] = reviewer_verdict
     frames, impacts = _shot_data(root / files["shots"])
     package = read_json(root / "package.json")
     provenance = read_json(root / files["provenance"])
@@ -133,6 +147,16 @@ def build_manifest(root: Path, slug: str, profile: str) -> dict:
     for path in (root / project / "audio").rglob("*"):
         if path.is_file() and path.suffix.lower() in {".wav", ".mjs", ".json"} and not path.name.startswith("stem_"):
             paths.add(path.relative_to(root).as_posix())
+    engine_candidates = [
+        *(f"{source}/{fname}" for fname in ENGINE_EPISODE_SRC),
+        *(f"src/videos/bridge/{bridge_name}" for bridge_name in ENGINE_BRIDGE_FILES),
+        f"{project}/audio/audio_studio.mjs",
+    ]
+    engine_hashes = {
+        rel: content_hash(bundle_path(root, rel))
+        for rel in engine_candidates
+        if (root / rel).is_file()
+    }
     declared = {**package.get("dependencies", {}), **package.get("devDependencies", {})}
     lockfile = root / "package-lock.json"
     locked = read_json(lockfile).get("packages", {}) if lockfile.is_file() else {}
@@ -140,12 +164,13 @@ def build_manifest(root: Path, slug: str, profile: str) -> dict:
     if any(not re.fullmatch(r"\d+\.\d+\.\d+(?:[-+][\w.-]+)?", spec) for spec in versions.values()):
         raise ValueError("Release dependencies must resolve to exact versions in package-lock.json or package.json")
     result = {
-        "schema_version": 1, "slug": slug, "fps": 30, "frames": frames,
+        "schema_version": 1, "seal_scope": "input_sealed", "slug": slug, "fps": 30, "frames": frames,
         "profile": profile, "render": PROFILES[profile],
         "compositions": {"master": PROFILES[profile]["composition"], "look_check": "EpisodeLookCheck3D",
                          "cast_sheet": "EpisodeCastSheet3D", "thumbnail": "EpisodeThumb"},
         "files": files, "intentional_impacts": impacts,
         "dependencies": versions,
+        "engine_hashes": engine_hashes,
         "provenance": provenance,
         "sha256": {path: content_hash(bundle_path(root, path)) for path in sorted(paths)},
     }
@@ -253,3 +278,64 @@ def validate_benchmarks(registry: Path) -> None:
         if (report.get("status") != "PASS" or report.get("slug") != slug
                 or report.get("video_sha256") != content_hash(video) or report.get("fingerprint") != pilot["fingerprint"]):
             raise ValueError(f"{slug} benchmark approval must match a passing encoded master and fingerprint")
+
+
+def validate_reviewer_verdict(
+    verdict_path: Path,
+    manifest: dict | None = None,
+    video: Path | None = None,
+    root: Path | None = None,
+) -> dict:
+    data = read_json(verdict_path)
+    if not isinstance(data, dict) or data.get("schema_version") != 1:
+        raise ValueError("Reviewer verdict requires schema_version 1")
+    builder = str(data.get("builder") or "").strip()
+    reviewer = str(data.get("reviewer") or "").strip()
+    if not builder or not reviewer:
+        raise ValueError("Reviewer verdict requires non-empty builder and reviewer identities")
+    if builder.casefold() == reviewer.casefold():
+        raise ValueError(f"Builder '{builder}' cannot self-approve candidate as Reviewer")
+    status = str(data.get("status") or data.get("verdict") or "").strip().upper()
+    if status not in {"PASS", "APPROVE", "APPROVED"}:
+        raise ValueError(f"Reviewer verdict is not approved (status={status or 'MISSING'})")
+    if manifest is not None:
+        if data.get("slug") and manifest.get("slug") and data["slug"] != manifest["slug"]:
+            raise ValueError(f"Reviewer verdict slug {data['slug']} does not match {manifest['slug']}")
+        if data.get("manifest_fingerprint") != manifest.get("fingerprint"):
+            raise ValueError("Reviewer verdict manifest_fingerprint does not match locked episode manifest")
+    if video is not None and video.is_file():
+        actual_video_hash = content_hash(video)
+        if data.get("video_sha256") != actual_video_hash:
+            raise ValueError("Reviewer verdict video_sha256 does not match the rendered video")
+    evidence = data.get("evidence_reviewed")
+    if not isinstance(evidence, (dict, list)) or not evidence:
+        raise ValueError("Reviewer verdict requires non-empty evidence_reviewed")
+    if isinstance(evidence, dict):
+        tags = {str(k).casefold() for k, v in evidence.items() if v}
+        paths = [str(v) for v in evidence.values() if isinstance(v, str)]
+    else:
+        tags = {
+            (str(item.get("kind") or item.get("tag") or "").casefold() if isinstance(item, dict) else item.strip().casefold())
+            for item in evidence
+            if (isinstance(item, dict) and (item.get("kind") or item.get("tag"))) or (isinstance(item, str) and item.strip())
+        }
+        paths = [str(item.get("path")) for item in evidence if isinstance(item, dict) and isinstance(item.get("path"), str)]
+    has_cast = any("cast_sheet" in t or "cast" == t for t in tags)
+    has_opening = any("opening" in t for t in tags)
+    has_crops = any("crop" in t for t in tags)
+    if not (has_cast and has_opening and has_crops):
+        raise ValueError("Reviewer verdict must confirm reviewing cast_sheet, opening_strip/playback, and crops")
+    if root is not None:
+        for rel in paths:
+            if not bundle_path(root, rel).is_file():
+                raise ValueError(f"Reviewer verdict cites missing evidence file: {rel}")
+    issues = data.get("issues", [])
+    if not isinstance(issues, list):
+        raise ValueError("Reviewer verdict issues field must be a list")
+    req_issue_keys = ("shot", "frame", "expected", "observed", "severity", "fix")
+    for idx, issue in enumerate(issues):
+        if not isinstance(issue, dict) or not all(str(issue.get(k) if issue.get(k) is not None else "").strip() for k in req_issue_keys):
+            raise ValueError(f"Reviewer issue #{idx + 1} requires shot, frame, expected, observed, severity, and fix")
+        if issue.get("resolved") is not True:
+            raise ValueError(f"Unresolved reviewer issue #{idx + 1} ({issue['severity']} @ {issue['shot']} f{issue['frame']})")
+    return data
