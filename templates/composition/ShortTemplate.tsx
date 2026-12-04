@@ -125,7 +125,7 @@ function whipAt(id: number, f: number): [number, number] {
   return computeWhipVelUV(camAt(id, from, a), camAt(id, to, b), 9 / 16, b - a);
 }
 
-const Inner: React.FC<{ id: number; frame: number; msaa: number; preEffects: boolean }> = ({ id, frame: f, msaa, preEffects }) => {
+const Inner: React.FC<{ id: number; frame: number; msaa: number; preEffects: boolean; vfxDisabled: boolean }> = ({ id, frame: f, msaa, preEffects, vfxDisabled }) => {
   const { camera, scene } = useThree();
   const world = useMemo(() => new EpisodeWorld(), []);
 
@@ -178,7 +178,7 @@ const Inner: React.FC<{ id: number; frame: number; msaa: number; preEffects: boo
     // Set the shared cel uniforms immediately before this canvas renders, including during dissolves.
     const cam = camera as THREE.PerspectiveCamera;
     const animF = animationAt(f);
-    const target = world.update(id, animF, cam, scene, f);
+    const target = world.update(id, animF, cam, scene, f, vfxDisabled);
     const d = dofAt(id, animF);
     cam.getWorldDirection(fwd);
     fx.lens.focus = d.focusDist ?? Math.max(0.4, target.clone().sub(cam.position).dot(fwd));
@@ -191,7 +191,7 @@ const Inner: React.FC<{ id: number; frame: number; msaa: number; preEffects: boo
     fx.kuwahara.strength = kuw.strength;
     fx.kuwahara.radius = kuw.radius;
     fx.optics.seed = f;
-    fx.optics.setShockwave(preEffects ? null : shockwaveAt(f));
+    fx.optics.setShockwave(preEffects || vfxDisabled ? null : shockwaveAt(f));
   });
 
   const passes = useMemo(
@@ -219,8 +219,8 @@ const Inner: React.FC<{ id: number; frame: number; msaa: number; preEffects: boo
   );
 };
 
-const ShotView: React.FC<{ id: number; alpha: number; frame: number; filter: string; msaa: number; preEffects: boolean }> =
-  ({ id, alpha, frame, filter, msaa, preEffects }) => {
+const ShotView: React.FC<{ id: number; alpha: number; frame: number; filter: string; msaa: number; preEffects: boolean; vfxDisabled: boolean }> =
+  ({ id, alpha, frame, filter, msaa, preEffects, vfxDisabled }) => {
   const { width, height } = useVideoConfig();
   return (
     <AbsoluteFill style={{ opacity: alpha, filter }}>
@@ -231,14 +231,14 @@ const ShotView: React.FC<{ id: number; alpha: number; frame: number; filter: str
         gl={{ antialias: false, stencil: false, powerPreference: "high-performance", toneMappingExposure: 1.0 }}
         camera={{ fov: 40, near: 0.12, far: 1200 }}
       >
-        <Inner id={id} frame={frame} msaa={msaa} preEffects={preEffects} />
+        <Inner id={id} frame={frame} msaa={msaa} preEffects={preEffects} vfxDisabled={vfxDisabled} />
       </ThreeCanvas>
     </AbsoluteFill>
   );
 };
 
 export type EpisodeShortProps = {
-  frameOverride?: number; hideSubtitles?: boolean; msaa?: number; episodeSlug?: string; preEffects?: boolean;
+  frameOverride?: number; hideSubtitles?: boolean; msaa?: number; episodeSlug?: string; preEffects?: boolean; vfxDisabled?: boolean;
 };
 
 export const EpisodeShort: React.FC<EpisodeShortProps> = ({
@@ -246,6 +246,7 @@ export const EpisodeShort: React.FC<EpisodeShortProps> = ({
   hideSubtitles = false,
   msaa = EFFECT_MSAA,
   preEffects = false,
+  vfxDisabled = false,
 }) => {
   const curF = useCurrentFrame();
   const f = frameOverride ?? curF;
@@ -255,9 +256,9 @@ export const EpisodeShort: React.FC<EpisodeShortProps> = ({
     <AbsoluteFill style={{ background: "#0b0618" }}>
       {layersAt(f).filter((l) => l.alpha > 0).map((l, i) => (
         <ShotView key={i ? "over" : "base"} id={l.id} alpha={l.alpha} frame={f}
-          filter={preEffects ? "none" : imp.filter} msaa={Math.max(2, Math.floor(msaa))} preEffects={preEffects} />
+          filter={preEffects || vfxDisabled ? "none" : imp.filter} msaa={Math.max(2, Math.floor(msaa))} preEffects={preEffects} vfxDisabled={vfxDisabled} />
       ))}
-      {!preEffects && <SakugaOverlay frame={f} impacts={IMPACT_FRAMES} speedlines={SPEEDLINES} kiteBolts={KITE_BOLTS} slashCuts={SLASH_CUTS} flash={fl} />}
+      {!preEffects && !vfxDisabled && <SakugaOverlay frame={f} impacts={IMPACT_FRAMES} speedlines={SPEEDLINES} kiteBolts={KITE_BOLTS} slashCuts={SLASH_CUTS} flash={fl} />}
       {!hideSubtitles && <SubtitlesOverlay frameOverride={f} />}
     </AbsoluteFill>
   );

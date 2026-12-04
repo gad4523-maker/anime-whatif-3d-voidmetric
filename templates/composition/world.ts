@@ -17,6 +17,7 @@ const rad = (d: number) => (d * Math.PI) / 180;
 
 export class EpisodeWorld {
   root = new THREE.Group();
+  vfxRoot = new THREE.Group();
   private cast: EpisodeCast;
   private hemi: THREE.HemisphereLight;
   private sun: THREE.DirectionalLight;
@@ -84,6 +85,9 @@ export class EpisodeWorld {
     this.root.add(this.sun);
     this.root.add(this.sun.target);
 
+    this.vfxRoot.name = "episode_vfx_root";
+    this.root.add(this.vfxRoot);
+
     // Add the episode's sets, props and shaft volumes to this root.
   }
 
@@ -146,7 +150,7 @@ export class EpisodeWorld {
     return L;
   }
 
-  update(shotId: number, f: number, cam: THREE.PerspectiveCamera, scene: THREE.Scene, presentationFrame = f) {
+  update(shotId: number, f: number, cam: THREE.PerspectiveCamera, scene: THREE.Scene, presentationFrame = f, vfxDisabled = false) {
     const C = camAt(shotId, f, presentationFrame);
     cam.position.set(...C.pos);
     cam.up.set(0, 1, 0);
@@ -157,6 +161,7 @@ export class EpisodeWorld {
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
 
+    this.vfxRoot.visible = !vfxDisabled;
     this.sky.position.copy(cam.position);
     const lightBlendAt = (story as { lightBlendAt?: (id: number, f: number) => LightBlend | undefined }).lightBlendAt;
     const light = blendEpisodeLight(lightForShot(shotId, presentationFrame), lightBlendAt?.(shotId, presentationFrame));
@@ -168,7 +173,7 @@ export class EpisodeWorld {
 
   framingBindings(_shotId: number, _f: number): SceneFraming {
     // Bind visible render meshes and posed eye/contact nodes for each shot here.
-    return {targets: [], occluders: []};
+    return {targets: [], occluders: [], grips: []};
   }
 }
 

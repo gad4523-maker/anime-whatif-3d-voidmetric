@@ -1,4 +1,7 @@
 import * as THREE from "three";
+import type { GripCheckSample } from "./props3d_core";
+
+export type { GripCheckSample };
 
 export type SceneLandmark = { node: THREE.Object3D; local?: THREE.Vector3 };
 export type ReadSceneAsset = (publicPath: string) => Promise<ArrayBuffer>;
@@ -14,6 +17,7 @@ export type SceneTarget = {
 export type SceneFraming = {
   targets: readonly SceneTarget[];
   occluders: readonly { name: string; object: THREE.Object3D }[];
+  grips?: readonly GripCheckSample[];
 };
 
 function visible(node: THREE.Object3D): boolean {
@@ -95,6 +99,7 @@ export function readSceneFraming(camera: THREE.PerspectiveCamera, bindings: Scen
       const box = bounds([object]);
       return box ? [{name, ...box}] : [];
     }),
+    grips: bindings.grips ? [...bindings.grips] : [],
   };
 }
 

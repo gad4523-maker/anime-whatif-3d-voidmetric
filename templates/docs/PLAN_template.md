@@ -26,9 +26,9 @@ Complete this table after voice alignment and before authoring `world.ts`, `stor
 
 ## Review before render
 
-- [ ] Cast matches the verified canon roster. CastSheet3D (`f0..f6`) shows grounded rigs, scale, close-up details, AND accurate wrist/finger grips below guards (`attachThroughGrip` / `attachToHand` inside `hand.root`, zero floating world-space props, zero inverted blades).
-- [ ] Translucent fields/barriers keep clear interiors (`createEnergyShellMesh` with low `interiorAlpha`/`noiseOpacity` + crisp Fresnel rim) and bespoke sculpted hero props replace any plain primitive cubes for named script nouns, across `>= 3` distinct set zones / camera azimuths.
+- [ ] Cast matches the verified canon roster. CastSheet3D (`f0..f6`) shows grounded rigs, scale, close-up details, AND tight `f6` close-up hand/grip clearance (`attachThroughGrip` / `attachToHand` inside `hand.root`, or constraint-solved `solveGripTransform` + `evaluateGripContact` verified by `check-grips`).
+- [ ] Translucent fields/barriers live in `world.vfxRoot` with clear interiors (`createEnergyShellMesh` low `interiorAlpha`/`noiseOpacity` + crisp Fresnel rim) verified by `EpisodeVfxCompare3D`, and bespoke sculpted hero props replace any plain primitive cubes for named script nouns across `>= 3` distinct set zones / camera azimuths.
 - [ ] All async assets finish loading before ThreeCanvas mounts. Skinned meshes, atmospheric volumes, and transparent effect cards use `NOINK`.
 - [ ] Sets, lights, props, camera moves and film envelopes are authored for this episode. Shadows retain colour and characters share the scene lighting.
-- [ ] Camera (`azimuth_span >= 42°` or distinct set zones), beat sync, TypeScript, and `check-framing --scene --story-ts --plan` (including every active hero prop in `framingBindings`) pass.
-- [ ] Render and visually inspect EVERY `EpisodeLookCheck3D` sample (`shot entries, mids, ends, and all VISUAL_BEATS`) across every shot — reject & fix any floating handheld object, reversed/backward weapon, clouded face inside a barrier, cube stand-in for named nouns, unmoved mannequin pose, phantom lip-sync (`talk=true`), or camera framing defect before packaging!
+- [ ] Camera (`azimuth_span >= 42°` or distinct set zones), beat sync, TypeScript, `check-grips`, and `check-framing --scene --story-ts --plan` (including every active hero prop in `framingBindings`) pass.
+- [ ] Render and visually inspect `EpisodeCastSheet3D` (`f0..f6`), `EpisodeOpeningStrip3D` (`f0..f84`), `EpisodeVfxCompare3D` (VFX-ON vs. VFX-OFF), and every `EpisodeLookCheck3D` sample before packaging — reject & fix any bad contact/orientation, clouded face inside a barrier, cube stand-in, unmoved pose, phantom lip-sync (`talk=true`), or camera framing defect!

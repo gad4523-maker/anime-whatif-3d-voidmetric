@@ -289,6 +289,7 @@ class PipelineContracts(unittest.TestCase):
             with patch.object(cli.subprocess, "run", side_effect=fake_run):
                 reports = cli._run_release_checks(root, manifest, None, qa_dir, failures, incomplete)
             self.assertIn("check-camera", calls)
+            self.assertIn("check-grips", calls)
             self.assertEqual(reports["camera"]["status"], "FAIL")
             self.assertIn("camera gate failed", failures)
             self.assertEqual(incomplete, [])
@@ -399,6 +400,148 @@ class PipelineContracts(unittest.TestCase):
             ok_report = cli.release.read_json(root / "cam_ok.json")
             self.assertEqual(ok_report["overall_status"], "PASS")
             self.assertGreaterEqual(ok_report["azimuth_span_deg"], 42.0)
+
+    def _find_node_modules(self) -> Path | None:
+        repo_root = Path(__file__).resolve().parent.parent
+        for cand in [
+            repo_root / "templates" / "starter-remotion" / "node_modules",
+            repo_root.parent / "remotion-shorts" / "node_modules",
+        ]:
+            if (cand / "three").is_dir() and (cand / "esbuild").is_dir():
+                return cand
+        return None
+
+    def _link_node_modules(self, dst: Path, src: Path) -> None:
+        if sys.platform == "win32":
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(dst), str(src)], check=True, capture_output=True)
+        else:
+            dst.symlink_to(src, target_is_directory=True)
+
+    def test_check_grips_passes_solved_grip_and_fails_flipped_detached_or_guard_clip(self):
+        nm_src = self._find_node_modules()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            rem = root / "remotion"
+            vid = rem / "src" / "videos" / "grip-demo"
+            vid.mkdir(parents=True)
+            (rem / "public").mkdir()
+            (rem / "package.json").write_text(json.dumps({"name": "grip-demo", "private": True}), encoding="utf-8")
+
+            if nm_src is None:
+                story = vid / "story.ts"
+                story.touch()
+                pass_samples = [{"f": 0, "sid": 1, "pos": [0, 1, 3], "look": [0, 1, 0], "fov": 40, "roll": 0, "grips": [{
+                    "id": "sword", "owner": "hand", "posErrorM": 0.001, "axisAngleDeg": 1.0, "rollAngleDeg": 1.0,
+                    "guardClearanceM": 0.055, "minGuardClearance": 0.035, "penetrationCount": 0,
+                    "posToleranceM": 0.01, "angleToleranceDeg": 15.0, "maxTransferJumpM": 0.02,
+                    "worldPos": [0.2, 1.1, 0.3], "worldAxisY": [0, 1, 0], "pass": True, "reasons": [],
+                }]}]
+                with patch.object(cli, "_eval_story_cam_samples", return_value={"samples": pass_samples}):
+                    cli.cmd_check_grips(argparse.Namespace(
+                        story_ts=str(story), remotion_root=str(rem), output=str(root / "g_ok.json"),
+                        require_grips=True, max_pos_error=None, max_angle_deg=None, max_transfer_jump=None, warn_only=False,
+                    ))
+                self.assertEqual(cli.release.read_json(root / "g_ok.json")["overall_status"], "PASS")
+                return
+
+            nm_dst = rem / "node_modules"
+            self._link_node_modules(nm_dst, nm_src)
+            try:
+                (vid / "rig3d_core.ts").write_text((cli.TEMPLATES_DIR / "rigs3d" / "rig3d_core.ts").read_text(encoding="utf-8"), encoding="utf-8")
+                (vid / "props3d_core.ts").write_text((cli.TEMPLATES_DIR / "rigs3d" / "props3d_core.ts").read_text(encoding="utf-8"), encoding="utf-8")
+                (vid / "scene_framing.ts").write_text((cli.TEMPLATES_DIR / "composition" / "scene_framing.ts").read_text(encoding="utf-8"), encoding="utf-8")
+                (vid / "caption_layout.ts").write_text("export const CAPTION_LAYOUT = {};\n", encoding="utf-8")
+                (vid / "subtitles_data.ts").write_text("export const SUBTITLE_CHUNKS = [];\n", encoding="utf-8")
+                (vid / "story.ts").write_text(
+                    "export const FPS = 30;\nexport const TOTAL = 3;\n"
+                    "export const SHOTS = [{ id: 1, name: 's1', a: 0, b: 3 }];\n"
+                    "export const camAt = () => ({ pos: [0, 1.2, 3], look: [0, 1.0, 0], fov: 40, roll: 0 });\n"
+                    "export const layersAt = () => [{ id: 1, alpha: 1 }];\n",
+                    encoding="utf-8",
+                )
+                (vid / "world.ts").write_text(
+                    "import * as THREE from 'three';\n"
+                    "import { makeGripMatrix, solveGripTransform, evaluateGripContact } from './props3d_core';\n"
+                    "import { readSceneFraming, readPlaybackState } from './scene_framing';\n"
+                    "export async function createSceneFramingSampler(aspect: number) {\n"
+                    "  const cam = new THREE.PerspectiveCamera(40, aspect, 0.12, 100);\n"
+                    "  const root = new THREE.Group();\n"
+                    "  const hand = new THREE.Group(); hand.position.set(0.3, 1.1, 0.2); hand.rotation.set(-0.4, 0.2, 0.1);\n"
+                    "  const prop = new THREE.Group(); root.add(hand, prop);\n"
+                    "  const handFromGrip = makeGripMatrix([0, -0.062, 0.026], [0.6, 0, 0]);\n"
+                    "  const propFromGrip = makeGripMatrix([0, 0.04, 0], [0, 0, 0]);\n"
+                    "  return (_id: number, _animF: number, f: number, verifyPlayback = false) => {\n"
+                    "    const spec = { id: 'blade', hand, prop, owner: 'hand' as const, handFromGrip, propFromGrip, guardY: 0.10 };\n"
+                    "    solveGripTransform(spec);\n"
+                    "    if (f === 1) prop.rotateX(Math.PI); // 180-deg flip\n"
+                    "    if (f === 2) { prop.translateY(-0.08); prop.position.x += 0.08; } // guard clip + detached\n"
+                    "    const g = evaluateGripContact(spec);\n"
+                    "    root.updateMatrixWorld(true);\n"
+                    "    const fr = readSceneFraming(cam, { targets: [], occluders: [], grips: [g] });\n"
+                    "    return verifyPlayback ? { ...fr, state: readPlaybackState(root) } : fr;\n"
+                    "  };\n"
+                    "}\n",
+                    encoding="utf-8",
+                )
+                out_json = root / "grips_fail.json"
+                with self.assertRaises(SystemExit):
+                    cli.cmd_check_grips(argparse.Namespace(
+                        story_ts=str(vid / "story.ts"), remotion_root=str(rem), output=str(out_json),
+                        require_grips=True, max_pos_error=None, max_angle_deg=None, max_transfer_jump=None, warn_only=False,
+                    ))
+                rep = cli.release.read_json(out_json)
+                self.assertEqual(rep["overall_status"], "FAIL")
+                self.assertEqual(rep["grips_checked"], 3)
+                self.assertEqual(rep["failed_count"], 2)
+                failed_frames = {x["frame"]: x["reasons"] for x in rep["failures"]}
+                self.assertIn(1, failed_frames)
+                self.assertIn(2, failed_frames)
+                self.assertTrue(any("axisAngleDeg=" in r for r in failed_frames[1]))
+                self.assertTrue(any("posErrorM=" in r for r in failed_frames[2]))
+                self.assertTrue(any("guardClearanceM=" in r for r in failed_frames[2]))
+            finally:
+                if nm_dst.exists():
+                    nm_dst.rmdir()
+
+    def test_check_grips_catches_ownership_transfer_discontinuity(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            story = root / "story.ts"
+            story.touch()
+            good_samples = [
+                {"f": 0, "sid": 1, "pos": [0, 1, 3], "look": [0, 1, 0], "fov": 40, "roll": 0, "grips": [{
+                    "id": "orb", "owner": "hand", "posErrorM": 0.0, "axisAngleDeg": 0.0, "rollAngleDeg": 0.0,
+                    "guardClearanceM": None, "minGuardClearance": 0.035, "penetrationCount": 0,
+                    "posToleranceM": 0.01, "angleToleranceDeg": 15.0, "maxTransferJumpM": 0.02,
+                    "worldPos": [0.5, 1.2, 0.1], "worldAxisY": [0.0, 1.0, 0.0], "pass": True, "reasons": [],
+                }]},
+                {"f": 1, "sid": 1, "pos": [0, 1, 3], "look": [0, 1, 0], "fov": 40, "roll": 0, "grips": [{
+                    "id": "orb", "owner": "world", "posErrorM": 0.002, "axisAngleDeg": 1.0, "rollAngleDeg": 1.0,
+                    "guardClearanceM": None, "minGuardClearance": 0.035, "penetrationCount": 0,
+                    "posToleranceM": 0.01, "angleToleranceDeg": 15.0, "maxTransferJumpM": 0.02,
+                    "worldPos": [0.503, 1.2, 0.1], "worldAxisY": [0.0, 1.0, 0.0], "pass": True, "reasons": [],
+                }]},
+            ]
+            with patch.object(cli, "_eval_story_cam_samples", return_value={"samples": good_samples}):
+                cli.cmd_check_grips(argparse.Namespace(
+                    story_ts=str(story), remotion_root=str(root), output=str(root / "t_ok.json"),
+                    require_grips=True, max_pos_error=None, max_angle_deg=None, max_transfer_jump=None, warn_only=False,
+                ))
+            ok_rep = cli.release.read_json(root / "t_ok.json")
+            self.assertEqual(ok_rep["overall_status"], "PASS")
+            self.assertEqual(ok_rep["transfer_checks"], 1)
+
+            bad_samples = json.loads(json.dumps(good_samples))
+            bad_samples[1]["grips"][0]["worldPos"] = [0.65, 1.2, 0.1]  # 15 cm teleport at hand->world handoff
+            with patch.object(cli, "_eval_story_cam_samples", return_value={"samples": bad_samples}), \
+                 self.assertRaises(SystemExit):
+                cli.cmd_check_grips(argparse.Namespace(
+                    story_ts=str(story), remotion_root=str(root), output=str(root / "t_bad.json"),
+                    require_grips=True, max_pos_error=None, max_angle_deg=None, max_transfer_jump=None, warn_only=False,
+                ))
+            bad_rep = cli.release.read_json(root / "t_bad.json")
+            self.assertEqual(bad_rep["overall_status"], "FAIL")
+            self.assertTrue(any("transfer_discontinuity" in r for r in bad_rep["failures"][0]["reasons"]))
 
 
 if __name__ == "__main__":

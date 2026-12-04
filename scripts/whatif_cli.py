@@ -1285,6 +1285,7 @@ def _run_release_checks(root: Path, manifest: dict, video: Path | None, qa_dir: 
         "beats": beats_cmd,
         "camera": ["check-camera", *story],
         "determinism": ["check-determinism", *story],
+        "grips": ["check-grips", *story],
     }
     reports = {}
     try:
@@ -2765,7 +2766,7 @@ for (let f = 0; f < total; f++) {
     const sample = { f, sid, pos: c.pos, look: c.look, fov: c.fov ?? 40, roll: c.roll ?? 0 };
     if (samplers) {
       const actual = samplers[i](sid, animF, f);
-      Object.assign(sample, actual.camera, {targets: actual.targets, occluders: actual.occluders});
+      Object.assign(sample, actual.camera, {targets: actual.targets, occluders: actual.occluders, grips: actual.grips ?? []});
     } else if (framing) {
       sample.targets = at(exp.FRAMING_TARGETS, shot, animF);
       sample.occluders = at(exp.OCCLUDERS, shot, animF);
@@ -2808,6 +2809,133 @@ def cmd_check_determinism(args: argparse.Namespace) -> None:
     write_json(Path(args.output), state)
     print(f"Playback state {state['overall_status']}. Report: {args.output}")
     if state["overall_status"] != "PASS":
+        sys.exit(1)
+
+
+def cmd_check_grips(args: argparse.Namespace) -> None:
+    try:
+        scene_data = _eval_story_cam_samples(Path(args.story_ts).resolve(), Path(args.remotion_root).resolve(), scene=True)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        report = {
+            "overall_status": "INCOMPLETE",
+            "grips_checked": 0,
+            "unique_grips": [],
+            "frame_samples": 0,
+            "transfer_checks": 0,
+            "failed_count": 0,
+            "failures": [],
+            "missing_evidence": [str(exc)],
+        }
+        write_json(Path(args.output), report)
+        print(f"Grip check INCOMPLETE. Report: {args.output}")
+        sys.exit(1)
+
+    samples = scene_data.get("samples", [])
+    grips_checked = 0
+    transfer_checks = 0
+    unique_grips: set[str] = set()
+    failures: list[dict[str, Any]] = []
+    prev_by_id: dict[str, tuple[int, str, list[float], list[float]]] = {}
+
+    for sample in samples:
+        f = int(sample.get("f", 0))
+        sid = sample.get("sid")
+        for g in sample.get("grips") or []:
+            grips_checked += 1
+            gid = str(g.get("id", "unnamed_grip"))
+            unique_grips.add(gid)
+            owner = str(g.get("owner", "hand"))
+            pos_err = float(g.get("posErrorM", 0.0))
+            axis_deg = float(g.get("axisAngleDeg", 0.0))
+            roll_deg = float(g.get("rollAngleDeg", 0.0))
+            guard_clr = g.get("guardClearanceM")
+            min_guard = float(g.get("minGuardClearance", 0.035))
+            pen_count = int(g.get("penetrationCount", 0))
+            tol_pos = float(args.max_pos_error if args.max_pos_error is not None else g.get("posToleranceM", 0.01))
+            tol_ang = float(args.max_angle_deg if args.max_angle_deg is not None else g.get("angleToleranceDeg", 15.0))
+            tol_transfer = float(args.max_transfer_jump if args.max_transfer_jump is not None else g.get("maxTransferJumpM", 0.02))
+            world_pos = [float(v) for v in g.get("worldPos", [0.0, 0.0, 0.0])]
+            world_axis_y = [float(v) for v in g.get("worldAxisY", [0.0, 1.0, 0.0])]
+            reasons = list(g.get("reasons") or [])
+
+            if owner != "released":
+                if pos_err > tol_pos:
+                    msg = f"posErrorM={pos_err:.5f} > {tol_pos:.5f}"
+                    if msg not in reasons:
+                        reasons.append(msg)
+                if axis_deg > tol_ang:
+                    msg = f"axisAngleDeg={axis_deg:.2f} > {tol_ang:.2f}"
+                    if msg not in reasons:
+                        reasons.append(msg)
+                if roll_deg > tol_ang:
+                    msg = f"rollAngleDeg={roll_deg:.2f} > {tol_ang:.2f}"
+                    if msg not in reasons:
+                        reasons.append(msg)
+                if guard_clr is not None and float(guard_clr) < min_guard:
+                    msg = f"guardClearanceM={float(guard_clr):.5f} < {min_guard:.5f}"
+                    if msg not in reasons:
+                        reasons.append(msg)
+                if pen_count > 0:
+                    msg = f"penetrationCount={pen_count}"
+                    if msg not in reasons:
+                        reasons.append(msg)
+                if not bool(g.get("pass", True)) and not reasons:
+                    reasons.append("evaluateGripContact reported pass=false")
+
+            prev = prev_by_id.get(gid)
+            if prev is not None:
+                prev_f, prev_owner, prev_pos, prev_axis = prev
+                if prev_f + 1 == f and {prev_owner, owner} == {"hand", "world"}:
+                    transfer_checks += 1
+                    jump = math.dist(prev_pos, world_pos)
+                    n_prev = math.sqrt(sum(v * v for v in prev_axis)) or 1.0
+                    n_cur = math.sqrt(sum(v * v for v in world_axis_y)) or 1.0
+                    dot = sum((a / n_prev) * (b / n_cur) for a, b in zip(prev_axis, world_axis_y))
+                    t_ang = math.degrees(math.acos(max(-1.0, min(1.0, dot))))
+                    if jump > tol_transfer:
+                        reasons.append(f"transfer_discontinuity: jump={jump:.4f}m > {tol_transfer:.4f}m ({prev_owner}-> {owner})")
+                    if t_ang > tol_ang:
+                        reasons.append(f"transfer_discontinuity: axisAngle={t_ang:.2f}deg > {tol_ang:.2f}deg ({prev_owner}->{owner})")
+
+            prev_by_id[gid] = (f, owner, world_pos, world_axis_y)
+
+            if reasons and owner != "released":
+                failures.append({
+                    "frame": f,
+                    "shot_id": sid,
+                    "grip_id": gid,
+                    "owner": owner,
+                    "posErrorM": pos_err,
+                    "axisAngleDeg": axis_deg,
+                    "rollAngleDeg": roll_deg,
+                    "guardClearanceM": guard_clr,
+                    "penetrationCount": pen_count,
+                    "reasons": reasons,
+                })
+
+    if grips_checked == 0:
+        status = "INCOMPLETE" if args.require_grips else "PASS"
+        note = "No grip constraints declared in framingBindings"
+    elif failures:
+        status = "FAIL"
+        note = f"{len(failures)} grip sample(s) failed contact/orientation checks"
+    else:
+        status = "PASS"
+        note = "All declared grip constraints passed"
+
+    report = {
+        "overall_status": status,
+        "note": note,
+        "grips_checked": grips_checked,
+        "unique_grips": sorted(unique_grips),
+        "frame_samples": len(samples),
+        "transfer_checks": transfer_checks,
+        "failed_count": len(failures),
+        "failures": failures,
+    }
+    write_json(Path(args.output), report)
+    print(f"Grip check {status} (samples={grips_checked}, transfers={transfer_checks}, failures={len(failures)}). Report: {args.output}")
+    if status == "INCOMPLETE" or (status == "FAIL" and not args.warn_only):
         sys.exit(1)
 
 
@@ -3731,6 +3859,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_det.add_argument("--remotion-root", required=True)
     p_det.add_argument("--output", required=True)
     p_det.set_defaults(func=cmd_check_determinism)
+
+    p_gr = sub.add_parser("check-grips", help="Verify declared hand-to-prop contact residuals, orientation, guard clearance, and ownership transfers")
+    p_gr.add_argument("--story-ts", required=True)
+    p_gr.add_argument("--remotion-root", required=True)
+    p_gr.add_argument("--output", required=True)
+    p_gr.add_argument("--require-grips", action="store_true", help="Fail as INCOMPLETE if zero grips are declared")
+    p_gr.add_argument("--max-pos-error", type=float, default=None, help="Optional override max position error in meters")
+    p_gr.add_argument("--max-angle-deg", type=float, default=None, help="Optional override max axis/roll angle error in degrees")
+    p_gr.add_argument("--max-transfer-jump", type=float, default=None, help="Optional override max hand<->world transfer discontinuity in meters")
+    p_gr.add_argument("--warn-only", action="store_true", help="Return exit code 0 even if grip checks fail")
+    p_gr.set_defaults(func=cmd_check_grips)
 
     p_ev = sub.add_parser("extract-events", help="Extract picture-locked AUDIO_EVENTS / SHOCKWAVES / IMPACT_FRAMES from story.ts into audio/events.json")
     p_ev.add_argument("--story-ts", required=True, help="Path to src/videos/<slug>/story.ts")

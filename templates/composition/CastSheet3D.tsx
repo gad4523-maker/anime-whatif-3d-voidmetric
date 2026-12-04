@@ -251,8 +251,8 @@ const StudioScene: React.FC = () => {
     cam.fov = 30;
     cam.lookAt(0, 1.66, 0.04);
   } else if (idx === 6) {
-    cam.position.set(0, 1.18, 2.28);
-    cam.fov = 30;
+    cam.position.set(0, 1.16, 1.82);
+    cam.fov = 28;
     cam.lookAt(0, 1.12, 0.08);
   } else {
     cam.position.set(0, 1.18, 4.35);

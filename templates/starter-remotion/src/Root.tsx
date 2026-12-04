@@ -3,7 +3,14 @@ import { Composition } from "remotion";
 import { CastSheet3D } from "./videos/{{EPISODE_SLUG}}/CastSheet3D";
 // BEGIN PRODUCTION
 import { EpisodeShort, EpisodeThumb, EPISODE_FRAMES } from "./videos/{{EPISODE_SLUG}}/EpisodeShort";
-import { LookCheck3D, LOOK_FRAMES } from "./videos/{{EPISODE_SLUG}}/LookCheck3D";
+import {
+  LookCheck3D,
+  LOOK_FRAMES,
+  OpeningStrip3D,
+  OPENING_STRIP_FRAMES,
+  VfxCompare3D,
+  VFX_COMPARE_FRAMES,
+} from "./videos/{{EPISODE_SLUG}}/LookCheck3D";
 // END PRODUCTION
 
 export const RemotionRoot: React.FC = () => {
@@ -24,6 +31,22 @@ export const RemotionRoot: React.FC = () => {
         durationInFrames={LOOK_FRAMES.length}
         fps={30}
         width={540}
+        height={960}
+      />
+      <Composition
+        id="EpisodeOpeningStrip3D"
+        component={OpeningStrip3D}
+        durationInFrames={Math.max(1, OPENING_STRIP_FRAMES.length)}
+        fps={30}
+        width={540}
+        height={960}
+      />
+      <Composition
+        id="EpisodeVfxCompare3D"
+        component={VfxCompare3D}
+        durationInFrames={Math.max(1, VFX_COMPARE_FRAMES.length)}
+        fps={30}
+        width={1080}
         height={960}
       />
       <Composition
