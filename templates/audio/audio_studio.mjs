@@ -30,6 +30,7 @@ const arg = (k, d) => {
 };
 
 const VOICE_WAV = path.join(PROJ, "voice", "voice.wav");
+const VOICE_SELECTION = path.join(PROJ, "voice", "take-selection.json");
 const WORDS_JSON = path.join(PROJ, "voice", "words.json");
 const CUES_JSON = path.resolve(HERE, arg("cues", "audio_cues.json"));
 const EVENTS_JSON = path.resolve(HERE, arg("events", "events.json"));
@@ -322,7 +323,30 @@ function buildSpeechDuckCurve(words, n) {
   return curve;
 }
 
+function fileDigest(file) {
+  return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+}
+
+function readVoiceSelection() {
+  if (!fs.existsSync(VOICE_SELECTION)) return null;
+  const take = JSON.parse(fs.readFileSync(VOICE_SELECTION, "utf8"));
+  const present = (v) => typeof v === "string" && v.trim().length > 0;
+  if (take?.version !== 1 || !["take_id", "performance_note", "rights_evidence", "decision_ref"].every((key) => present(take[key]))) {
+    throw new Error("Voice take selection needs a take ID, performance note, rights evidence and decision reference");
+  }
+  if (!fs.existsSync(VOICE_WAV) || !fs.existsSync(WORDS_JSON) ||
+      take.voice_sha256 !== fileDigest(VOICE_WAV) || take.words_sha256 !== fileDigest(WORDS_JSON)) {
+    throw new Error("Selected take or alignment has changed; install the selected voice and its word alignment, then refresh the selection receipt");
+  }
+  return take;
+}
+
 function main() {
+  const selectedTake = readVoiceSelection();
+  const voiceInputHash = fs.existsSync(VOICE_WAV) ? fileDigest(VOICE_WAV) : null;
+  const wordsInputHash = fs.existsSync(WORDS_JSON) ? fileDigest(WORDS_JSON) : null;
+  const cueHash = fs.existsSync(CUES_JSON) ? fileDigest(CUES_JSON) : null;
+  const eventsHash = fs.existsSync(EVENTS_JSON) ? fileDigest(EVENTS_JSON) : null;
   const cfg = fs.existsSync(CUES_JSON) ? JSON.parse(fs.readFileSync(CUES_JSON, "utf-8")) : {};
   const aligned = fs.existsSync(WORDS_JSON) ? JSON.parse(fs.readFileSync(WORDS_JSON, "utf-8")) : [];
   const words = (Array.isArray(aligned) ? aligned : aligned.words ?? []).map((word) => ({
@@ -594,6 +618,12 @@ function main() {
     master.r[n - 1 - i] *= g;
   }
 
+  if (voiceInputHash !== (fs.existsSync(VOICE_WAV) ? fileDigest(VOICE_WAV) : null) ||
+      wordsInputHash !== (fs.existsSync(WORDS_JSON) ? fileDigest(WORDS_JSON) : null) ||
+      cueHash !== (fs.existsSync(CUES_JSON) ? fileDigest(CUES_JSON) : null) ||
+      eventsHash !== (fs.existsSync(EVENTS_JSON) ? fileDigest(EVENTS_JSON) : null)) {
+    throw new Error("Voice, alignment or cue inputs changed during mixing; retry with frozen inputs");
+  }
   writeWav(OUT_MIX, master, 24);
   const stemScale = preGain * trim;
   if (hasVoice) writeWav(path.join(HERE, "stem_voice.wav"), voice.clone().gain(stemScale), 24);
@@ -605,8 +635,18 @@ function main() {
   fs.writeFileSync(path.join(path.dirname(OUT_MIX), "mastering.json"), JSON.stringify({
     schema_version: 1, lufs: finalLufs, true_peak_estimate_dbtp: finalTp,
     mix_sha256: createHash("sha256").update(fs.readFileSync(OUT_MIX)).digest("hex"),
-    voice_sha256: hasVoice ? createHash("sha256").update(fs.readFileSync(VOICE_WAV)).digest("hex") : null,
-    words_sha256: fs.existsSync(WORDS_JSON) ? createHash("sha256").update(fs.readFileSync(WORDS_JSON)).digest("hex") : null,
+    voice_sha256: voiceInputHash,
+    words_sha256: wordsInputHash,
+    cues_sha256: cueHash, events_sha256: eventsHash,
+    selected_take: selectedTake ? {
+      take_id: selectedTake.take_id,
+      performance_note: selectedTake.performance_note,
+      rights_evidence: selectedTake.rights_evidence,
+      decision_ref: selectedTake.decision_ref,
+      voice_sha256: voiceInputHash,
+      words_sha256: wordsInputHash,
+    } : null,
+    twist_silence_windows: silences,
     limiter_peak_gr_db: -limWorst, glue_peak_gr_db: glueGr, voice_crest_peak_gr_db: voiceCrestGr,
     duration_s: durS, has_voice: hasVoice,
   }, null, 2) + "\n");

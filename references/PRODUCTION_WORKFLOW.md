@@ -2,6 +2,8 @@
 
 [Channel Bible](../CHANNEL_BIBLE.md) defines identity, [Skill](../SKILL.md) documents craft, and [Release Qualification](RELEASE_QUALIFICATION.md) defines evidence and thresholds. No repository file grants new approvals.
 
+For operational steps and opt-in tools, read [Shot Upgrades](SHOT_UPGRADES.md). These do not replace approvals or release evidence.
+
 ## Eight standing rules
 
 1. **Preserve identity; direct each shot.** Keep the locked Channel MC and clean karaoke subtitles. Author worlds, camera paths, lighting, poses, VFX, sound spaces and score for each shot. Reuse low-level primitives, schemas, approved rigs and motions, not hardcoded creative presets. No supernatural effects in grounded episodes. Use vertical 1440×2560, 30 fps, target 52–62 s, never exceed 65 s.
