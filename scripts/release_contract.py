@@ -92,6 +92,10 @@ def build_manifest(root: Path, slug: str, profile: str) -> dict:
         "cues": f"{project}/audio/audio_cues.json", "hook_review": f"{project}/out/hook-review.json",
         "shots": primary_shots if (root / primary_shots).is_file() else f"{project}/shots.json",
         "provenance": f"{project}/provenance.json",
+        "grips": f"{project}/grips.json",
+        "production": f"{project}/production.json",
+        "ref_pack": f"{project}/ref_pack/manifest.json",
+        "engine_identity": f"{project}/engine-identity.json",
     }
     missing = [path for path in files.values() if not bundle_path(root, path).is_file()]
     if missing:
@@ -120,19 +124,44 @@ def build_manifest(root: Path, slug: str, profile: str) -> dict:
         recorded_assets.add(asset["path"])
     if asset_paths - recorded_assets:
         raise ValueError("Missing rights provenance: " + ", ".join(sorted(asset_paths - recorded_assets)))
-    paths = set(files.values()) | {"package.json"} | recorded_assets
+    try:
+        import engine_identity as engine
+        import production_quality as quality
+    except ModuleNotFoundError:
+        from scripts import engine_identity as engine, production_quality as quality
+    production = quality.validate_inputs(root, slug, root / files["shots"])
+    identity = read_json(root / files["engine_identity"])
+    if (not isinstance(identity, dict) or identity.get("status") != "PASS" or identity.get("slug") != slug
+            or not isinstance(identity.get("files"), dict) or not identity["files"]):
+        raise ValueError("Verify the managed engine before sealing")
+    required_engine = {dest for _group, _source, dest in engine.managed_engine_files(slug)} | {"package-lock.json"}
+    if identity.get("version") != 1 or set(identity["files"]) != required_engine:
+        raise ValueError("Managed engine receipt does not cover the allowlisted files")
+    for name, digest in identity["files"].items():
+        item = bundle_path(root, name)
+        if not item.is_file() or not isinstance(digest, str) or content_hash(item) != digest:
+            raise ValueError(f"Managed engine identity differs: {name}")
+    paths = set(files.values()) | {"package.json"} | recorded_assets | set(production["production_files"])
+
     for path in (root / "src").rglob("*"):
         if path.is_file():
-            paths.add(path.relative_to(root).as_posix())
-    for path in (root / "public").rglob("*"):
-        if path.is_file():
-            paths.add(path.relative_to(root).as_posix())
+            rel = path.relative_to(root)
+            if len(rel.parts) >= 3 and rel.parts[:2] == ("src", "videos") and rel.parts[2] not in {slug, "bridge"}:
+                continue
+            if any(part.startswith(".") for part in rel.parts):
+                continue
+            paths.add(rel.as_posix())
+    font = "public/fonts/Montserrat-Black.ttf"
+    if (root / font).is_file():
+        paths.add(font)
     for config in ("package-lock.json", "tsconfig.json", "remotion.config.ts"):
         if (root / config).is_file():
             paths.add(config)
     for path in (root / project / "audio").rglob("*"):
-        if path.is_file() and path.suffix.lower() in {".wav", ".mjs", ".json"} and not path.name.startswith("stem_"):
-            paths.add(path.relative_to(root).as_posix())
+        rel = path.relative_to(root)
+        if (path.is_file() and path.suffix.lower() in {".wav", ".mjs", ".json"}
+                and not path.name.startswith("stem_") and not any(part.startswith(".") for part in rel.parts)):
+            paths.add(rel.as_posix())
     declared = {**package.get("dependencies", {}), **package.get("devDependencies", {})}
     lockfile = root / "package-lock.json"
     locked = read_json(lockfile).get("packages", {}) if lockfile.is_file() else {}

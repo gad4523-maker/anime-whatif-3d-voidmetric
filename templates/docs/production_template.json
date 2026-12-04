@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "slug": "{{EPISODE_SLUG}}",
+  "mode": "INTERACTIVE",
+  "voice_choice": "",
+  "gate1": { "approved": false, "approved_by": "", "decision_ref": "", "inputs_sha256": "" },
+  "gate2": { "approved": false, "approved_by": "", "decision_ref": "", "inputs_sha256": "",
+             "cast_sheet": { "path": "", "sha256": "" } },
+  "animatic": { "path": "", "sha256": "" },
+  "assets": [],
+  "shots": [],
+  "opening_beats": []
+}

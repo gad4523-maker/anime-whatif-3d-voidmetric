@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "slug": "",
+  "builder": "",
+  "reviewer": "",
+  "fingerprint": "",
+  "video_sha256": "",
+  "verdict": "DRAFT",
+  "opening_muted_check": false,
+  "cast_sheet_frames": [],
+  "barrier_compare": null,
+  "findings": [],
+  "evidence": {}
+}

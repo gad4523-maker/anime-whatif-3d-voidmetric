@@ -348,7 +348,7 @@ class PipelineContracts(unittest.TestCase):
                 failures.append("camera gate failed")
                 return {}
 
-            with patch.object(cli.release, "build_manifest", return_value=manifest), \
+            with patch.object(cli, "_engine_receipt"), patch.object(cli.release, "build_manifest", return_value=manifest), \
                  patch.object(cli.release, "validate_mastering", return_value={}), \
                  patch.object(cli, "_validate_authored_impacts"), \
                  patch.object(cli, "_run_release_checks", side_effect=fail_checks), \
@@ -500,7 +500,9 @@ class PipelineContracts(unittest.TestCase):
                 self.assertTrue(any("posErrorM=" in r for r in failed_frames[2]))
                 self.assertTrue(any("guardClearanceM=" in r for r in failed_frames[2]))
             finally:
-                if nm_dst.exists():
+                if nm_dst.is_symlink():
+                    nm_dst.unlink()
+                elif nm_dst.exists():
                     nm_dst.rmdir()
 
     def test_check_grips_catches_ownership_transfer_discontinuity(self):

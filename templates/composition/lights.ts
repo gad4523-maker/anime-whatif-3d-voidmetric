@@ -17,6 +17,8 @@ export type EpisodeLightPreset = {
   charTint: C3; charShade: number; charGrad: number; bodyGrad: number; sideTint: C3;
   /** Synced automatically into ANIME_LIGHT (`uAmbientTint`, `uRimTint`, `uRimBoost`) for character-to-world lighting integration! */
   charAmbient: C3; charRimTint: string; charRimBoost: number;
+  /** 0 = legacy camera-relative key; 1 = stage-anchored azimuth/elevation with no camera-following face fill. */
+  stageLightWeight?: number;
   blob: C3; actorShadow: boolean;
   fog: string; fogNear: number; fogFar: number;
   sunDisc: string; sunCol: string; sunI: number;
@@ -86,6 +88,7 @@ export function blendEpisodeLight(name: EpisodeLightName, blend?: LightBlend): R
   const azimuthDelta = ((b.az - a.az + 180) % 360 + 360) % 360 - 180;
   return {
     az: a.az + azimuthDelta * t, el: mix(a.el, b.el),
+    stageLightWeight: mix(a.stageLightWeight ?? 0, b.stageLightWeight ?? 0),
     lit: rgb(a.lit, b.lit), shade: rgb(a.shade, b.shade), lift: rgb(a.lift, b.lift),
     lambert: mix(a.lambert, b.lambert), sideK: mix(a.sideK, b.sideK), term: mix(a.term, b.term),
     charTint: rgb(a.charTint, b.charTint), charShade: mix(a.charShade, b.charShade),

@@ -128,6 +128,16 @@ export class EpisodeWorld {
       .addScaledVector(right, Math.sin(az) * Math.cos(el))
       .setY(Math.sin(el))
       .normalize();
+    const requestedStageWeight = L.stageLightWeight ?? 0;
+    const stageWeight = Number.isFinite(requestedStageWeight) ? THREE.MathUtils.clamp(requestedStageWeight, 0, 1) : 0;
+    if (stageWeight > 0) {
+      // Preserve authored azimuth/elevation and interpolate heading, not Cartesian lerp (opposed keys otherwise cancel).
+      // Stage convention: azimuth 0 = -Z, +90 = +X. Camera and look may move without moving the stage key.
+      const cameraHeading = Math.atan2(fwd.x, -fwd.z);
+      const shortestFromCamera = Math.atan2(Math.sin(-cameraHeading), Math.cos(-cameraHeading));
+      const heading = stageWeight === 1 ? az : az + cameraHeading + shortestFromCamera * stageWeight;
+      sDir.set(Math.sin(heading) * Math.cos(el), Math.sin(el), -Math.cos(heading) * Math.cos(el));
+    }
     this.skyU.sunDir.value.copy(sDir);
     this.sun.position.copy(look).addScaledVector(sDir, 36);
     this.sun.target.position.copy(look);
@@ -142,7 +152,7 @@ export class EpisodeWorld {
     const toCam = new THREE.Vector3().subVectors(cam.position, look).normalize();
     const camRight = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), toCam).normalize();
     const heroLight = toCam.clone().multiplyScalar(0.72).addScaledVector(camRight, 0.46).add(new THREE.Vector3(0, 0.56, 0)).normalize();
-    ANIME_LIGHT.uLightDir.value.copy(sDir).lerp(heroLight, 0.72).normalize();
+    ANIME_LIGHT.uLightDir.value.copy(sDir).lerp(heroLight, 0.72 * (1 - stageWeight)).normalize();
     ANIME_LIGHT.uKeyColor.value.setRGB(...L.charTint);
     ANIME_LIGHT.uAmbientTint.value.setRGB(...L.charAmbient);
     ANIME_LIGHT.uRimTint.value.set(L.charRimTint);

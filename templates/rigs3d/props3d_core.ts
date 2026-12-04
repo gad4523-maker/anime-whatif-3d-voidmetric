@@ -45,6 +45,13 @@ export function attachThroughGrip(
 
 export type GripOwner = "hand" | "world" | "released";
 
+/** Episode-authored proxy for solid geometry that extends away from the prop grip. All values are prop-local. */
+export type PropContactCapsule = {
+  start: readonly [number, number, number];
+  end: readonly [number, number, number];
+  radius: number;
+};
+
 export type GripContactSpec = {
   id: string;
   hand: THREE.Object3D;
@@ -57,7 +64,10 @@ export type GripContactSpec = {
   posToleranceM?: number;
   angleToleranceDeg?: number;
   maxTransferJumpM?: number;
+  /** Whole-object world AABBs are conservative proxies, not mesh intersections. Use tight invisible proxy meshes if needed. */
   forbiddenBoxes?: readonly THREE.Object3D[];
+  /** When supplied, test prop capsule segments instead of only testing the point at the grip. */
+  propCapsules?: readonly PropContactCapsule[];
 };
 
 export type GripCheckSample = {
@@ -74,6 +84,7 @@ export type GripCheckSample = {
   maxTransferJumpM: number;
   worldPos: [number, number, number];
   worldAxisY: [number, number, number];
+  worldAxisZ: [number, number, number];
   pass: boolean;
   reasons: string[];
 };
@@ -95,13 +106,21 @@ export function makeGripMatrix(
   return new THREE.Matrix4().compose(_posTmp, _quatTmp, _sclTmp);
 }
 
+function canInvertGripMatrix(matrix: THREE.Matrix4): boolean {
+  const determinant = matrix.determinant();
+  return matrix.elements.every(Number.isFinite) && Number.isFinite(determinant) && Math.abs(determinant) > 1e-12;
+}
+
 /**
- * Constraint-based prop contact solver:
- * Evaluates `worldProp = worldFromHand * handFromGrip * inverse(propFromGrip)`.
- * When `owner === "hand"`, writes local position & quaternion into `spec.prop` so it tracks the evaluated hand cleanly.
+ * Compute the target prop frame from the evaluated hand and two local sockets. When the hand owns
+ * the prop, keep the authored prop scale and pin its grip origin exactly. If nonuniformly scaled
+ * ancestors introduce shear, the angular residual in evaluateGripContact must still be checked.
  */
 export function solveGripTransform(spec: GripContactSpec): THREE.Matrix4 {
   spec.hand.updateWorldMatrix(true, false);
+  if (![spec.hand.matrixWorld, spec.handFromGrip, spec.propFromGrip].every(canInvertGripMatrix)) {
+    throw new Error("Invalid or singular grip matrix: " + spec.id);
+  }
   const worldProp = spec.hand.matrixWorld
     .clone()
     .multiply(spec.handFromGrip)
@@ -111,12 +130,17 @@ export function solveGripTransform(spec: GripContactSpec): THREE.Matrix4 {
     let localProp = worldProp;
     if (spec.prop.parent) {
       spec.prop.parent.updateWorldMatrix(true, false);
+      if (!canInvertGripMatrix(spec.prop.parent.matrixWorld)) throw new Error("Invalid prop parent matrix: " + spec.id);
       localProp = spec.prop.parent.matrixWorld.clone().invert().multiply(worldProp);
     }
     localProp.decompose(_posTmp, _quatTmp, _sclTmp);
-    spec.prop.position.copy(_posTmp);
+    const anchor = new THREE.Vector3().setFromMatrixPosition(localProp.clone().multiply(spec.propFromGrip));
+    const transformedSocket = new THREE.Vector3().setFromMatrixPosition(spec.propFromGrip)
+      .multiply(spec.prop.scale).applyQuaternion(_quatTmp);
+    spec.prop.position.copy(anchor.sub(transformedSocket));
     spec.prop.quaternion.copy(_quatTmp);
-    spec.prop.updateMatrixWorld(true);
+    spec.prop.updateMatrix();
+    spec.prop.updateWorldMatrix(false, true);
   }
   return worldProp;
 }
@@ -130,6 +154,52 @@ function isTreeVisible(node: THREE.Object3D): boolean {
   return true;
 }
 
+/** Exact squared segment-vs-AABB distance: minimize the piecewise quadratic on each partition. */
+function segmentBoxDistanceSq(start: THREE.Vector3, end: THREE.Vector3, box: THREE.Box3): number {
+  const a = start.toArray(), direction = end.clone().sub(start).toArray();
+  const lower = box.min.toArray(), upper = box.max.toArray();
+  const cuts = [0, 1];
+  for (let i = 0; i < 3; i++) {
+    if (!direction[i]) continue;
+    for (const plane of [lower[i], upper[i]]) {
+      const t = (plane - a[i]) / direction[i];
+      if (t > 0 && t < 1) cuts.push(t);
+    }
+  }
+  cuts.sort((l, r) => l - r);
+  let best = Infinity;
+  const at = (t: number) => {
+    let d2 = 0;
+    for (let i = 0; i < 3; i++) {
+      const x = a[i] + t * direction[i];
+      const d = x < lower[i] ? x - lower[i] : x > upper[i] ? x - upper[i] : 0;
+      d2 += d * d;
+    }
+    return d2;
+  };
+  for (let j = 1; j < cuts.length; j++) {
+    const lo = cuts[j - 1], hi = cuts[j], mid = (lo + hi) / 2;
+    let aa = 0, ab = 0;
+    for (let i = 0; i < 3; i++) {
+      const x = a[i] + mid * direction[i];
+      const boundary = x < lower[i] ? lower[i] : x > upper[i] ? upper[i] : null;
+      if (boundary === null) continue;
+      aa += direction[i] * direction[i];
+      ab += direction[i] * (a[i] - boundary);
+    }
+    const t = aa ? THREE.MathUtils.clamp(-ab / aa, lo, hi) : mid;
+    best = Math.min(best, at(t));
+  }
+  return best;
+}
+
+function capsuleStretchBound(matrix: THREE.Matrix4): number {
+  const xs = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  matrix.extractBasis(xs[0], xs[1], xs[2]);
+  // Maximum absolute row sum of AᵀA bounds the squared spectral norm, even with parent shear.
+  return Math.sqrt(Math.max(...xs.map((a) => xs.reduce((sum, b) => sum + Math.abs(a.dot(b)), 0))));
+}
+
 /** Evaluate positional residual, primary/roll axis agreement, guard clearance, and forbidden penetration in world space. */
 export function evaluateGripContact(spec: GripContactSpec): GripCheckSample {
   spec.hand.updateWorldMatrix(true, false);
@@ -137,6 +207,7 @@ export function evaluateGripContact(spec: GripContactSpec): GripCheckSample {
 
   const expectedGripWorld = spec.hand.matrixWorld.clone().multiply(spec.handFromGrip);
   const actualGripWorld = spec.prop.matrixWorld.clone().multiply(spec.propFromGrip);
+  const matricesValid = [expectedGripWorld, actualGripWorld, spec.prop.matrixWorld].every(canInvertGripMatrix);
 
   const expPos = new THREE.Vector3().setFromMatrixPosition(expectedGripWorld);
   const actPos = new THREE.Vector3().setFromMatrixPosition(actualGripWorld);
@@ -146,14 +217,15 @@ export function evaluateGripContact(spec: GripContactSpec): GripCheckSample {
   const expZ = new THREE.Vector3();
   expectedGripWorld.extractBasis(expX, expY, expZ);
   expY.normalize();
-  expZ.normalize();
+  expZ.addScaledVector(expY, -expZ.dot(expY)).normalize();
 
   const actX = new THREE.Vector3();
   const actY = new THREE.Vector3();
   const actZ = new THREE.Vector3();
   actualGripWorld.extractBasis(actX, actY, actZ);
   actY.normalize();
-  actZ.normalize();
+  const propShear = Math.abs(actY.dot(actZ.clone().normalize()));
+  actZ.addScaledVector(actY, -actZ.dot(actY)).normalize();
 
   const posErrorM = expPos.distanceTo(actPos);
   const axisAngleDeg = THREE.MathUtils.radToDeg(
@@ -165,20 +237,32 @@ export function evaluateGripContact(spec: GripContactSpec): GripCheckSample {
 
   const minGuardClearance = spec.minGuardClearance ?? 0.035;
   let guardClearanceM: number | null = null;
-  if (spec.guardY !== undefined) {
-    const localHandGripPos = expPos
-      .clone()
-      .applyMatrix4(spec.prop.matrixWorld.clone().invert());
-    guardClearanceM = spec.guardY - localHandGripPos.y;
+  if (matricesValid && spec.guardY !== undefined) {
+    const propInverse = spec.prop.matrixWorld.clone().invert();
+    const localHandGripPos = expPos.clone().applyMatrix4(propInverse);
+    const inv = propInverse.elements;
+    // Signed distance to the authored local-Y guard plane, converted to world metres.
+    guardClearanceM = (spec.guardY - localHandGripPos.y) / Math.hypot(inv[1], inv[5], inv[9]);
   }
 
   let penetrationCount = 0;
-  if (spec.forbiddenBoxes?.length) {
+  const capsuleSpecs = spec.propCapsules ?? [];
+  const invalidCapsules = capsuleSpecs.some(({ start, end, radius }) =>
+    ![...start, ...end, radius].every(Number.isFinite) || radius < 0);
+  if (matricesValid && !invalidCapsules && spec.forbiddenBoxes?.length) {
+    const stretch = capsuleSpecs.length ? capsuleStretchBound(spec.prop.matrixWorld) : 0;
+    const capsules = capsuleSpecs.map(({ start, end, radius }) => ({
+      start: new THREE.Vector3(...start).applyMatrix4(spec.prop.matrixWorld),
+      end: new THREE.Vector3(...end).applyMatrix4(spec.prop.matrixWorld),
+      radiusSq: (radius * stretch) ** 2,
+    }));
     const box = new THREE.Box3();
     for (const blocker of spec.forbiddenBoxes) {
       if (!isTreeVisible(blocker)) continue;
+      blocker.updateWorldMatrix(true, false);
       box.setFromObject(blocker);
-      if (!box.isEmpty() && box.containsPoint(actPos)) {
+      if (box.isEmpty()) continue;
+      if (capsules.length ? capsules.some((c) => segmentBoxDistanceSq(c.start, c.end, box) <= c.radiusSq) : box.containsPoint(actPos)) {
         penetrationCount += 1;
       }
     }
@@ -190,6 +274,9 @@ export function evaluateGripContact(spec: GripContactSpec): GripCheckSample {
 
   const reasons: string[] = [];
   if (spec.owner !== "released") {
+    if (!matricesValid) reasons.push("invalid or singular hand/prop grip matrix");
+    if (invalidCapsules) reasons.push("invalid prop contact capsule");
+    if (propShear > 0.02) reasons.push("prop grip inherits shear; normalize the asset and parent scale");
     if (posErrorM > posToleranceM) {
       reasons.push(`posErrorM=${posErrorM.toFixed(4)}m > ${posToleranceM.toFixed(4)}m`);
     }
@@ -221,6 +308,7 @@ export function evaluateGripContact(spec: GripContactSpec): GripCheckSample {
     maxTransferJumpM,
     worldPos: [Number(actPos.x.toFixed(5)), Number(actPos.y.toFixed(5)), Number(actPos.z.toFixed(5))],
     worldAxisY: [Number(actY.x.toFixed(5)), Number(actY.y.toFixed(5)), Number(actY.z.toFixed(5))],
+    worldAxisZ: [Number(actZ.x.toFixed(5)), Number(actZ.y.toFixed(5)), Number(actZ.z.toFixed(5))],
     pass: reasons.length === 0,
     reasons,
   };

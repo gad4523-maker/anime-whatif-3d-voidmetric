@@ -40,6 +40,12 @@ try:
 except ModuleNotFoundError:
     from scripts import release_contract as release
 
+try:
+    import engine_identity as engine
+    import production_quality as quality
+except ModuleNotFoundError:
+    from scripts import engine_identity as engine, production_quality as quality
+
 PACK_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATES_DIR = PACK_ROOT / "templates"
 
@@ -222,6 +228,12 @@ def cmd_init_episode(args: argparse.Namespace) -> None:
     remotion_root = Path(args.remotion_root).resolve()
     proj_dir = remotion_root / "projects" / slug
     src_dir = remotion_root / "src" / "videos" / slug
+    root_dst = remotion_root / "src" / "Root.tsx"
+    root_current = root_dst.read_text(encoding="utf-8") if root_dst.is_file() else None
+    if root_current:
+        registered = set(re.findall(r"""['"]\./videos/([a-z0-9_-]+)/(?:EpisodeShort|CastSheet3D|LookCheck3D)(?:\.tsx)?['"]""", root_current))
+        if registered and slug not in registered:
+            fail(f"Workspace Root.tsx registers {', '.join(sorted(registered))}, not {slug}. Use a new workspace or explicitly register the episode; no root files were replaced.")
     production = args.start_production
     if args.start_production:
         words = Path(args.words_json).resolve() if args.words_json else proj_dir / "voice" / "words.json"
@@ -263,11 +275,9 @@ def cmd_init_episode(args: argparse.Namespace) -> None:
             remotion_root / "src" / "voidmetric_deps.d.ts",
         )
 
-    root_dst = remotion_root / "src" / "Root.tsx"
     root_full = (starter / "src" / "Root.tsx").read_text(encoding="utf-8").replace("{{EPISODE_SLUG}}", slug)
     root_cast = re.sub(r"(?ms)^// BEGIN PRODUCTION\n.*?^// END PRODUCTION\n"
                       r"|^      \{/\* BEGIN PRODUCTION \*/\}\n.*?^      \{/\* END PRODUCTION \*/\}\n", "", root_full)
-    root_current = root_dst.read_text(encoding="utf-8") if root_dst.is_file() else None
     if (bootstrap and root_current is None) or (production and (root_current == root_cast or bootstrap and args.force)):
         root_dst.parent.mkdir(parents=True, exist_ok=True)
         root_dst.write_text(root_full if production else root_cast, encoding="utf-8")
@@ -360,6 +370,19 @@ def cmd_init_episode(args: argparse.Namespace) -> None:
             txt = txt.replace("{{EPISODE_TITLE}}", args.title).replace("{{EPISODE_SLUG}}", slug)
             dst.write_text(txt, encoding="utf-8")
             copied_files.append(str(dst))
+
+    for template_name, destination in {
+        "production_template.json": proj_dir / "production.json",
+        "ref_pack_template.json": proj_dir / "ref_pack" / "manifest.json",
+        "grips_template.json": proj_dir / "grips.json",
+        "visual_review_template.json": proj_dir / "out" / "visual-review.json",
+    }.items():
+        if not destination.exists():
+            data = release.read_json(TEMPLATES_DIR / "docs" / template_name)
+            if "slug" in data:
+                data["slug"] = slug
+            write_json(destination, data)
+            copied_files.append(str(destination))
 
     out_path = Path(args.output).resolve()
     payload = {
@@ -1169,6 +1192,11 @@ def cmd_qa_audit(args: argparse.Namespace) -> None:
             raise ValueError("QA needs an existing video and shots.json")
         report["video_sha256"] = release.content_hash(video)
         if manifest:
+            try:
+                report["visual_review"] = quality.validate_review(root, manifest, video)
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                incomplete.append(f"Independent visual review is not clearance: {exc}")
+        if manifest:
             if not args.render_receipt:
                 incomplete.append("No evaluated render receipt supplied")
             else:
@@ -1277,6 +1305,7 @@ def _run_release_checks(root: Path, manifest: dict, video: Path | None, qa_dir: 
                  "--beats-json", inputs["beats"], "--shots-json", inputs["shots"]]
     if video is not None:
         beats_cmd += ["--release", "--video", str(video), "--hook-review", inputs["hook_review"]]
+    grip_ledger = inputs.get("grips") or str(root / "projects" / str(manifest.get("slug", "")) / "grips.json")
     checks = {
         "script": ["check-script", "--script-md", inputs["script"], "--lore-md", inputs["lore"],
                    "--plan-md", inputs["plan"], "--cues-json", inputs["cues"], "--strict", "--release", *words],
@@ -1285,8 +1314,15 @@ def _run_release_checks(root: Path, manifest: dict, video: Path | None, qa_dir: 
         "beats": beats_cmd,
         "camera": ["check-camera", *story],
         "determinism": ["check-determinism", *story],
-        "grips": ["check-grips", *story],
+        "grips": ["check-grips", *story, "--ledger", grip_ledger, "--require-ledger"],
     }
+    if "production" in inputs:
+        try:
+            production = release.read_json(Path(inputs["production"]))
+            if any(a.get("role") == "hero_prop" and a.get("interacts") is True for a in production["assets"]):
+                checks["grips"].append("--require-grips")
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+            incomplete.append(f"Cannot verify production-declared held props: {exc}")
     reports = {}
     try:
         models = release.validate_gltf_assets(root, list(manifest["sha256"]))
@@ -1497,9 +1533,69 @@ def _alignment_weight(model: str) -> dict | None:
 # ---------------------------------------------------------------------------
 # 8. package-pc (Pure-Python Zip Exporter for Voidmetric PC Render Studio — Zero External `zip` Binary!)
 # ---------------------------------------------------------------------------
-def cmd_seal_episode(args: argparse.Namespace) -> None:
+def _engine_receipt(root: Path, slug: str) -> dict:
+    if not quality.SLUG.fullmatch(slug):
+        raise ValueError("Invalid engine slug")
+    path = release.bundle_path(root, f"projects/{slug}/engine-identity.json")
+    if TEMPLATES_DIR.is_dir():
+        report = engine.engine_identity_report(TEMPLATES_DIR, root, slug, require_lockfile=True)
+        if report["status"] != "PASS":
+            raise ValueError("Managed engine differs; run upgrade-engine (dry run first): " +
+                             "; ".join(report.get("issues", [])))
+        hashes = {row["destination"]: row["destination_sha256"] for row in report["files"]}
+        hashes["package-lock.json"] = release.content_hash(root / "package-lock.json")
+        write_json(path, {"version": 1, "status": "PASS", "slug": slug, "files": hashes})
+    return release.read_json(path)
+
+
+def cmd_upgrade_engine(args: argparse.Namespace) -> None:
+    try:
+        result = engine.upgrade_engine(TEMPLATES_DIR, Path(args.remotion_root), args.slug, apply=args.apply)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        result = {"status": "FAIL", "issues": [str(exc)]}
+    write_json(Path(args.output), result)
+    print(f"Managed engine {result['status']}: {args.output}")
+    if result["status"] != "PASS":
+        sys.exit(1)
+
+
+def cmd_check_production(args: argparse.Namespace) -> None:
     root = Path(args.remotion_root).resolve()
     try:
+        if not quality.SLUG.fullmatch(args.slug):
+            raise ValueError("Invalid production slug")
+        if args.gate_hash:
+            if args.video or args.manifest:
+                raise ValueError("--gate-hash is only for preparing an input approval")
+            result = {"overall_status": "PASS", "gate": args.gate_hash,
+                      "inputs_sha256": quality.gate_hash(root, args.slug, args.gate_hash)}
+            write_json(Path(args.output), result)
+            print(result["inputs_sha256"])
+            return
+        base = release.bundle_path(root, f"projects/{args.slug}")
+        shots = next((p for p in (base / "out" / "shots.json", base / "shots.json") if p.is_file()), None)
+        data = quality.validate_inputs(root, args.slug, shots)
+        if args.video:
+            manifest = release.validate_manifest(root, release.read_json(Path(args.manifest) if args.manifest else root / "episode.json"))
+            if manifest["slug"] != args.slug:
+                raise ValueError("Review manifest slug differs")
+            data["visual_review"] = quality.validate_review(root, manifest, Path(args.video))
+        elif args.manifest:
+            raise ValueError("--manifest applies with --video")
+        result = {"overall_status": "PASS", **data}
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        result = {"overall_status": "INCOMPLETE", "issues": [str(exc)]}
+    write_json(Path(args.output), result)
+    print(f"Production {result['overall_status']}: {args.output}")
+    if result["overall_status"] != "PASS":
+        sys.exit(1)
+
+
+def cmd_seal_episode(args: argparse.Namespace) -> None:
+    root = Path(args.remotion_root)
+    try:
+        _engine_receipt(root, args.slug)
+        root = root.resolve()
         manifest = release.build_manifest(root, args.slug, args.profile)
         release.validate_mastering(root, manifest)
         _validate_authored_impacts(root, manifest)
@@ -1521,7 +1617,7 @@ def cmd_seal_episode(args: argparse.Namespace) -> None:
         fail(str(exc))
     write_json(root / "episode.json", manifest)
     write_json(Path(args.output), manifest)
-    print(f"Sealed {args.slug}: {manifest['fingerprint']}")
+    print(f"Input-sealed {args.slug}: {manifest['fingerprint']}. Final release requires qa-audit and independent review.")
 
 
 def cmd_validate_episode(args: argparse.Namespace) -> None:
@@ -1690,6 +1786,46 @@ def cmd_replace_narration(args: argparse.Namespace) -> None:
         lock.rmdir()
 
 
+def _plain_bundle_file(root: Path, name: str) -> Path:
+    # Verify the lexical path as well as the resolved path; ZipFile follows file links.
+    path = root / name
+    resolved = release.bundle_path(root, name)
+    if resolved != path or any(part.is_symlink() or getattr(part, "is_junction", lambda: False)()
+                               for part in (path, *path.parents) if part != root and part.is_relative_to(root)):
+        raise ValueError(f"Symlink or junction denied in bundle: {name}")
+    if any(part.startswith(".") for part in Path(name).parts):
+        raise ValueError(f"Hidden file denied in bundle: {name}")
+    return resolved
+
+
+def _draft_bundle_inputs(root: Path, slug: str) -> set[str]:
+    if not quality.SLUG.fullmatch(slug):
+        raise ValueError("Invalid bundle slug")
+    project = f"projects/{slug}"
+    candidates = {"package.json", "package-lock.json", "tsconfig.json", "remotion.config.ts",
+                  "public/fonts/Montserrat-Black.ttf"}
+    candidates.update(f"{project}/{name}" for name in (
+        "SCRIPT.md", "LORE_FACT_SHEET.md", "PLAN.md", "grips.json", "production.json",
+        "engine-identity.json", "ref_pack/manifest.json", "provenance.json", "shots.json", "out/shots.json",
+        "out/beats.json", "out/hook-review.json", "voice/voice.wav", "voice/words.json"))
+    for base, suffixes in ((root / "src", {".ts", ".tsx", ".js", ".jsx", ".json", ".css"}),
+                           (root / project / "audio", {".wav", ".mjs", ".json", ".py"})):
+        for item in base.rglob("*"):
+            rel = item.relative_to(root)
+            if not item.is_file() or item.suffix.lower() not in suffixes or any(x.startswith(".") for x in rel.parts):
+                continue
+            if rel.parts[:2] == ("src", "videos") and len(rel.parts) >= 3 and rel.parts[2] not in {slug, "bridge"}:
+                continue
+            candidates.add(rel.as_posix())
+    provenance = root / project / "provenance.json"
+    if provenance.is_file():
+        for row in release.read_json(provenance).get("assets", []):
+            if (isinstance(row, dict) and isinstance(row.get("path"), str) and row["path"].startswith("public/")
+                    and all(isinstance(row.get(k), str) and row[k].strip() for k in ("source", "rights"))):
+                candidates.add(row["path"])
+    return {name for name in candidates if _plain_bundle_file(root, name).is_file()}
+
+
 def cmd_package_pc(args: argparse.Namespace) -> None:
     remotion_root = Path(args.remotion_root).resolve()
     slug = args.slug.strip()
@@ -1711,57 +1847,37 @@ def cmd_package_pc(args: argparse.Namespace) -> None:
             write_json(Path(args.output), {"status": "FAIL", "slug": slug, "failures": [str(exc)]})
             fail(str(exc))
 
-    skip_dirs = {"node_modules", ".git", ".remotion", ".cache", "remotion-tmp", "__pycache__", ".venv", "stills_3d", "qa_3d", "qa"}
-    skip_suffixes = {".pyc", ".pyo", ".tmp"}
-
+    helpers = ("whatif_cli.py", "release_contract.py", "production_quality.py", "engine_identity.py",
+               "worker_parity.py", "short_qa.py", "render_episode.cjs", "verify_gltf.cjs")
+    listed = set(manifest["sha256"]) if manifest else _draft_bundle_inputs(remotion_root, slug)
     out_zip.parent.mkdir(parents=True, exist_ok=True)
-    file_count = 0
-    found_mix = False
-    found_shots = False
     bundled_3d_assets: list[str] = []
+    for name in listed:
+        if not _plain_bundle_file(remotion_root, name).is_file():
+            fail(f"Bundled input does not exist: {name}")
 
-    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
-        for dirpath, dirnames, filenames in os.walk(remotion_root):
-            cur = Path(dirpath)
-            dirnames[:] = [
-                d for d in dirnames
-                if d not in skip_dirs and not d.endswith("_chunks") and not d.startswith("remotion-webpack-bundle-")
-            ]
-            # Only include the requested episode inside projects/ (skip unrelated episodes to keep zip small!)
-            if cur == remotion_root / "projects":
-                dirnames[:] = [d for d in dirnames if d == slug]
-
-            for fn in filenames:
-                fp = cur / fn
-                rel = fp.relative_to(remotion_root)
-                required = manifest and rel.as_posix() in manifest["sha256"]
-                if fp == out_zip or fp == remotion_root / "episode.json":
-                    continue
-                if not required and (fp.suffix.lower() in skip_suffixes or
-                        (fn.endswith(("_silent.mp4", "2K.mp4", "2k.mp4")) and "references" not in fp.parts)):
-                    continue
-                arcname = Path(remotion_root.name) / rel
-                zf.write(fp, arcname.as_posix())
-                file_count += 1
-                if fp.suffix.lower() in (".glb", ".gltf", ".vrm", ".vrma"):
-                    bundled_3d_assets.append(rel.as_posix())
-                if rel.as_posix() == f"projects/{slug}/audio/mix.wav":
-                    found_mix = True
-                if rel.as_posix() in {f"projects/{slug}/shots.json", f"projects/{slug}/out/shots.json"}:
-                    found_shots = True
-
-        if manifest:
-            skipped = {f"{remotion_root.name}/{name}" for name in manifest["sha256"]} - set(zf.namelist())
-            if skipped:
-                fail("Packager omitted sealed inputs: " + ", ".join(sorted(skipped)))
-            zf.writestr(f"{remotion_root.name}/episode.json", json.dumps(manifest, indent=2, ensure_ascii=False))
-            file_count += 1
-        for helper in ("whatif_cli.py", "release_contract.py", "short_qa.py", "render_episode.cjs", "verify_gltf.cjs"):
-            path = PACK_ROOT / "scripts" / helper
-            archive = f"{remotion_root.name}/scripts/{helper}"
-            if archive not in zf.namelist():
-                zf.write(path, archive)
-                file_count += 1
+    found_mix = f"projects/{slug}/audio/mix.wav" in listed
+    found_shots = bool(listed & {f"projects/{slug}/shots.json", f"projects/{slug}/out/shots.json"})
+    fd, scratch = tempfile.mkstemp(prefix=f".{out_zip.name}.", suffix=".tmp", dir=out_zip.parent)
+    os.close(fd)
+    scratch = Path(scratch)
+    try:
+        with zipfile.ZipFile(scratch, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+            for name in sorted(listed):
+                fp = _plain_bundle_file(remotion_root, name)
+                if fp == out_zip:
+                    raise ValueError("Output ZIP cannot overwrite a bundled input")
+                zf.write(fp, f"{remotion_root.name}/{name}")
+                if fp.suffix.lower() in release.ASSET_SUFFIXES:
+                    bundled_3d_assets.append(name)
+            if manifest:
+                zf.writestr(f"{remotion_root.name}/episode.json", json.dumps(manifest, indent=2, ensure_ascii=False))
+            for helper in helpers:
+                zf.write(PACK_ROOT / "scripts" / helper, f"{remotion_root.name}/scripts/{helper}")
+            file_count = len(zf.namelist())
+        os.replace(scratch, out_zip)
+    finally:
+        scratch.unlink(missing_ok=True)
 
     size_mb = round(out_zip.stat().st_size / (1024 * 1024), 2)
     report = {
@@ -2812,9 +2928,121 @@ def cmd_check_determinism(args: argparse.Namespace) -> None:
         sys.exit(1)
 
 
-def cmd_check_grips(args: argparse.Namespace) -> None:
+_GRIP_OWNERS = {"hand", "world", "released"}
+
+
+def _grip_number(v: Any, field: str, lo: float | None = None, hi: float | None = None) -> float:
+    if type(v) not in (int, float):
+        raise ValueError(f"{field} must be finite numeric evidence")
     try:
+        x = float(v)
+    except OverflowError as exc:
+        raise ValueError(f"{field} must be finite numeric evidence") from exc
+    if not math.isfinite(x) or (lo is not None and x < lo) or (hi is not None and x > hi):
+        raise ValueError(f"{field} is not finite or is outside its valid range")
+    return x
+
+
+def _grip_id(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not value.strip() or value != value.strip():
+        raise ValueError(f"{field} must be a nonempty string without surrounding whitespace")
+    return value
+
+
+def _grip_shot_id(value: Any) -> str:
+    return str(value) if type(value) is int else _grip_id(value, "shot_id")
+
+
+def _grip_owner(value: Any) -> str:
+    owner = _grip_id(value, "owner")
+    if owner not in _GRIP_OWNERS:
+        raise ValueError("owner must be hand, world, or released")
+    return owner
+
+
+def _grip_contract(raw: Any, total: int) -> dict:
+    if (not isinstance(raw, dict) or type(raw.get("version")) is not int or raw["version"] != 1
+            or not isinstance(raw.get("shots"), list) or not raw["shots"]):
+        raise ValueError("Grip ledger needs version=1 and a nonempty shots array")
+    result, seen_shots = {}, set()
+    for shot in raw["shots"]:
+        if not isinstance(shot, dict) or not isinstance(shot.get("intervals"), list) or not shot["intervals"]:
+            raise ValueError("Every grip ledger shot needs nonempty intervals")
+        sid = _grip_shot_id(shot.get("shot_id"))
+        if sid in seen_shots:
+            raise ValueError(f"Duplicate grip ledger shot ID {sid}")
+        seen_shots.add(sid)
+        for interval in shot["intervals"]:
+            if not isinstance(interval, dict) or not isinstance(interval.get("grips"), list):
+                raise ValueError(f"Shot {sid} needs a grips array; [] explicitly declares no grip")
+            a, b = interval.get("start"), interval.get("end")
+            if type(a) is not int or type(b) is not int or not 0 <= a < b <= total:
+                raise ValueError(f"Shot {sid} has an invalid half-open presentation-frame interval")
+            contacts = {}
+            for entry in interval["grips"]:
+                if not isinstance(entry, dict):
+                    raise ValueError(f"Shot {sid} has a non-object grip declaration")
+                gid, owner = _grip_id(entry.get("id"), "grip ID"), _grip_owner(entry.get("owner"))
+                guard = entry.get("require_guard", False)
+                if gid in contacts or type(guard) is not bool or (guard and owner == "released"):
+                    raise ValueError(f"Shot {sid}, grip {gid} is duplicated or has invalid require_guard")
+                contacts[gid] = (owner, guard)
+            for f in range(a, b):
+                if (sid, f) in result:
+                    raise ValueError(f"Shot {sid} has overlapping grip intervals at frame {f}")
+                result[sid, f] = contacts
+    return result
+
+
+def _grip_sample_record(g: Any, *, require_roll_axis: bool = False) -> None:
+    if not isinstance(g, dict):
+        raise ValueError("grip sample must be an object")
+    _grip_id(g.get("id"), "grip ID")
+    _grip_owner(g.get("owner"))
+    for key in ("posErrorM", "axisAngleDeg", "rollAngleDeg", "minGuardClearance",
+                "posToleranceM", "angleToleranceDeg", "maxTransferJumpM"):
+        _grip_number(g.get(key), key, 0, 180 if "deg" in key.casefold() else None)
+    if "guardClearanceM" not in g:
+        raise ValueError("guardClearanceM must be explicit (number or null)")
+    if g["guardClearanceM"] is not None:
+        _grip_number(g["guardClearanceM"], "guardClearanceM")
+    if type(g.get("penetrationCount")) is not int or g["penetrationCount"] < 0:
+        raise ValueError("penetrationCount must be a nonnegative integer")
+    for key in ("worldPos", "worldAxisY", *(["worldAxisZ"] if require_roll_axis or "worldAxisZ" in g else [])):
+        vector = g.get(key)
+        if not isinstance(vector, list) or len(vector) != 3:
+            raise ValueError(f"{key} needs three finite components")
+        vals = [_grip_number(v, key) for v in vector]
+        if key.startswith("worldAxis") and not 0.99 <= math.hypot(*vals) <= 1.01:
+            raise ValueError(f"{key} must be a unit vector")
+    if "worldAxisZ" in g and abs(sum(y * z for y, z in zip(g["worldAxisY"], g["worldAxisZ"]))) > 0.02:
+        raise ValueError("worldAxisY and worldAxisZ must be orthogonal")
+    if (type(g.get("pass")) is not bool or not isinstance(g.get("reasons"), list)
+            or any(not isinstance(reason, str) for reason in g["reasons"])):
+        raise ValueError("sample needs a boolean pass and an array of string reasons")
+
+
+def cmd_check_grips(args: argparse.Namespace) -> None:
+    require_ledger = getattr(args, "require_ledger", False)
+    ledger_path = getattr(args, "ledger", None)
+    try:
+        if require_ledger and not ledger_path:
+            raise ValueError("A release grip ledger is required")
+        for key, hi in (("max_pos_error", None), ("max_angle_deg", 180), ("max_transfer_jump", None)):
+            v = getattr(args, key, None)
+            if v is not None:
+                _grip_number(v, key, 0, hi)
+        ledger = release.read_json(Path(ledger_path)) if ledger_path else None
+        ledger_hash = release.content_hash(Path(ledger_path)) if ledger_path else None
         scene_data = _eval_story_cam_samples(Path(args.story_ts).resolve(), Path(args.remotion_root).resolve(), scene=True)
+        if not isinstance(scene_data, dict):
+            raise ValueError("Grip audit requires structured scene data")
+        total = scene_data.get("total")
+        if ledger_path and (type(total) is not int or total < 1):
+            raise ValueError("Ledger validation requires an authoritative positive scene frame count")
+        expected = _grip_contract(ledger, total) if ledger_path else None
+        if not isinstance(scene_data.get("samples"), list) or not scene_data["samples"]:
+            raise ValueError("Grip audit requires nonempty scene samples")
     except (OSError, ValueError, TypeError, KeyError) as exc:
         report = {
             "overall_status": "INCOMPLETE",
@@ -2835,16 +3063,58 @@ def cmd_check_grips(args: argparse.Namespace) -> None:
     transfer_checks = 0
     unique_grips: set[str] = set()
     failures: list[dict[str, Any]] = []
-    prev_by_id: dict[str, tuple[int, str, list[float], list[float]]] = {}
+    prev_by_id: dict[tuple, tuple] = {}
+    seen_layers, seen_frames = set(), set()
+    active_checked = 0
 
-    for sample in samples:
-        f = int(sample.get("f", 0))
-        sid = sample.get("sid")
-        for g in sample.get("grips") or []:
+    def error(frame, shot, grip, reason):
+        failures.append({"frame": frame, "shot_id": shot, "grip_id": grip, "reasons": [reason]})
+
+    def frame_order(sample):
+        return sample["f"] if isinstance(sample, dict) and type(sample.get("f")) is int else -1
+
+    for sample in sorted(samples, key=frame_order):
+        if not isinstance(sample, dict):
+            error(None, None, None, "malformed_scene_sample: expected object")
+            continue
+        f, sid = sample.get("f"), sample.get("sid")
+        try:
+            sid_key = _grip_shot_id(sid)
+            if type(f) is not int or f < 0 or (type(total) is int and f >= total):
+                raise ValueError("frame is outside the scene timeline")
+        except ValueError as exc:
+            error(None, str(sid), None, f"malformed_scene_sample: {exc}")
+            continue
+        layer = sid_key, f
+        if layer in seen_layers:
+            error(f, sid, None, "duplicate_scene_layer_sample")
+            continue
+        seen_layers.add(layer)
+        seen_frames.add(f)
+        frame_plan = expected.get(layer) if expected is not None else None
+        if expected is not None and frame_plan is None:
+            error(f, sid, None, "missing_ledger_interval: visible layer not declared")
+        bindings = sample.get("grips", [] if expected is None else None)
+        if not isinstance(bindings, list):
+            error(f, sid, None, "malformed_grip_array: expected an explicit list")
+            continue
+        seen_grips = set()
+        for g in bindings:
             grips_checked += 1
-            gid = str(g.get("id", "unnamed_grip"))
+            gid = g.get("id") if isinstance(g, dict) else None
+            try:
+                _grip_sample_record(g, require_roll_axis=expected is not None)
+            except ValueError as exc:
+                error(f, sid, gid if isinstance(gid, str) else None, f"malformed_grip_sample: {exc}")
+                continue
+            if gid in seen_grips:
+                error(f, sid, gid, "duplicate_grip_sample")
+                continue
+            seen_grips.add(gid)
             unique_grips.add(gid)
-            owner = str(g.get("owner", "hand"))
+            owner = g["owner"]
+            active_checked += owner != "released"
+            planned = frame_plan.get(gid) if frame_plan is not None else None
             pos_err = float(g.get("posErrorM", 0.0))
             axis_deg = float(g.get("axisAngleDeg", 0.0))
             roll_deg = float(g.get("rollAngleDeg", 0.0))
@@ -2856,8 +3126,18 @@ def cmd_check_grips(args: argparse.Namespace) -> None:
             tol_transfer = float(args.max_transfer_jump if args.max_transfer_jump is not None else g.get("maxTransferJumpM", 0.02))
             world_pos = [float(v) for v in g.get("worldPos", [0.0, 0.0, 0.0])]
             world_axis_y = [float(v) for v in g.get("worldAxisY", [0.0, 1.0, 0.0])]
-            reasons = list(g.get("reasons") or [])
-
+            reasons = list(g["reasons"]) if owner != "released" else []
+            if frame_plan is not None:
+                if planned is None:
+                    reasons.append("unexpected_grip: not declared for this shot/layer/frame")
+                elif owner != planned[0]:
+                    reasons.append(f"owner_mismatch: expected {planned[0]}, observed {owner}")
+                if planned is not None and planned[1] and guard_clr is None:
+                    reasons.append("missing_guard_clearance: declared guard requires measurement")
+            if expected is not None:
+                tol_pos, tol_ang, tol_transfer = min(tol_pos, 0.01), min(tol_ang, 15.0), min(tol_transfer, 0.02)
+                if planned and planned[1]:
+                    min_guard = max(min_guard, 0.035)
             if owner != "released":
                 if pos_err > tol_pos:
                     msg = f"posErrorM={pos_err:.5f} > {tol_pos:.5f}"
@@ -2882,24 +3162,31 @@ def cmd_check_grips(args: argparse.Namespace) -> None:
                 if not bool(g.get("pass", True)) and not reasons:
                     reasons.append("evaluateGripContact reported pass=false")
 
-            prev = prev_by_id.get(gid)
+            world_z = g.get("worldAxisZ")
+            prev = prev_by_id.get((sid_key, gid))
             if prev is not None:
-                prev_f, prev_owner, prev_pos, prev_axis = prev
-                if prev_f + 1 == f and {prev_owner, owner} == {"hand", "world"}:
+                prev_f, prev_owner, prev_pos, prev_axis, prev_z, prev_ang, prev_jump = prev
+                if prev_f + 1 == f and prev_owner != owner:
                     transfer_checks += 1
                     jump = math.dist(prev_pos, world_pos)
                     n_prev = math.sqrt(sum(v * v for v in prev_axis)) or 1.0
                     n_cur = math.sqrt(sum(v * v for v in world_axis_y)) or 1.0
                     dot = sum((a / n_prev) * (b / n_cur) for a, b in zip(prev_axis, world_axis_y))
                     t_ang = math.degrees(math.acos(max(-1.0, min(1.0, dot))))
-                    if jump > tol_transfer:
-                        reasons.append(f"transfer_discontinuity: jump={jump:.4f}m > {tol_transfer:.4f}m ({prev_owner}-> {owner})")
-                    if t_ang > tol_ang:
-                        reasons.append(f"transfer_discontinuity: axisAngle={t_ang:.2f}deg > {tol_ang:.2f}deg ({prev_owner}->{owner})")
+                    transition_ang, transition_jump = min(tol_ang, prev_ang), min(tol_transfer, prev_jump)
+                    if jump > transition_jump:
+                        reasons.append(f"transfer_discontinuity: jump={jump:.4f}m > {transition_jump:.4f}m ({prev_owner}-> {owner})")
+                    if t_ang > transition_ang:
+                        reasons.append(f"transfer_discontinuity: axisAngle={t_ang:.2f}deg > {transition_ang:.2f}deg ({prev_owner}->{owner})")
+                    if world_z is not None and prev_z is not None:
+                        z_dot = sum(a * b for a, b in zip(prev_z, world_z)) / (math.hypot(*prev_z) * math.hypot(*world_z))
+                        z_angle = math.degrees(math.acos(max(-1.0, min(1.0, z_dot))))
+                        if z_angle > transition_ang:
+                            reasons.append(f"transfer_discontinuity: rollAxisAngle={z_angle:.2f}deg > {transition_ang:.2f}deg")
 
-            prev_by_id[gid] = (f, owner, world_pos, world_axis_y)
+            prev_by_id[sid_key, gid] = (f, owner, world_pos, world_axis_y, world_z, tol_ang, tol_transfer)
 
-            if reasons and owner != "released":
+            if reasons:
                 failures.append({
                     "frame": f,
                     "shot_id": sid,
@@ -2913,20 +3200,32 @@ def cmd_check_grips(args: argparse.Namespace) -> None:
                     "reasons": reasons,
                 })
 
-    if grips_checked == 0:
-        status = "INCOMPLETE" if args.require_grips else "PASS"
-        note = "No grip constraints declared in framingBindings"
-    elif failures:
+        if frame_plan is not None:
+            for gid in sorted(frame_plan.keys() - seen_grips):
+                error(f, sid, gid, "missing_grip_sample: declared grip not evaluated")
+    if expected is not None:
+        for sid_key, f in sorted(expected.keys() - seen_layers):
+            error(f, sid_key, None, "missing_scene_layer_sample: declared layer not evaluated")
+        for f in sorted(set(range(total)) - seen_frames):
+            error(f, None, None, "missing_scene_frame: no visible layer evaluated")
+    if failures:
         status = "FAIL"
-        note = f"{len(failures)} grip sample(s) failed contact/orientation checks"
+        note = f"{len(failures)} grip coverage/contact failure(s)"
+    elif args.require_grips and not active_checked:
+        status = "INCOMPLETE"
+        note = "No active grip evidence"
     else:
         status = "PASS"
-        note = "All declared grip constraints passed"
+        note = "Verified declared coverage and contacts" if expected is not None else "Draft check of supplied samples only; no coverage ledger"
 
     report = {
         "overall_status": status,
         "note": note,
+        "ledger_checked": expected is not None,
+        "ledger_sha256": ledger_hash,
+        "expected_layer_frames": len(expected) if expected is not None else None,
         "grips_checked": grips_checked,
+        "active_grips_checked": active_checked,
         "unique_grips": sorted(unique_grips),
         "frame_samples": len(samples),
         "transfer_checks": transfer_checks,
@@ -2935,7 +3234,7 @@ def cmd_check_grips(args: argparse.Namespace) -> None:
     }
     write_json(Path(args.output), report)
     print(f"Grip check {status} (samples={grips_checked}, transfers={transfer_checks}, failures={len(failures)}). Report: {args.output}")
-    if status == "INCOMPLETE" or (status == "FAIL" and not args.warn_only):
+    if status == "INCOMPLETE" or (status == "FAIL" and (require_ledger or not args.warn_only)):
         sys.exit(1)
 
 
@@ -3679,6 +3978,22 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="whatif_cli.py", description="Voidmetric Anime What-If 3D Short CLI")
     sub = p.add_subparsers(dest="command", required=True)
 
+    p_quality = sub.add_parser("check-production", help="Verify frozen production inputs and optionally an independent rendered review")
+    p_quality.add_argument("--remotion-root", required=True)
+    p_quality.add_argument("--slug", required=True)
+    p_quality.add_argument("--output", required=True)
+    p_quality.add_argument("--video", help="Encoded candidate to verify with an independent visual review")
+    p_quality.add_argument("--manifest", help="Sealed candidate inputs; defaults to episode.json")
+    p_quality.add_argument("--gate-hash", type=int, choices=[1, 2], help="Print the current evidence hash for owner review; does not grant approval")
+    p_quality.set_defaults(func=cmd_check_production)
+
+    p_engine = sub.add_parser("upgrade-engine", help="Preview or apply a managed engine-only refresh without overwriting episode art")
+    p_engine.add_argument("--remotion-root", required=True)
+    p_engine.add_argument("--slug", required=True)
+    p_engine.add_argument("--output", required=True)
+    p_engine.add_argument("--apply", action="store_true", help="Apply only managed shared engine files")
+    p_engine.set_defaults(func=cmd_upgrade_engine)
+
     p_init = sub.add_parser("init-episode", help="Scaffold a new Anime What-If episode workspace")
     p_init.add_argument("--slug", required=True, help="URL-safe episode slug (e.g. gojo-limitless)")
     p_init.add_argument("--title", required=True, help="Full episode title")
@@ -3864,7 +4179,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_gr.add_argument("--story-ts", required=True)
     p_gr.add_argument("--remotion-root", required=True)
     p_gr.add_argument("--output", required=True)
-    p_gr.add_argument("--require-grips", action="store_true", help="Fail as INCOMPLETE if zero grips are declared")
+    p_gr.add_argument("--ledger", help="Expected shot/layer/frame contacts; grips.json format version 1")
+    p_gr.add_argument("--require-ledger", action="store_true", help="Fail closed for missing or mismatched release grip ledger")
+    p_gr.add_argument("--require-grips", action="store_true", help="Fail as INCOMPLETE if no active grips are evaluated")
     p_gr.add_argument("--max-pos-error", type=float, default=None, help="Optional override max position error in meters")
     p_gr.add_argument("--max-angle-deg", type=float, default=None, help="Optional override max axis/roll angle error in degrees")
     p_gr.add_argument("--max-transfer-jump", type=float, default=None, help="Optional override max hand<->world transfer discontinuity in meters")

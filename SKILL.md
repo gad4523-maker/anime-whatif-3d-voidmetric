@@ -18,6 +18,8 @@ description: >-
 
 # Anime What-If 3D Short — Voidmetric `v6.5` Studio VRM, Texture Baker, Motion Forge & Commercial-Safe Local AI Audio Pipeline
 
+Read [Production Workflow](references/PRODUCTION_WORKFLOW.md) first for the eight standing rules, real graybox/animatic evidence, independent review and private handoff. It supersedes older autonomous or release shortcuts.
+
 ## Overview
 
 Produces viral **~60-second vertical 30 fps 3D Anime explainer Shorts** with **ZERO hardcoded presets** — every environment, texture, lighting mood, camera angle/path, character pose, prop, VFX shader, rigid-body destruction shatter, GPU particle burst, acoustic space, and physical/AI audio score is authored uniquely for the episode using pure low-level 3D & DSP primitives, backed by **Voidmetric PC Render Studio `v6.5`** (2K GPU Renderer + RTX AI 3D Asset Forge with Blender 4.5 UV Texture Baking + VRM Character Vault & Mixamo `.fbx`/`.bvh` -> `.vrma` Motion Studio + **Commercial-Safe Local RTX 4060 AI Audio Studio**).
@@ -107,11 +109,11 @@ All subcommands write structured JSON to `--output` and exit `1` on errors:
 
 Every run operates in one of **3 modes** (default: `MODE: INTERACTIVE`):
 
-| Mode | Human Pauses | Autonomous Self-Critique | Best For |
+| Mode | Human Pauses | Review | Best For |
 |---|---|---|---|
 | **`MODE: INTERACTIVE`** *(default)* | **2 Gates:** pauses at **Stage 3** (Lore/Script/Cast Roster approval) AND **Stage 4** (3D Character approval) | Standard pre-gate inspection | Hands-on approval at script & character stages |
-| **`MODE: OVERNIGHT_AUTOPILOT`** *(Sleep Mode)* | **0 pauses** if voiceover + refs are uploaded upfront *(or **1 pause** after Stage 3 ONLY to collect voiceover + refs for all listed named characters, then **0 pauses** Stages 4 → 7!)* | **STRICT Autonomous Gate Loops:** up to 2 visual self-critique + auto-fix passes on Stage 4 `CastSheet3D` (`f0..f5`) AND Stage 6 `LookCheck3D` before zipping | Overnight hands-off runs — wake up to the finished PC `.zip` |
-| **`MODE: FAST_REDO`** | **0 pauses** (reuses existing voiceover, script, and/or approved rigs) | **STRICT Autonomous Stage 6 Look-Check Loop** before zipping | Re-directing an existing episode nonstop into a fresh PC `.zip` |
+| **`MODE: OVERNIGHT_AUTOPILOT`** | Draft work may continue without resolving missing approvals | Independent review required for release | Unresolved gates and missing evidence stay DRAFT |
+| **`MODE: FAST_REDO`** | Reuse only approved artifacts at the same hashes | Re-review changed scene and encode | Targeted correction without waiving gates |
 
 > [!IMPORTANT]
 > `MODE: OVERNIGHT_AUTOPILOT` and `MODE: FAST_REDO` NEVER skip visual verification — they save `preview_cast_sheet.jpg` + `preview_lookcheck_sheet.jpg` alongside `episode_<slug>_pc_bundle.zip`.
@@ -125,7 +127,7 @@ Every run operates in one of **3 modes** (default: `MODE: INTERACTIVE`):
 2. Run `whatif_cli.py init-episode` (`--profile cloud-1080p --bootstrap-remotion` in cloud / Codex; `--profile local-2k` on local GPU PC).
 3. **Strict Visual-Tone Integrity (Match the Source Anime's Reality!):** Record the source anime's exact visual reality in `LORE_FACT_SHEET.md` & `PLAN.md`. **NEVER** add fantasy magic halos, glowing energy auras, levitation, or sci-fi beams to grounded/non-supernatural anime (like *Dr. STONE*, *Death Note*, *Vinland Saga*, *Blue Lock*, *Haikyu!!*) — tell grounded stories through bespoke physical environments, realistic props, expressive character acting, and physical micro-FX (steam, chalk dust, rain, sparks) only when physically earned!
 4. **3D Character Asset Priority Order (Highest-ROI AI-Sculpted Pipeline First!):**
-   - **Priority 1 — AI-Sculpted Procedural 3D Anime Rigs (DEFAULT — Zero Manual Overhead, Full Limbs & 10-Expression Face Acting!):** Sculpt canonical, sharp-jawed anime characters cleanly from `buildAnimeHead3D({ archetype })` + `createAnimeFaceController()` + `makeAnimeMat({ isFace: true, isHair: true })` + `sculptCurveTube` layered hair + `buildHand3D` 5-finger hands + closed-form `applyTwoBoneIK` + `bakeSpringChain` cloth/hair physics (`rig3d_core.ts`, `rig3d_guest_template.ts`, plus locked `rig3d_mc.ts` for Channel MC). **NEVER pause or ask the user to manually generate/rig `.glb` files!** If the user supplies 2D reference images or canonical design notes, match silhouette, hair, outfit, and colors faithfully across `CastSheet3D` (`f0..f5`).
+   - **Priority 1 — AI-Sculpted Procedural 3D Anime Rigs (DEFAULT — Zero Manual Overhead, Full Limbs & 10-Expression Face Acting!):** Sculpt canonical, sharp-jawed anime characters cleanly from `buildAnimeHead3D({ archetype })` + `createAnimeFaceController()` + `makeAnimeMat({ isFace: true, isHair: true })` + `sculptCurveTube` layered hair + `buildHand3D` 5-finger hands + closed-form `applyTwoBoneIK` + `bakeSpringChain` cloth/hair physics (`rig3d_core.ts`, `rig3d_guest_template.ts`, plus locked `rig3d_mc.ts` for Channel MC). **NEVER pause or ask the user to manually generate/rig `.glb` files!** If the user supplies 2D reference images or canonical design notes, match silhouette, hair, outfit, and colors faithfully across `CastSheet3D` (`f0..f6`).
    - **Optional User-Uploaded `.VRM` / `.GLB` Override:** ONLY if the user voluntarily uploads a `.vrm`, `.vrma`, or `.glb` file upfront, copy it into `workspace-remotion/public/assets/` and load it via `loadVRMCharacter` (`vrm_core.ts`) or `loadAnimeGLB` (`asset3d_core.ts`) with outer `delayRender()` preloading and `NOINK` skinned safety.
 5. **Audio Asset Request & Studio Tab 4 Handoff (`v6.5` Physical DSP + Local AI Audio Studio Prompts):**
    - If the user already uploaded a **Voiceover** (`.wav`/`.mp3`, ~52–62 s, 150–175 words), align it with `align-voice --script-text`. If NOT uploaded yet, pause cleanly **at Stage 3** in `INTERACTIVE` (or use `Kokoro-82M` locally / clean timed cue tracks in `OVERNIGHT_AUTOPILOT` so the bundle builds cleanly for Tab 4 Voice injection!).
@@ -155,12 +157,12 @@ Every run operates in one of **3 modes** (default: `MODE: INTERACTIVE`):
      - **3. Signature Powers, Domains, Weapons & Named Props Visual Refs (MANDATORY WHEN POWERS/PROPS APPEAR):** List **every signature power, barrier/domain, handheld weapon stance, and major concrete script prop/set zone** locked in `On-Screen Signature Powers, Props & Visual Mechanics` and ask the user to attach 2D reference screenshots/clips OR confirm the documented canon visual design before sculpting!
      - **4. Voiceover Audio Choice:** Ask them either to attach their recorded/generated `.wav`/`.mp3` narration, OR confirm generating via Tab 4 (`Kokoro-82M`) / proceeding with timed beats + fallback mix for later PC Studio replacement.
      **STOP and wait for their reply & uploads before moving to Stage 4.**
-   - **`MODE: OVERNIGHT_AUTOPILOT`:** If user uploaded a voiceover + refs upfront (or asked for self-contained timed pacing + Tab 4 prompts for later PC Studio replacement), run **Stages 1 → 7 nonstop with ZERO pauses**. Only pause once at Stage 3 if the user explicitly asked to supply their own external voiceover/refs before Stage 4 starts.
+   - **`MODE: OVERNIGHT_AUTOPILOT`:** Only perform authorized work. Carry any missing input, approval or review as an explicit DRAFT blocker; do not claim authorization.
 
-### Stage 4 — 3D Cast & Imported `.GLB` / `.VRM` Showcase (**HARD STOP IN `INTERACTIVE` | AUTONOMOUS SELF-CRITIQUE IN `OVERNIGHT_AUTOPILOT`**)
+### Stage 4 — 3D Cast & Imported `.GLB` / `.VRM` Showcase (**HARD STOP IN `INTERACTIVE` | DRAFT UNTIL REVIEWED IN `OVERNIGHT_AUTOPILOT`**)
 > [!CAUTION]
 > - **`MODE: INTERACTIVE`:** **HARD STOP BEFORE VIDEO CREATION** — Load/build all named characters + signature held props (`attachThroughGrip` / `attachToHand`), render all **7 plates (`f0..f6`)** via `CastSheet3D` (including `f1` head/face close-up AND `f6` close-up hand-grip & prop socket clearance across every stance!), and get explicit user approval before Stage 5–7.
-> - **`MODE: OVERNIGHT_AUTOPILOT`:** Execute a **strict autonomous visual self-critique loop (up to 2 fix iterations)** inspecting EVERY rendered `CastSheet3D` plate (`f0..f6`: zoomed face close-up, grounding at `y = 0`, upright facing, cel shading, height match vs `1.74 m` Channel MC, AND `f6` hand-to-hilt/guard/palm grip accuracy — zero reversed blades, zero guards swallowing hands, zero floating props!), save `projects/<slug>/out/preview_cast_sheet.jpg`, and proceed straight to Stage 5.
+> - **Every mode:** Render all seven CastSheet plates, a real opening/contact graybox, and full-size detail crops as needed. Builder inspection is not approval. An independent Reviewer can request up to two fix passes; unresolved issues remain DRAFT.
 
 1. **Channel MC:** Reuse locked `rig3d_mc.ts` untouched (or `channel_mc.vrm` if supplied in `public/assets/`).
 2. **AI-Sculpted Canon Characters (`rig3d_core.ts` — Primary High-ROI Studio Pipeline):**
@@ -229,10 +231,10 @@ Use the [release qualification workflow](references/RELEASE_QUALIFICATION.md) to
 
 ### Stage 7 — Package `.zip` for Voidmetric PC Render Studio `v6.5` (Primary) & Final Delivery
 
-`seal-episode` enforces release script/lore traceability, `--scene` framing, `check-grips`, anti-tripod `check-camera`, `check-determinism`, `check-beats`, mastering telemetry, `gltf-validator`, and Remotion composition identity before writing `episode.json`. Use `package-pc --draft` for Cloud handoff bundles that finish Tab 4 local AI audio or MP4 opening review on PC (Voidmetric PC Render Studio automatically records Tab 4 model provenance and re-seals existing `episode.json` bundles on audio injection).
+`seal-episode` freezes eligible inputs; it does not qualify the final encode. Run `check-production` alongside the existing CLI checks for production evidence. The input seal enforces release script/lore traceability, `--scene` framing, `check-grips`, anti-tripod `check-camera`, `check-determinism`, `check-beats`, mastering telemetry, `gltf-validator`, and Remotion composition identity before writing `episode.json`. Use `package-pc --draft` for Cloud handoff bundles that finish Tab 4 local AI audio or MP4 opening review on PC (Voidmetric PC Render Studio automatically records Tab 4 model provenance and re-seals existing `episode.json` bundles on audio injection).
 1. **DEFAULT CLOUD / CODEX DELIVERY (Codex / Gemini Tasks → Voidmetric PC Render Studio `v6.5` — Native 2K GPU):**
    - Confirm `workspace-remotion/public/assets/` contains all used `.glb`/`.vrm`/`.vrma` files, `projects/<slug>/out/shots.json` exists, and mastered `projects/<slug>/audio/mix.wav` (`-14.5 LUFS`) exists.
-   - Run `seal-episode` first if all release inputs (`voice.wav`, `provenance.json`, `out/hook-review.json`) are complete, then run `package-pc`; otherwise add `--draft` for pre-audio / pre-encode PC handoff:
+   - Run `seal-episode` first only if all required input evidence is complete, then run `package-pc`; otherwise add `--draft` for pre-audio / pre-encode PC handoff:
      ```bash
      # When all release inputs are complete:
      python3 scripts/whatif_cli.py seal-episode \

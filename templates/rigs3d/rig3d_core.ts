@@ -2340,6 +2340,16 @@ export function paintAnimeFaceTex(opts: AnimeFaceOpts = {}): THREE.CanvasTexture
   });
 }
 
+export type AnimeFaceState = {
+  expr: AnimeExpr | string;
+  /** Absolute shot-relative evaluation time, never elapsed worker time. */
+  t?: number;
+  talk?: boolean;
+  autoBlink?: boolean;
+  /** Omit to reset to the controller's authored base gaze. */
+  gaze?: readonly [number, number];
+};
+
 export type AnimeFaceController = {
   /** Initial face texture to pass into `makeAnimeMat({ map: faceCtrl.initialTex, isFace: true })` */
   initialTex: THREE.CanvasTexture;
@@ -2349,9 +2359,11 @@ export type AnimeFaceController = {
    * Switch expression live mid-shot with deterministic natural anime eye-blinking (~every 3.4 s) & optional lip-flap!
    * IMPORTANT: Keep `talk = false` (default — just call `setExpr(expr, t)`) during off-screen narrator voiceover!
    * ONLY pass `talk = true` when THIS specific character is actually speaking a quoted line or shout in the audio.
-   * Lazy-caches each `(expr, blink, mouthOpen, gaze)` texture so startup & per-frame cost stay near zero!
+   * Reuses a bounded set of recent live texture states.
    */
   setExpr: (expr: AnimeExpr | string, t?: number, talk?: boolean, autoBlink?: boolean) => void;
+  /** Evaluate expression and gaze together, independently of the previously evaluated frame. */
+  setState: (state: AnimeFaceState) => void;
   /** Set live iris look direction (`gx` -1..1 left/right, `gy` -1..1 down/up) — quantized to 0.1 steps for instant cache hits! */
   setGaze: (gx: number, gy: number) => void;
   /** Retrieve any specific expression texture directly (e.g. for Expression Turnaround Grids!) */
@@ -2428,10 +2440,30 @@ export function paintAnimeEyeEmissiveTex(opts: Pick<AnimeFaceOpts, "expr" | "bli
 export function createAnimeFaceController(
   baseOpts: Omit<AnimeFaceOpts, "blink" | "mouthOpen"> = {}
 ): AnimeFaceController {
-  const cache = new Map<string, THREE.CanvasTexture>();
-  const emCache = new Map<string, THREE.CanvasTexture>();
+  // Keep snapshot access separate: callers may retain their returned texture; never dispose it on eviction.
+  // Live textures are private to this controller, so eviction releases their GPU allocation immediately.
+  const liveCache = new Map<string, THREE.CanvasTexture>();
+  const liveEmCache = new Map<string, THREE.CanvasTexture>();
+  const snapshots = new Map<string, THREE.CanvasTexture>();
+  const emSnapshots = new Map<string, THREE.CanvasTexture>();
+  const faceLimit = 6, emissionLimit = 4;
+  const remember = (map: Map<string, THREE.CanvasTexture>, key: string, load: () => THREE.CanvasTexture) => {
+    const tex = map.get(key) ?? load();
+    map.delete(key);
+    map.set(key, tex);
+    return tex;
+  };
+  const trim = (map: Map<string, THREE.CanvasTexture>, limit: number, owned: boolean, pinned?: THREE.CanvasTexture) => {
+    for (const [key, texture] of map) {
+      if (map.size <= limit) break;
+      if (texture === pinned) continue;
+      map.delete(key);
+      if (owned) texture.dispose();
+    }
+  };
   let boundMat: THREE.ShaderMaterial | null = null;
   let lastKey = "";
+  let lastHasEmissive = false;
   let curExpr: AnimeExpr = baseOpts.expr ?? "smirk";
   let curBlink = false;
   let curMouth: 0 | 1 | 2 = 0;
@@ -2445,44 +2477,36 @@ export function createAnimeFaceController(
     return baseOpts.expr ?? "smirk";
   };
 
-  const qGaze = (v: number) => Math.round(Math.max(-1, Math.min(1, v)) * 10) / 10;
+  const qGaze = (v: number) => Number.isFinite(v) ? Math.round(Math.max(-1, Math.min(1, v)) * 10) / 10 : 0;
 
   const getTexture = (
     expr: AnimeExpr,
     blink = false,
     mouthOpen: 0 | 1 | 2 = 0,
-    gaze: [number, number] = [0, 0]
+    gaze: [number, number] = [0, 0],
+    map = snapshots
   ): THREE.CanvasTexture => {
     const gx = qGaze(gaze[0]);
     const gy = qGaze(gaze[1]);
     const key = `${expr}|${blink ? 1 : 0}|${mouthOpen}|${gx}|${gy}`;
-    let tex = cache.get(key);
-    if (!tex) {
-      tex = paintAnimeFaceTex({ ...baseOpts, expr, blink, mouthOpen, gaze: [gx, gy] });
-      cache.set(key, tex);
-    }
+    const tex = remember(map, key, () => paintAnimeFaceTex({ ...baseOpts, expr, blink, mouthOpen, gaze: [gx, gy] }));
+    if (map === snapshots) trim(map, faceLimit, false);
     return tex;
   };
 
   const getEmissiveTexture = (
     expr: AnimeExpr = curExpr,
     blink = false,
-    gaze: [number, number] = curGaze
+    gaze: [number, number] = curGaze,
+    map = emSnapshots
   ): THREE.CanvasTexture => {
     const gx = qGaze(gaze[0]);
     const gy = qGaze(gaze[1]);
     const key = `${expr}|${blink ? 1 : 0}|${gx}|${gy}`;
-    let tex = emCache.get(key);
-    if (!tex) {
-      tex = paintAnimeEyeEmissiveTex({
-        expr,
-        blink,
-        gaze: [gx, gy],
-        eyeShape: baseOpts.eyeShape,
-        eyeScale: baseOpts.eyeScale,
-      });
-      emCache.set(key, tex);
-    }
+    const tex = remember(map, key, () => paintAnimeEyeEmissiveTex({
+      expr, blink, gaze: [gx, gy], eyeShape: baseOpts.eyeShape, eyeScale: baseOpts.eyeScale,
+    }));
+    if (map === emSnapshots) trim(map, emissionLimit, false);
     return tex;
   };
 
@@ -2490,28 +2514,60 @@ export function createAnimeFaceController(
     const gx = qGaze(curGaze[0]);
     const gy = qGaze(curGaze[1]);
     const key = `${curExpr}|${curBlink ? 1 : 0}|${curMouth}|${gx}|${gy}`;
-    if (key === lastKey) return;
+    if (!boundMat?.uniforms?.uMap) return;
+    const hasEmissive = Boolean(boundMat.uniforms.uHasEmissiveMap?.value > 0.5 && boundMat.uniforms.uEmissiveMap);
+    if (key === lastKey && hasEmissive === lastHasEmissive) return;
     lastKey = key;
-    const tex = getTexture(curExpr, curBlink, curMouth, [gx, gy]);
-    if (boundMat && boundMat.uniforms?.uMap) {
-      boundMat.uniforms.uMap.value = tex;
-      if (boundMat.uniforms.uHasEmissiveMap && boundMat.uniforms.uHasEmissiveMap.value > 0.5) {
-        boundMat.uniforms.uEmissiveMap.value = getEmissiveTexture(curExpr, curBlink, [gx, gy]);
-      }
+    lastHasEmissive = hasEmissive;
+    boundMat.uniforms.uMap.value = getTexture(curExpr, curBlink, curMouth, [gx, gy], liveCache);
+    if (hasEmissive) {
+      boundMat.uniforms.uEmissiveMap.value = getEmissiveTexture(curExpr, curBlink, [gx, gy], liveEmCache);
     }
+    trim(liveCache, faceLimit, true, initialTex);
+    // Keep the material's current map resident while the emissive uniform is disabled.
+    if (hasEmissive) trim(liveEmCache, emissionLimit, true);
   };
 
-  const initialTex = getTexture(curExpr, false, 0, curGaze);
+  const initialTex = getTexture(curExpr, false, 0, curGaze, liveCache);
   // Deterministic per-character seed derived from palette (or explicit blinkSeed) so cast members blink naturally & independently!
   const seedStr = `${baseOpts.skinColor ?? ""}|${baseOpts.irisColor ?? ""}|${baseOpts.browColor ?? ""}`;
   let autoSeed = 17;
   for (let i = 0; i < seedStr.length; i++) autoSeed = (autoSeed * 31 + seedStr.charCodeAt(i)) % 997;
   const blinkSeed = baseOpts.blinkSeed ?? (autoSeed / 997);
 
+  const setExpr: AnimeFaceController["setExpr"] = (rawExpr, t = -1, talk = false, autoBlink = true) => {
+    const expr = normalizeExpr(rawExpr);
+    const canBlink =
+      autoBlink &&
+      Number.isFinite(t) && t >= 0 &&
+      expr !== "shock" &&
+      expr !== "pain" &&
+      expr !== "smug_closed" &&
+      expr !== "shout" &&
+      expr !== "snarl";
+    // Organic varied human blink cadence (~1.9-2.8 s intervals, crisp 3-frame = 0.10 s blink!)
+    let isBlinking = false;
+    if (canBlink) {
+      const shifted = t + 0.55 + blinkSeed * 1.45;
+      const slot = Math.floor(shifted / 2.45);
+      const h = Math.sin((slot + blinkSeed * 13.7) * 91.3 + 17.1) * 43758.5453;
+      const frac = h - Math.floor(h);
+      const blinkAt = 0.35 + frac * 1.65; // jittered time within each 2.45 s window
+      const localT = shifted - slot * 2.45;
+      isBlinking = localT >= blinkAt && localT < blinkAt + 0.105;
+    }
+    curExpr = expr;
+    curBlink = isBlinking;
+    curMouth = talk && Number.isFinite(t) && t >= 0 ? (([0, 1, 2, 1, 2, 0] as const)[Math.floor(t * 9.0) % 6]) : 0;
+    applyCurrent();
+  };
+
   return {
     initialTex,
     attachMaterial: (mat) => {
+      if (boundMat !== mat) lastKey = "";
       boundMat = mat;
+      applyCurrent();
     },
     getTexture,
     getEmissiveTexture,
@@ -2519,31 +2575,10 @@ export function createAnimeFaceController(
       curGaze = [qGaze(gx), qGaze(gy)];
       applyCurrent();
     },
-    setExpr: (rawExpr, t = -1, talk = false, autoBlink = true) => {
-      const expr = normalizeExpr(rawExpr);
-      const canBlink =
-        autoBlink &&
-        t >= 0 &&
-        expr !== "shock" &&
-        expr !== "pain" &&
-        expr !== "smug_closed" &&
-        expr !== "shout" &&
-        expr !== "snarl";
-      // Organic varied human blink cadence (~1.9-2.8 s intervals, crisp 3-frame = 0.10 s blink!)
-      let isBlinking = false;
-      if (canBlink) {
-        const shifted = t + 0.55 + blinkSeed * 1.45;
-        const slot = Math.floor(shifted / 2.45);
-        const h = Math.sin((slot + blinkSeed * 13.7) * 91.3 + 17.1) * 43758.5453;
-        const frac = h - Math.floor(h);
-        const blinkAt = 0.35 + frac * 1.65; // jittered time within each 2.45 s window
-        const localT = shifted - slot * 2.45;
-        isBlinking = localT >= blinkAt && localT < blinkAt + 0.105;
-      }
-      curExpr = expr;
-      curBlink = isBlinking;
-      curMouth = talk && t >= 0 ? (([0, 1, 2, 1, 2, 0] as const)[Math.floor(t * 9.0) % 6]) : 0;
-      applyCurrent();
+    setExpr,
+    setState: ({ expr, t, talk, autoBlink, gaze = baseOpts.gaze ?? [0, 0] }) => {
+      curGaze = [qGaze(gaze[0]), qGaze(gaze[1])];
+      setExpr(expr, t, talk, autoBlink);
     },
   };
 }

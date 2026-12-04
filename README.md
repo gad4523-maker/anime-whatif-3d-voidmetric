@@ -1,5 +1,7 @@
 # `anime-whatif-3d-voidmetric` — Voidmetric `v6.5` Zero-Hardcoding 3D Anime, VRM Motion & Local AI Audio Studio Pack
 
+Read [Production Workflow](references/PRODUCTION_WORKFLOW.md) first for the eight standing rules, real graybox/animatic evidence, independent review and private handoff. It supersedes older autonomous or release shortcuts.
+
 A 100% zero-hardcoding, end-to-end production workflow pack and AI agent skill for creating **~60-second vertical 30 fps 3D Anime "What If You Woke Up With [Character]'s Power?" Shorts** in Three.js + Remotion — built for the **Gemini Tasks / Codex → Local PC Render Studio `v6.5` (`1440×2560` 2K GPU + RTX AI 3D Forge + VRM Motion Studio + Local Commercial-Safe AI Audio Studio)** pipeline with **3 Execution Modes** (`INTERACTIVE`, `OVERNIGHT_AUTOPILOT`, and `FAST_REDO`).
 
 ---
@@ -14,7 +16,7 @@ A 100% zero-hardcoding, end-to-end production workflow pack and AI agent skill f
 - **Hoyoverse/ArcSys 3D Anime Sculpting, Two-Bone IK, Deterministic Spring-Bones & Optional VRM (`rig3d_core.ts`, `anim3d_core.ts`, `vrm_core.ts`, `props3d_core.ts`):** `makeAnimeMat` with **analytic 2D SDF Face Shadow Threshold Map** (`isFace: true`) + **Kajiya-Kay "Angel Ring" anisotropic hair highlight** (`isHair: true`), 14-ring superellipse shield-head (`buildAnimeHead3D`), `createAnimeFaceController` (10 optional expressions + organic blink + `setGaze` + `customDraw`), closed-form **`applyTwoBoneIK` / `applyFootLockIK` / `applyHandReachIK`** (zero foot-sliding!), **`bakeSpringChain`** (deterministic hair/cape/coat physics with body colliders), optional 18 humanoid movements, optional **`@pixiv/three-vrm`** `.vrm`/`.vrma` loader, and pure hand sockets (`attachToHand`, `attachThroughGrip`).
 - **3D Destruction, Voronoi Shatter, Sword Plane Slicing, CSG & Sakuga Smears (`destruct3d_core.ts`, `vfx3d_core.ts`, `sakuga_fx.tsx`):** **`createVoronoiFracture`** & **`createPlaneSlice`** (`@dgreenheck/three-pinata`), **`runMeshCSG`** (`three-bvh-csg`), `@dimforge/rapier3d-compat`, `three.quarks`, `createCustomVFXMat`, **`createLimbSmearRibbon`**, **`createAfterImageMat`**, Kanada clumped radial wedges, and thick-thin-thick angular `KiteBoltCue` chains + flying shards!
 - **35mm Optical Finishing, Chromatic AO & Optional Painterly Pass (`templates/engine/` + `ShortTemplate.tsx`):** Optional **`createChromaticAO`** (`n8ao` CC0 violet/plum crevice AO via `USE_CHROMAO`), `InkPass` → 2-pass `LensBlur` → 6-level HDR `BloomEffect` → 16-tap `WhipBlur` → `ToneMappingEffect(NEUTRAL)` → `GradeEffect` → optional **`KuwaharaEffect`** (`KUWAHARA` painterly brush pass) → **`FilmOpticsEffect`** (warm 3-scale 35mm halation, center-sharp corner CA, C1 `tanh` highlight roll-off, ragged `SHOCKWAVES` refraction rings, luminance-enveloped film grain) → `SakugaOverlay` → `Subtitles.tsx`.
-- **Zero-Dependency Node.js Physical Audio Studio + Commercial-Safe Local AI Audio Studio (`templates/audio/*.mjs`, `whatif_cli.py forge-audio`, `align-voice --script-text`, `extract-events`):** 24 physical anime SFX primitives, Karplus-Strong/Helmholtz/modal physical scores, parametric synthetic room IR convolution (`createSpaceIR`), dynamic `1.9–3.0 kHz` voice-presence carving, `-14.5 LUFS / -1.1 dBTP` mastering, `stable-ts` exact forced alignment against `SCRIPT.md`, PLUS 100% commercial-safe local RTX 4060 AI Voice (`Kokoro-82M` Apache 2.0 + `F5-TTS v1` MIT), 48 kHz AI SFX (`MOSS-SoundEffect-v2.0` Apache 2.0), and 48 kHz Stereo AI Soundtracks (`ACE-Step 1.5 Turbo` MIT) right inside **Voidmetric PC Render Studio `v6.5` Tab 4**!
+- **Zero-Dependency Node.js Physical Audio Studio + Commercial-Safe Local AI Audio Studio (`templates/audio/*.mjs`, `whatif_cli.py forge-audio`, `align-voice --script-text`, `extract-events`):** 24 physical anime SFX primitives, Karplus-Strong/Helmholtz/modal physical scores, parametric synthetic room IR convolution (`createSpaceIR`), dynamic `1.9–3.0 kHz` voice-presence carving, `-14.5 LUFS / -1.1 dBTP` mastering, `stable-ts` exact forced alignment against `SCRIPT.md`, plus local RTX 4060 narration (`Kokoro-82M` or a rights-cleared recording; stock F5-TTS weights are noncommercial), 48 kHz AI SFX (`MOSS-SoundEffect-v2.0` Apache 2.0), and 48 kHz Stereo AI Soundtracks (`ACE-Step 1.5 Turbo` MIT) right inside **Voidmetric PC Render Studio `v6.5` Tab 4**!
 - **Local RTX 4060 3D Forge, Blender 4.5 UV Texture Baker & VRM/Mixamo Motion Studio (`whatif_cli.py forge-asset`, `convert-motion`, `vrm_core.ts`, `asset3d_core.ts`):** Forge 3D `.glb` assets with `TripoSG` / `PartCrafter` + `1024px` Blender UV texture baking + `UniRig` auto-rigging, manage your VRoid `.vrm` vault and convert Mixamo `.fbx`/`.bvh` -> universal `.vrma` clips in **Voidmetric PC Render Studio `v6.5` Tabs 2 & 3**!
 - **Strict Named-Character Reference Lock (`SKILL.md`, `SCRIPT_template.md`, `PLAN_template.md`):** Mandatory Stage 3 `On-Screen Named Cast Roster` — zero unreferenced named canon characters ever sculpted from memory.
 - **Locked Channel Continuity:** Recurring Channel MC (`rig3d_mc.ts`) + `CHANNEL_BIBLE.md` + full-canon lore fact-checker (Manga/Manhwa/LN/Databooks + Canon Anime).
@@ -38,44 +40,48 @@ A 100% zero-hardcoding, end-to-end production workflow pack and AI agent skill f
 
 > **Fastest start:** copy the single fill-in-the-blanks prompt in [`MASTER_PROMPT.md`](MASTER_PROMPT.md). No bridge or manual 3D rigging needed — Codex builds everything into `episode_<slug>_pc_bundle.zip` for 1-click Tab 4 audio + 2K rendering on your PC.
 
-### Mode 1: `OVERNIGHT_AUTOPILOT` (Nonstop Stages 1 → 7 Into Ready PC `.zip`)
+### Mode 1: `OVERNIGHT_AUTOPILOT` (Unattended draft handoff)
 
 ```text
 Clone my workflow pack from https://github.com/gad4523-maker/anime-whatif-3d-voidmetric.git
-Read SKILL.md completely and run Voidmetric v6.5 in MODE: OVERNIGHT_AUTOPILOT using `cloud-1080p` settings for Look-Check stills (EFFECT_MSAA=2, --gl=swangle, --concurrency=1).
+Read AGENTS.md, references/PRODUCTION_WORKFLOW.md and SKILL.md, then run Voidmetric v6.5 in MODE: OVERNIGHT_AUTOPILOT using `cloud-1080p` settings for Look-Check stills (EFFECT_MSAA=2, --gl=swangle, --concurrency=1).
 
 Topic: "What If You Woke Up With [CHARACTER]'s Power?"
 
 Rules:
-- AI-SCULPTED 3D ANIME RIGS FIRST: Sculpt canonical characters with `rig3d_core.ts` (`buildAnimeHead3D`, `createAnimeFaceController`, `makeAnimeMat`, `sculptCurveTube`, `buildHand3D`, `applyTwoBoneIK`, `bakeSpringChain`) + locked `rig3d_mc.ts` (use `loadAnimeGLB` / `loadVRMCharacter` with outer `delayRender()` + `NOINK` only if I uploaded a `.glb`/`.vrm`).
+- AI-SCULPTED 3D ANIME RIGS FIRST: Sculpt canonical characters with `rig3d_core.ts` (`buildAnimeHead3D`, `createAnimeFaceController`, `makeAnimeMat`, `sculptCurveTube`, `buildHand3D`, `applyTwoBoneIK`, `bakeSpringChain`) + locked `rig3d_mc.ts` (use `loadAnimeGLB` / `loadVRMCharacter` with outer `delayRender()` + `NOINK` only with approved, rights-cleared and pinned `.glb`/`.vrm` bytes).
 - ZERO HARDCODING + STUDIO SAKUGA CEL VFX: Author bespoke painted 3D environments (`makePaintedMat`), custom lighting (`makeLightPreset` + 5-uniform `ANIME_LIGHT`), custom camera paths (`runCamKeys` + `focusOnPoint` + `cInf: 10-15` + `XFADE`), `talk = false` during narration, and sharp layered cel VFX (`createToonVFXMat`, `createSlashArcMesh`, `createBranchingBoltRig`, `three.quarks` `trail`/`mesh`/`star`/`toon`, `HitStop`, `ImpactFrameCue`).
-- Run Stages 1 -> 7 completely nonstop with ZERO pauses. Execute visual self-critique loops (up to 2 iterations) on Stage 4 `CastSheet3D` (`f0..f5`) AND Stage 6 `EpisodeLookCheck3D` samples, pass `tsc --noEmit`, `check-framing`, `check-camera --story-ts`, and `check-beats`, and deliver `episode_<slug>_pc_bundle.zip` via `package-pc` PLUS copy-paste Tab 4 prompts (Narrator script, 5–8 MOSS-SFX prompts, 1 ACE-Step BGM prompt). Do NOT CPU-render the MP4 in cloud!
+- Follow the Production Workflow evidence and approval gates. Produce actual graybox/animatic and CastSheet f0..f6, inspect LookCheck, and run the implemented CLI gates. Unresolved requirements mean package-pc --draft. Do not CPU-render a substitute for the native 2K master.
 ```
 
 ### Mode 2: `INTERACTIVE` (Hands-On Approval at Script & Stage 4 3D Cast Showcase Gates)
 
 ```text
 Clone my workflow pack from https://github.com/gad4523-maker/anime-whatif-3d-voidmetric.git
-Read SKILL.md completely and run Voidmetric v6.5 in MODE: INTERACTIVE using `cloud-1080p` settings for Look-Check stills (EFFECT_MSAA=2, --gl=swangle, --concurrency=1).
+Read AGENTS.md, references/PRODUCTION_WORKFLOW.md and SKILL.md, then run Voidmetric v6.5 in MODE: INTERACTIVE using `cloud-1080p` settings for Look-Check stills (EFFECT_MSAA=2, --gl=swangle, --concurrency=1).
 
 Topic: "What If You Woke Up With [CHARACTER]'s Power?"
 
 Start at Stage 1 & Stage 2:
-1. Run the Full-Canon Lore Fact-Checker (Manga/Manhwa/Light Novels + Official Databooks + Canon Anime — exclude filler/fan myths, flag unadapted spoilers) and draft LORE_FACT_SHEET.md + tight 52–62 s (150–175 words) SCRIPT.md with `On-Screen Named Cast Roster`, ready-to-paste Tab 4 prompts (Kokoro/F5-TTS script, 5 MOSS-SFX prompts, 1 ACE-Step 1.5 instrumental BGM prompt), and Adversarial Lore Audit. PAUSE for my approval / optional voiceover.
-2. HARD STOP AT STAGE 4: Build canonical AI-sculpted rigs via `rig3d_core.ts` + locked `rig3d_mc.ts` (or load any uploaded `.vrm`/`.glb` via outer `delayRender()` + `NOINK`), render turnaround + head close-up + lineup plates (`f0..f5`), and SHOW ME before proceeding to Stages 5–7.
+1. Run the Full-Canon Lore Fact-Checker (Manga/Manhwa/Light Novels + Official Databooks + Canon Anime — exclude filler/fan myths, flag unadapted spoilers) and draft LORE_FACT_SHEET.md + tight 52–62 s (150–175 words) SCRIPT.md with `On-Screen Named Cast Roster`, ready-to-paste Tab 4 prompts (Kokoro or rights-cleared voice script, 5 MOSS-SFX prompts, 1 ACE-Step 1.5 instrumental BGM prompt), and Adversarial Lore Audit. PAUSE for my approval / optional voiceover.
+2. HARD STOP AT STAGE 4: Build canonical AI-sculpted rigs via `rig3d_core.ts` + locked `rig3d_mc.ts` (or load any uploaded `.vrm`/`.glb` via outer `delayRender()` + `NOINK`), render turnaround + head close-up + lineup plates (`f0..f6`), and SHOW ME before proceeding to Stages 5–7.
 3. STAGE 5–6 BESPOKE CRAFT: Run `align-voice --script-text SCRIPT.md`, master `-14.5 LUFS` `mix.wav` via `audio_studio.mjs`, build bespoke painted sets, custom lighting, anti-tripod `runCamKeys` + `focusOnPoint`, and sharp Studio Sakuga Cel VFX. Pass `tsc --noEmit`, `check-framing`, `check-camera`, `check-beats`, and verify all Look-Check tiles.
 4. STAGE 7 PC EXPORT: Package `episode_<slug>_pc_bundle.zip` via `whatif_cli.py package-pc` for 1-click Tab 4 audio injection + native 2K PC GPU rendering (DO NOT CPU-render in cloud!).
 ```
 
-### Mode 3: `FAST_REDO` (Re-Direct an Existing Episode Nonstop Into a Fresh PC `.zip`)
+### Mode 3: `FAST_REDO` (Targeted revision)
 
 ```text
 Clone my workflow pack from https://github.com/gad4523-maker/anime-whatif-3d-voidmetric.git
-Read SKILL.md completely and run Voidmetric v6.5 in MODE: FAST_REDO.
-Reuse the uploaded voiceover, script, and existing character assets, rebuild the worlds, custom lighting, custom camera directing (`runCamKeys` + `focusOnPoint`), bespoke acting, and layered Studio Sakuga Cel VFX strictly following v6.5 zero-hardcoding craft, pass `tsc --noEmit`, `check-framing`, `check-camera`, `check-beats`, visually inspect all Look-Check tiles, and package `episode_<slug>_pc_bundle.zip` via `package-pc` + Tab 4 SFX/BGM prompts with ZERO pauses!
+Read AGENTS.md, references/PRODUCTION_WORKFLOW.md and SKILL.md, then run Voidmetric v6.5 in MODE: FAST_REDO.
+Reuse only previously approved unchanged artifacts by hash. Refresh evidence after staging/camera/asset changes, and follow the Production Workflow gates before making release claims.
 ```
 
 ---
+
+## Production readiness and upgrade of existing episodes
+
+Follow the [Production Workflow](references/PRODUCTION_WORKFLOW.md) for `check-production`, `upgrade-engine` dry-runs, lossless worker parity, and independent review. `seal-episode` freezes inputs; the final native encode is only qualified after the Reviewer signs that exact candidate and `qa-audit` passes again.
 
 ## Fast Native 2K Rendering on Your PC (`Voidmetric PC Render Studio`)
 

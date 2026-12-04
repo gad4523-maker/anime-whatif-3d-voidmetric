@@ -40,6 +40,33 @@ export type PoseSnapshot = {
   handR: HandGesture3D;
 };
 
+/** Shot-local timing on ones/twos/threes without quantizing the camera, FX, audio, or subtitles. */
+export type SteppedPoseTiming = {
+  originFrame: number;
+  stepFrames: 1 | 2 | 3;
+  /** Inclusive integer ranges for authored action bursts played on ones. */
+  unsteppedRanges?: readonly (readonly [start: number, end: number])[];
+};
+
+export function sampleSteppedPoseFrame(frame: number, timing: SteppedPoseTiming): number {
+  const { originFrame, stepFrames, unsteppedRanges = [] } = timing;
+  if (!Number.isSafeInteger(frame) || !Number.isSafeInteger(originFrame) || ![1, 2, 3].includes(stepFrames)) {
+    throw new RangeError("Pose timing requires integer frames and a step of one, two, or three");
+  }
+  let anchor = originFrame;
+  let unstepped = false;
+  for (const [start, end] of unsteppedRanges) {
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < originFrame || start > end) {
+      throw new RangeError("A pose burst must be a valid inclusive integer range within the shot");
+    }
+    unstepped ||= frame >= start && frame <= end;
+    // Start a fresh hold after a burst; don't jump backward to a pre-burst pose.
+    if (end < frame) anchor = Math.max(anchor, end + 1);
+  }
+  if (frame <= originFrame || stepFrames === 1 || unstepped) return frame;
+  return anchor + Math.floor((frame - anchor) / stepFrames) * stepFrames;
+}
+
 export const ALL_JOINTS: JointName[] = [
   "hips", "spine", "chest", "neck", "head",
   "shoulderL", "elbowL", "wristL",
