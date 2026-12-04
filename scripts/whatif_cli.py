@@ -1284,8 +1284,9 @@ def cmd_qa_audit(args: argparse.Namespace) -> None:
     video, shots, qa_dir = map(lambda value: Path(value).resolve(), (args.video, args.shots_json, args.qa_dir))
     out_path = Path(args.output).resolve()
     report: dict[str, Any] = {
-        "schema_version": 1, "status": "INCOMPLETE", "fingerprint": None,
-        "seal_scope": "unsealed", "release_approved": False,
+        "schema_version": 1, "status": "INCOMPLETE", "technical_status": "INCOMPLETE",
+        "fingerprint": None, "seal_scope": "unsealed",
+        "release_approved": False, "release_eligible": False,
         "profile": args.profile, "video": str(video), "failures": [], "missing_evidence": [],
     }
     failures, incomplete = report["failures"], report["missing_evidence"]
@@ -1393,9 +1394,20 @@ def cmd_qa_audit(args: argparse.Namespace) -> None:
             failures.append("Unexpected frozen spans or more than 5% held frames")
         if manifest and receipt:
             report["checks"] = _run_release_checks(root, manifest, video, qa_dir, failures, incomplete)
+        technical_status = "FAIL" if failures else "INCOMPLETE" if incomplete else "PASS"
+        report["technical_status"] = technical_status
+
         verdict_arg = getattr(args, "reviewer_verdict", None)
-        verdict_rel = manifest["files"].get("reviewer_verdict") if manifest else None
-        verdict_path = Path(verdict_arg).resolve() if verdict_arg else ((root / verdict_rel) if (root and verdict_rel) else None)
+        verdict_path: Path | None = None
+        if verdict_arg:
+            verdict_path = Path(verdict_arg).resolve()
+        elif root and manifest:
+            cand = root / "projects" / manifest["slug"] / "out" / "reviewer-verdict.json"
+            if cand.is_file():
+                verdict_path = cand
+        if verdict_path is None and (video.parent / "reviewer-verdict.json").is_file():
+            verdict_path = video.parent / "reviewer-verdict.json"
+
         if verdict_path is not None:
             if not verdict_path.is_file():
                 failures.append(f"Missing reviewer verdict: {verdict_path}")
@@ -1411,7 +1423,10 @@ def cmd_qa_audit(args: argparse.Namespace) -> None:
             incomplete.append("Independent reviewer verdict required (--reviewer-verdict / out/reviewer-verdict.json)")
     except (OSError, ValueError, TypeError, KeyError, ImportError) as exc:
         incomplete.append(str(exc))
+    if "technical_status" not in report or report["technical_status"] == "INCOMPLETE":
+        report["technical_status"] = "FAIL" if failures else "INCOMPLETE" if incomplete else "PASS"
     report["status"] = "FAIL" if failures else "INCOMPLETE" if incomplete else "PASS"
+    report["release_eligible"] = bool(report["technical_status"] == "PASS" and report["release_approved"] is True and report["status"] == "PASS")
     write_json(out_path, report)
     print(f"QA Audit [{args.profile}] {report['status']}. Report: {out_path}")
     if report["status"] != "PASS":
@@ -1873,57 +1888,110 @@ def cmd_package_pc(args: argparse.Namespace) -> None:
             write_json(Path(args.output), {"status": "FAIL", "slug": slug, "failures": [str(exc)]})
             fail(str(exc))
 
-    skip_dirs = {"node_modules", ".git", ".remotion", ".cache", "remotion-tmp", "__pycache__", ".venv", "stills_3d", "qa_3d", "qa"}
     skip_suffixes = {".pyc", ".pyo", ".tmp"}
+    helper_scripts = ("whatif_cli.py", "release_contract.py", "short_qa.py", "render_episode.cjs", "render_parity.cjs", "verify_gltf.cjs")
+
+    excluded_non_release_refs: set[str] = set()
+    ref_manifest_path = proj_dir / "ref_pack" / "manifest.json"
+    if ref_manifest_path.is_file():
+        try:
+            rp = release.read_json(ref_manifest_path)
+            for src in (rp.get("sources") or []) if isinstance(rp, dict) else []:
+                if isinstance(src, dict) and src.get("permitted_use") in {"link_only", "private_study"} and src.get("local_path"):
+                    excluded_non_release_refs.add(str(src["local_path"]).replace("\\", "/").lstrip("./"))
+        except (OSError, ValueError, TypeError):
+            pass
+
+    allowed_files: list[str] = []
+    if manifest:
+        allowed_files = sorted(manifest["sha256"].keys())
+        blocked = [p for p in allowed_files if p in excluded_non_release_refs or p.startswith(f"projects/{slug}/ref_pack/approved_media/")]
+        if blocked:
+            fail("Sealed bundle cannot include study-only or unapproved ref_pack media: " + ", ".join(blocked))
+    else:
+        seen_rel: set[str] = set()
+
+        def add_if_file(rel_posix: str) -> None:
+            norm = rel_posix.replace("\\", "/").lstrip("./")
+            if norm in seen_rel or norm in excluded_non_release_refs:
+                return
+            if norm.startswith(f"projects/{slug}/ref_pack/approved_media/"):
+                return
+            fp = remotion_root / norm
+            if not fp.is_file() or fp == out_zip or fp.suffix.lower() in skip_suffixes:
+                return
+            seen_rel.add(norm)
+            allowed_files.append(norm)
+
+        for top in ("package.json", "package-lock.json", "tsconfig.json", "remotion.config.ts",
+                    "src/index.ts", "src/Root.tsx", "src/voidmetric_deps.d.ts"):
+            add_if_file(top)
+        for tree_rel in (f"src/videos/{slug}", "src/videos/bridge", "public/fonts", "public/assets"):
+            tree_dir = remotion_root / tree_rel
+            if tree_dir.is_dir():
+                for fp in sorted(tree_dir.rglob("*")):
+                    if fp.is_file():
+                        add_if_file(fp.relative_to(remotion_root).as_posix())
+        draft_proj_files = (
+            "SCRIPT.md", "LORE_FACT_SHEET.md", "PLAN.md", "provenance.json",
+            "shots.json", "out/shots.json", "out/beats.json", "out/hook-review.json",
+            "voice/voice.wav", "voice/words.json", "voice/vo_takes.json",
+            "audio/audio_cues.json", "audio/events.json", "audio/mix.wav", "audio/mastering.json",
+            "audio/music.wav", "audio/dsp_core.mjs", "audio/phys_sfx.mjs", "audio/phys_inst.mjs",
+            "audio/audio_studio.mjs", "audio/mix_episode.py", "audio/dsp.py",
+            "ref_pack/manifest.json",
+        )
+        for rel in draft_proj_files:
+            add_if_file(f"projects/{slug}/{rel}")
+        for pattern in ("audio/sfx/*.wav", "ref_pack/cast/*/landmarks.json", "ref_pack/props/*/socket.json",
+                        "ref_pack/optics/*/notes.json", "ref_pack/look/palette.json", "ref_pack/bake/*/views.json"):
+            for fp in sorted(proj_dir.glob(pattern)):
+                if fp.is_file():
+                    add_if_file(fp.relative_to(remotion_root).as_posix())
+        allowed_files.sort()
 
     out_zip.parent.mkdir(parents=True, exist_ok=True)
     file_count = 0
     found_mix = False
     found_shots = False
     bundled_3d_assets: list[str] = []
+    expected_archives: set[str] = set()
 
     with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
-        for dirpath, dirnames, filenames in os.walk(remotion_root):
-            cur = Path(dirpath)
-            dirnames[:] = [
-                d for d in dirnames
-                if d not in skip_dirs and not d.endswith("_chunks") and not d.startswith("remotion-webpack-bundle-")
-            ]
-            # Only include the requested episode inside projects/ (skip unrelated episodes to keep zip small!)
-            if cur == remotion_root / "projects":
-                dirnames[:] = [d for d in dirnames if d == slug]
-
-            for fn in filenames:
-                fp = cur / fn
-                rel = fp.relative_to(remotion_root)
-                required = manifest and rel.as_posix() in manifest["sha256"]
-                if fp == out_zip or fp == remotion_root / "episode.json":
-                    continue
-                if not required and (fp.suffix.lower() in skip_suffixes or
-                        (fn.endswith(("_silent.mp4", "2K.mp4", "2k.mp4")) and "references" not in fp.parts)):
-                    continue
-                arcname = Path(remotion_root.name) / rel
-                zf.write(fp, arcname.as_posix())
-                file_count += 1
-                if fp.suffix.lower() in (".glb", ".gltf", ".vrm", ".vrma"):
-                    bundled_3d_assets.append(rel.as_posix())
-                if rel.as_posix() == f"projects/{slug}/audio/mix.wav":
-                    found_mix = True
-                if rel.as_posix() in {f"projects/{slug}/shots.json", f"projects/{slug}/out/shots.json"}:
-                    found_shots = True
+        for rel_posix in allowed_files:
+            fp = release.bundle_path(remotion_root, rel_posix)
+            if not fp.is_file():
+                fail(f"Packager allowlist references missing file: {rel_posix}")
+            arc = f"{remotion_root.name}/{rel_posix}"
+            zf.write(fp, arc)
+            expected_archives.add(arc)
+            file_count += 1
+            if fp.suffix.lower() in (".glb", ".gltf", ".vrm", ".vrma"):
+                bundled_3d_assets.append(rel_posix)
+            if rel_posix == f"projects/{slug}/audio/mix.wav":
+                found_mix = True
+            if rel_posix in {f"projects/{slug}/shots.json", f"projects/{slug}/out/shots.json"}:
+                found_shots = True
 
         if manifest:
-            skipped = {f"{remotion_root.name}/{name}" for name in manifest["sha256"]} - set(zf.namelist())
-            if skipped:
-                fail("Packager omitted sealed inputs: " + ", ".join(sorted(skipped)))
-            zf.writestr(f"{remotion_root.name}/episode.json", json.dumps(manifest, indent=2, ensure_ascii=False))
+            ep_arc = f"{remotion_root.name}/episode.json"
+            zf.writestr(ep_arc, json.dumps(manifest, indent=2, ensure_ascii=False))
+            expected_archives.add(ep_arc)
             file_count += 1
-        for helper in ("whatif_cli.py", "release_contract.py", "short_qa.py", "render_episode.cjs", "verify_gltf.cjs"):
+        for helper in helper_scripts:
             path = PACK_ROOT / "scripts" / helper
             archive = f"{remotion_root.name}/scripts/{helper}"
-            if archive not in zf.namelist():
+            if archive not in expected_archives and path.is_file():
                 zf.write(path, archive)
+                expected_archives.add(archive)
                 file_count += 1
+
+    with zipfile.ZipFile(out_zip, "r") as zcheck:
+        actual_archives = set(zcheck.namelist())
+        if actual_archives != expected_archives:
+            extra = sorted(actual_archives - expected_archives)
+            missing = sorted(expected_archives - actual_archives)
+            fail(f"PC ZIP failed exact allowlist check (extra={extra}, missing={missing})")
 
     size_mb = round(out_zip.stat().st_size / (1024 * 1024), 2)
     report = {
@@ -1933,6 +2001,8 @@ def cmd_package_pc(args: argparse.Namespace) -> None:
         "file_count": file_count,
         "size_mb": size_mb,
         "draft": args.draft,
+        "allowlist_verified": True,
+        "excluded_non_release_refs": sorted(excluded_non_release_refs),
         "fingerprint": manifest["fingerprint"] if manifest else None,
         "contains_mastered_mix_wav": found_mix,
         "contains_shots_json": found_shots,
@@ -3179,6 +3249,25 @@ def cmd_check_grips(args: argparse.Namespace) -> None:
     elif scene_data.get("grip_ledger") is not None:
         ledger = scene_data["grip_ledger"]
 
+    if args.require_grips and ledger is None:
+        report = {
+            "overall_status": "INCOMPLETE",
+            "note": "Missing independent grip ledger (--ledger or GRIP_LEDGER in story.ts) under --require-grips",
+            "grips_checked": 0,
+            "active_samples": 0,
+            "released_samples": 0,
+            "unique_grips": [],
+            "frame_samples": len(scene_data.get("samples", [])),
+            "transfer_checks": 0,
+            "transfer_proofs": [],
+            "failed_count": 0,
+            "failures": [],
+            "missing_evidence": ["Missing independent grip ledger (--ledger or GRIP_LEDGER in story.ts) under --require-grips"],
+        }
+        write_json(Path(args.output), report)
+        print(f"Grip check INCOMPLETE (no ledger). Report: {args.output}")
+        sys.exit(1)
+
     ledger_entries: list[dict[str, Any]] = []
     if ledger is not None:
         raw_entries = ledger.get("intervals", ledger.get("grips", [])) if isinstance(ledger, dict) else ledger
@@ -3282,11 +3371,11 @@ def cmd_check_grips(args: argparse.Namespace) -> None:
                 if g.get("pass") is not True and not reasons:
                     reasons.append("evaluateGripContact reported pass=false")
 
-            if gid and owner in {"hand", "world"} and math.isfinite(pos_err):
+            if gid and owner in {"hand", "world", "released"} and math.isfinite(pos_err):
                 prev = prev_by_id.get(gid)
                 if prev is not None:
                     prev_f, prev_owner, prev_pos, prev_y, prev_z = prev
-                    if prev_f + 1 == f and {prev_owner, owner} == {"hand", "world"}:
+                    if prev_f + 1 == f and prev_owner != owner and (prev_owner in {"hand", "world"} or owner in {"hand", "world"}):
                         transfer_checks += 1
                         jump = math.dist(prev_pos, world_pos)
                         ny0 = math.sqrt(sum(v * v for v in prev_y)) or 1.0
@@ -3389,59 +3478,159 @@ def cmd_check_grips(args: argparse.Namespace) -> None:
         sys.exit(1)
 
 
+def _parse_parity_ranges(args: argparse.Namespace) -> list[list[int]]:
+    raw = str(getattr(args, "frame_ranges", "") or "").strip()
+    if raw:
+        ranges: list[list[int]] = []
+        for token in raw.split(","):
+            part = token.strip()
+            if not part:
+                continue
+            m = re.fullmatch(r"(\d+)(?:-(\d+))?", part)
+            if not m:
+                fail(f"Invalid --frame-ranges item: {part}")
+            a, b = int(m[1]), int(m[2] or m[1])
+            if a > b:
+                fail(f"Invalid inverted frame range {a}-{b}")
+            ranges.append([a, b])
+        if ranges:
+            return ranges
+    frames_raw = [int(p.strip()) for p in str(getattr(args, "frames", "0-15")).replace("-", ",").split(",") if p.strip()]
+    if not frames_raw:
+        return [[0, 15]]
+    return [[f, f] for f in sorted(set(frames_raw))]
+
+
 def cmd_check_worker_parity(args: argparse.Namespace) -> None:
     import numpy as np
     from PIL import Image
 
     remotion_root = Path(args.remotion_root).resolve()
-    frames = [int(part.strip()) for part in str(args.frames).split(",") if part.strip()]
-    if not frames:
-        fail("--frames requires at least one frame integer")
-    npx_bin = shutil.which("npx") or shutil.which("npx.cmd")
-    if not npx_bin:
-        fail("npx not found on PATH for remotion still parity check")
+    ranges = _parse_parity_ranges(args)
+    node_bin = shutil.which("node")
+    if not node_bin:
+        fail("node not found on PATH for real renderFrames() parity check")
+    parity_js = Path(__file__).with_name("render_parity.cjs")
+    if not parity_js.is_file():
+        fail(f"Missing render_parity.cjs: {parity_js}")
 
     results: list[dict[str, Any]] = []
     divergent: list[dict[str, Any]] = []
+    parity_meta: dict[str, Any] = {}
     with tempfile.TemporaryDirectory(prefix="voidmetric_parity_") as tmp:
         tmp_dir = Path(tmp)
-        for frame in frames:
-            p1 = tmp_dir / f"f{frame:06d}_w1.png"
-            pn = tmp_dir / f"f{frame:06d}_wn.png"
-            for workers, out_png in ((1, p1), (int(args.workers), pn)):
-                cmd = [
-                    npx_bin, "remotion", "still", args.composition, str(out_png),
-                    "--frame", str(frame), "--image-format", "png",
-                    "--concurrency", str(workers), "--gl", args.gl,
-                ]
-                proc = subprocess.run(cmd, cwd=str(remotion_root), capture_output=True, text=True)
-                if proc.returncode != 0 or not out_png.is_file():
-                    fail(f"remotion still failed at frame {frame} (concurrency={workers}): {(proc.stderr or proc.stdout)[-400:]}")
-            with Image.open(p1) as img1, Image.open(pn) as imgn:
-                a1 = np.asarray(img1.convert("RGBA"))
-                an = np.asarray(imgn.convert("RGBA"))
-            same_shape = a1.shape == an.shape
-            max_diff = int(np.max(np.abs(a1.astype(np.int16) - an.astype(np.int16)))) if same_shape else 255
-            h1 = hashlib.sha256(a1.tobytes()).hexdigest()
-            hn = hashlib.sha256(an.tobytes()).hexdigest()
-            entry = {
-                "frame": frame, "shape": list(a1.shape),
-                "w1_pixel_sha256": h1, "wn_pixel_sha256": hn,
-                "max_abs_diff": max_diff, "pass": bool(same_shape and max_diff <= int(args.max_diff)),
-            }
-            results.append(entry)
-            if not entry["pass"]:
-                divergent.append(entry)
+        cfg_path = tmp_dir / "parity-config.json"
+        rep_path = tmp_dir / "parity-run.json"
+        cfg_path.write_text(json.dumps({
+            "root": str(remotion_root),
+            "composition": args.composition,
+            "gl": args.gl,
+            "msaa": int(getattr(args, "msaa", 4 if args.gl == "angle" else 2)),
+            "workers": int(args.workers),
+            "ranges": ranges,
+            "outDir": str(tmp_dir),
+            "reportPath": str(rep_path),
+        }), encoding="utf-8")
+        proc = subprocess.run([node_bin, str(parity_js), str(cfg_path)], capture_output=True, text=True)
+        if proc.returncode != 0 or not rep_path.is_file():
+            fail(f"renderFrames parity run failed: {(proc.stderr or proc.stdout)[-500:]}")
+        parity_meta = release.read_json(rep_path)
 
-    status = "FAIL" if divergent else "PASS"
+        for r_idx, (a, b) in enumerate(ranges):
+            w1_dir = tmp_dir / f"w1_r{r_idx}"
+            wn_dir = tmp_dir / f"wn_r{r_idx}"
+            w1_files = sorted(w1_dir.glob("*.png"))
+            wn_files = sorted(wn_dir.glob("*.png"))
+            if len(w1_files) != (b - a + 1) or len(wn_files) != len(w1_files):
+                fail(f"Expected {b - a + 1} PNGs for range {a}-{b}, got w1={len(w1_files)}, wn={len(wn_files)}")
+            for p1, pn in zip(w1_files, wn_files):
+                m_f = re.search(r"(\d+)\.png$", p1.name)
+                f_idx = int(m_f[1]) if m_f else a
+                with Image.open(p1) as img1, Image.open(pn) as imgn:
+                    a1 = np.asarray(img1.convert("RGBA"))
+                    an = np.asarray(imgn.convert("RGBA"))
+                same_shape = a1.shape == an.shape
+                max_diff = int(np.max(np.abs(a1.astype(np.int16) - an.astype(np.int16)))) if same_shape else 255
+                h1 = hashlib.sha256(a1.tobytes()).hexdigest()
+                hn = hashlib.sha256(an.tobytes()).hexdigest()
+                entry = {
+                    "range": [a, b], "frame": f_idx, "shape": list(a1.shape),
+                    "w1_pixel_sha256": h1, "wn_pixel_sha256": hn,
+                    "max_abs_diff": max_diff, "pass": bool(same_shape and max_diff <= int(args.max_diff)),
+                }
+                results.append(entry)
+                if not entry["pass"]:
+                    divergent.append(entry)
+
+    browser_errors = [
+        err
+        for run in (*parity_meta.get("receipt_w1", []), *parity_meta.get("receipt_wn", []))
+        for err in run.get("browser_errors", [])
+    ]
+    status = "FAIL" if (divergent or browser_errors) else "PASS"
     report = {
-        "overall_status": status, "composition": args.composition,
-        "gl": args.gl, "workers": int(args.workers), "max_diff": int(args.max_diff),
+        "overall_status": status, "method": "remotion_renderFrames",
+        "composition": args.composition, "gl": args.gl,
+        "msaa": parity_meta.get("msaa"), "workers": int(args.workers),
+        "max_diff": int(args.max_diff), "ranges": ranges,
+        "receipt_w1": parity_meta.get("receipt_w1", []),
+        "receipt_wn": parity_meta.get("receipt_wn", []),
+        "browser_errors": browser_errors,
         "frames": results, "divergent_frames": divergent,
     }
     write_json(Path(args.output).resolve(), report)
-    print(f"Worker parity [{args.gl}, w=1 vs w={args.workers}] {status} ({len(results)} frame(s)).")
+    print(f"Worker parity [renderFrames, {args.gl}, w=1 vs w={args.workers}] {status} ({len(results)} frame(s)).")
     if status != "PASS":
+        sys.exit(1)
+
+
+def cmd_doctor(args: argparse.Namespace) -> None:
+    checks: dict[str, Any] = {}
+    missing_req: list[str] = []
+
+    for exe in ("python", "node", "ffmpeg"):
+        path = shutil.which(exe) or (sys.executable if exe == "python" else None)
+        checks[exe] = {"ok": bool(path), "path": path or ""}
+        if not path:
+            missing_req.append(exe)
+
+    for pkg in ("PIL", "numpy"):
+        try:
+            __import__(pkg)
+            checks[f"python_{pkg}"] = {"ok": True}
+        except ImportError:
+            checks[f"python_{pkg}"] = {"ok": False}
+            missing_req.append(f"python:{pkg}")
+
+    starter_pkg = TEMPLATES_DIR / "starter-remotion" / "package.json"
+    pinned_validator = ""
+    if starter_pkg.is_file():
+        data = release.read_json(starter_pkg)
+        pinned_validator = str((data.get("devDependencies") or {}).get("gltf-validator") or "")
+    checks["gltf_validator_pin"] = {"ok": pinned_validator == "2.0.0-dev.3.10", "version": pinned_validator}
+    if not checks["gltf_validator_pin"]["ok"]:
+        missing_req.append("gltf-validator==2.0.0-dev.3.10")
+
+    scripts_dir = Path(__file__).resolve().parent
+    for helper in ("whatif_cli.py", "release_contract.py", "short_qa.py", "render_episode.cjs", "render_parity.cjs", "verify_gltf.cjs"):
+        hp = scripts_dir / helper
+        ok = hp.is_file()
+        checks[f"script_{helper}"] = {"ok": ok, "path": str(hp)}
+        if not ok:
+            missing_req.append(helper)
+
+    checks["blender_optional"] = {"ok": bool(shutil.which("blender") or Path(r"C:\Program Files\Blender Foundation\Blender 4.5\blender.exe").is_file())}
+    checks["nvidia_smi_optional"] = {"ok": bool(shutil.which("nvidia-smi"))}
+
+    report = {
+        "overall_status": "FAIL" if missing_req else "PASS",
+        "missing_required": missing_req,
+        "checks": checks,
+    }
+    if getattr(args, "output", ""):
+        write_json(Path(args.output).resolve(), report)
+    print(f"Voidmetric Doctor {report['overall_status']} (missing={missing_req})")
+    if missing_req:
         sys.exit(1)
 
 
@@ -4569,15 +4758,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_gr.add_argument("--warn-only", action="store_true", help="Return exit code 0 even if grip checks fail")
     p_gr.set_defaults(func=cmd_check_grips)
 
-    p_wp = sub.add_parser("check-worker-parity", help="Compare lossless PNG stills at --concurrency 1 vs --workers N under the same GL backend")
+    p_wp = sub.add_parser("check-worker-parity", help="Compare lossless renderFrames() multi-frame output at concurrency 1 vs workers N under the same GL backend")
     p_wp.add_argument("--remotion-root", required=True)
     p_wp.add_argument("--composition", default="EpisodeShort2K")
-    p_wp.add_argument("--frames", default="0,15,45", help="Comma-separated frame indices to sample")
+    p_wp.add_argument("--frame-ranges", default="0-15", help="Comma-separated inclusive ranges (e.g. 0-15,80-95)")
+    p_wp.add_argument("--frames", default="", help="Optional legacy single-frame list alias")
     p_wp.add_argument("--workers", type=int, default=4, help="Multi-worker concurrency to compare against 1")
+    p_wp.add_argument("--msaa", type=int, default=4, help="MSAA samples passed to renderFrames")
     p_wp.add_argument("--gl", default="angle", choices=["angle", "swangle", "angle-egl", "egl", "swiftshader"])
     p_wp.add_argument("--max-diff", type=int, default=0, help="Max allowed per-channel pixel delta (default 0 lossless)")
     p_wp.add_argument("--output", required=True)
     p_wp.set_defaults(func=cmd_check_worker_parity)
+
+    p_doc = sub.add_parser("doctor", help="Verify local Python, Node, FFmpeg, gltf-validator pin, and Voidmetric scripts")
+    p_doc.add_argument("--output", default="", help="Optional JSON report path")
+    p_doc.set_defaults(func=cmd_doctor)
 
     p_rp = sub.add_parser("check-ref-pack", help="Validate Stage 3 ref_pack/manifest.json, bake rights, and prop sockets")
     p_rp.add_argument("--manifest", required=True, help="Path to projects/<slug>/ref_pack/manifest.json")

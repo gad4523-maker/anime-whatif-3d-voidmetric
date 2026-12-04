@@ -107,9 +107,6 @@ def build_manifest(root: Path, slug: str, profile: str) -> dict:
     ref_pack_manifest = f"{project}/ref_pack/manifest.json"
     if (root / ref_pack_manifest).is_file():
         files["ref_pack"] = ref_pack_manifest
-    reviewer_verdict = f"{project}/out/reviewer-verdict.json"
-    if (root / reviewer_verdict).is_file():
-        files["reviewer_verdict"] = reviewer_verdict
     frames, impacts = _shot_data(root / files["shots"])
     package = read_json(root / "package.json")
     provenance = read_json(root / files["provenance"])
@@ -308,27 +305,39 @@ def validate_reviewer_verdict(
         if data.get("video_sha256") != actual_video_hash:
             raise ValueError("Reviewer verdict video_sha256 does not match the rendered video")
     evidence = data.get("evidence_reviewed")
-    if not isinstance(evidence, (dict, list)) or not evidence:
-        raise ValueError("Reviewer verdict requires non-empty evidence_reviewed")
-    if isinstance(evidence, dict):
-        tags = {str(k).casefold() for k, v in evidence.items() if v}
-        paths = [str(v) for v in evidence.values() if isinstance(v, str)]
-    else:
-        tags = {
-            (str(item.get("kind") or item.get("tag") or "").casefold() if isinstance(item, dict) else item.strip().casefold())
-            for item in evidence
-            if (isinstance(item, dict) and (item.get("kind") or item.get("tag"))) or (isinstance(item, str) and item.strip())
-        }
-        paths = [str(item.get("path")) for item in evidence if isinstance(item, dict) and isinstance(item.get("path"), str)]
-    has_cast = any("cast_sheet" in t or "cast" == t for t in tags)
+    if not isinstance(evidence, list) or not evidence:
+        raise ValueError("Reviewer verdict requires a non-empty list of typed, hashed evidence_reviewed artifact objects")
+    tags: set[str] = set()
+    actual_video_hash = content_hash(video) if (video is not None and video.is_file()) else None
+    for idx, item in enumerate(evidence):
+        if not isinstance(item, dict):
+            raise ValueError(f"evidence_reviewed[{idx}] must be an object with {{kind, path, sha256}} (bare labels rejected)")
+        kind = str(item.get("kind") or "").strip().casefold()
+        rel_path = str(item.get("path") or "").strip()
+        sha = str(item.get("sha256") or "").strip().lower()
+        if not kind or not rel_path:
+            raise ValueError(f"evidence_reviewed[{idx}] requires non-empty kind and path")
+        if not re.fullmatch(r"[0-9a-f]{64}", sha):
+            raise ValueError(f"evidence_reviewed[{idx}] ({kind}) requires a valid 64-hex sha256")
+        if root is not None:
+            resolved = bundle_path(root, rel_path)
+            if not resolved.is_file():
+                raise ValueError(f"Reviewer verdict cites missing evidence file: {rel_path}")
+            if content_hash(resolved) != sha:
+                raise ValueError(f"Reviewer verdict sha256 mismatch for {rel_path}")
+        if kind == "opening_clip" or "source_video_sha256" in item:
+            if actual_video_hash is not None:
+                bound_vid = str(item.get("source_video_sha256") or "").strip().lower()
+                if not bound_vid or bound_vid != actual_video_hash:
+                    raise ValueError(
+                        f"evidence_reviewed[{idx}] ({kind}) source_video_sha256 must match the exact encoded video"
+                    )
+        tags.add(kind)
+    has_cast = any("cast_sheet" in t or t == "cast" for t in tags)
     has_opening = any("opening" in t for t in tags)
     has_crops = any("crop" in t for t in tags)
     if not (has_cast and has_opening and has_crops):
-        raise ValueError("Reviewer verdict must confirm reviewing cast_sheet, opening_strip/playback, and crops")
-    if root is not None:
-        for rel in paths:
-            if not bundle_path(root, rel).is_file():
-                raise ValueError(f"Reviewer verdict cites missing evidence file: {rel}")
+        raise ValueError("Reviewer verdict must confirm hashed artifacts for cast_sheet, opening (opening_clip/opening_strip), and crops")
     issues = data.get("issues", [])
     if not isinstance(issues, list):
         raise ValueError("Reviewer verdict issues field must be a list")

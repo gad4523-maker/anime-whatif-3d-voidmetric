@@ -1,0 +1,36 @@
+name: Voidmetric Pipeline Contracts
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install system media & test deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade pip pillow numpy
+
+      - name: Check toolchain & helper parity syntax
+        run: |
+          python scripts/whatif_cli.py doctor
+          node --check scripts/render_parity.cjs
+          node --check scripts/render_episode.cjs
+
+      - name: Run pipeline contract suite
+        run: python -m unittest -v scripts/test_pipeline_contracts.py

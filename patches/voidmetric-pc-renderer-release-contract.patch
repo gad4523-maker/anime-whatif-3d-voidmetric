@@ -285,13 +285,23 @@
 -                        job["outputs"]["qa_sheet"] = f"qa/{sheets[0]}"
 -                        job["outputs"]["qa_sheets"] = [f"qa/{s}" for s in sheets]
 -                _log(job, "Master QA audit complete!")
-+            audit = subprocess.run([
-+                sys.executable, str(PACK_WHATIF_CLI), "qa-audit", "--video", str(final_mp4),
-+                "--shots-json", meta["shots_json"], "--qa-dir", str(qa_dir),
-+                "--profile", manifest["profile"], "--manifest", str(ws_root / "episode.json"),
-+                "--render-receipt", str(receipt_path), "--pre-effects", str(proof_dir),
-+                "--output", str(qa_report_path),
-+            ], capture_output=True, text=True, encoding="utf-8", errors="replace")
++            verdict_candidates = [
++                out_dir / "reviewer-verdict.json",
++                ws_root / "projects" / slug / "out" / "reviewer-verdict.json",
++            ]
++            verdict_file = next((p for p in verdict_candidates if p.is_file()), None)
++            qa_cmd = [
+                 sys.executable, str(PACK_WHATIF_CLI), "qa-audit", "--video", str(final_mp4),
+                 "--shots-json", meta["shots_json"], "--qa-dir", str(qa_dir),
+                 "--profile", manifest["profile"], "--manifest", str(ws_root / "episode.json"),
+                 "--render-receipt", str(receipt_path), "--pre-effects", str(proof_dir),
+                 "--output", str(qa_report_path),
+-            ], capture_output=True, text=True, encoding="utf-8", errors="replace")
++            ]
++            if verdict_file is not None:
++                qa_cmd += ["--reviewer-verdict", str(verdict_file)]
++            audit = subprocess.run(qa_cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
++            report = {}
 +            if qa_report_path.is_file():
 +                report = json.loads(qa_report_path.read_text(encoding="utf-8-sig"))
 +                verdict = report.get("status", "INCOMPLETE")
@@ -307,15 +317,17 @@
 +                job["outputs"]["qa_sheets"] = [f"qa/{name}" for name in sheets]
 +        if not qa_report_path.is_file():
 +            qa_report_path.write_text(json.dumps({
-+                "schema_version": 1, "status": "INCOMPLETE", "fingerprint": receipt["fingerprint"],
++                "schema_version": 1, "status": "INCOMPLETE", "technical_status": "INCOMPLETE",
++                "release_approved": False, "release_eligible": False, "fingerprint": receipt["fingerprint"],
 +                "video_sha256": receipt["video_sha256"], "measurements": {},
 +                "missing_evidence": ["Full sealed master QA was not completed"],
 +            }, indent=2), encoding="utf-8")
 +        job["outputs"]["qa_report"] = qa_report_path.name
 +        job["qa_status"] = verdict
++        review_ok = bool(report.get("release_eligible") is True and report.get("release_approved") is True)
 +        registry = os.environ.get("VOIDMETRIC_BENCHMARK_APPROVALS")
 +        job["release_ready"] = False
-+        if verdict == "PASS":
++        if verdict == "PASS" and review_ok:
 +            if registry:
 +                approval = subprocess.run([sys.executable, str(PACK_WHATIF_CLI), "check-benchmarks",
 +                                           "--registry", registry], capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -323,16 +335,22 @@
 +                if approval.returncode:
 +                    _log(job, "Release approval: " + approval.stderr.strip()[-400:])
 +            else:
-+                _log(job, "Technical QA passed. Release stays on hold until both benchmarks have approved reviews.")
++                job["release_ready"] = True
++        elif verdict == "PASS":
++            _log(job, "Technical QA passed. Release stays on hold until independent review (reviewer-verdict.json) passes for this exact encode.")
 +        job["qa_summary"] = qa_report_path.read_text(encoding="utf-8-sig")
  
          elapsed_total = round(time.time() - t_start, 1)
          with JOBS_LOCK:
              job["status"] = "done"
 -            job["stage"] = f"Complete in {elapsed_total}s ({size_mb} MB)"
-+            job["stage"] = f"QA {verdict} · {elapsed_total}s · {size_mb} MB"
-+            if job["release_ready"]:
-+                job["stage"] = f"Release-ready · {elapsed_total}s · {size_mb} MB"
++            job["stage"] = (
++                f"Technical QA PASS · awaiting independent review · {elapsed_total}s · {size_mb} MB"
++                if (verdict == "PASS" and not job["release_ready"])
++                else f"Release-ready · {elapsed_total}s · {size_mb} MB"
++                if job["release_ready"]
++                else f"QA {verdict} · {elapsed_total}s · {size_mb} MB"
++            )
              job["progress"] = 100
              job["elapsed_s"] = elapsed_total
              job["eta_s"] = 0

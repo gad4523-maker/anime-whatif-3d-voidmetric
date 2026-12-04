@@ -442,7 +442,7 @@ class PipelineContracts(unittest.TestCase):
                     "posToleranceM": 0.01, "angleToleranceDeg": 15.0, "maxTransferJumpM": 0.02,
                     "worldPos": [0.2, 1.1, 0.3], "worldAxisY": [0, 1, 0], "worldAxisZ": [0, 0, 1], "pass": True, "reasons": [],
                 }]}]
-                with patch.object(cli, "_eval_story_cam_samples", return_value={"samples": pass_samples}):
+                with patch.object(cli, "_eval_story_cam_samples", return_value={"samples": pass_samples, "grip_ledger": [{"id": "sword", "owner": "hand", "a": 0, "b": 1}]}):
                     cli.cmd_check_grips(argparse.Namespace(
                         story_ts=str(story), remotion_root=str(rem), output=str(root / "g_ok.json"),
                         require_grips=True, max_pos_error=None, max_angle_deg=None, max_transfer_jump=None, warn_only=False,
@@ -461,6 +461,7 @@ class PipelineContracts(unittest.TestCase):
                 (vid / "story.ts").write_text(
                     "export const FPS = 30;\nexport const TOTAL = 3;\n"
                     "export const SHOTS = [{ id: 1, name: 's1', a: 0, b: 3 }];\n"
+                    "export const GRIP_LEDGER = [{ id: 'blade', owner: 'hand', a: 0, b: 3 }];\n"
                     "export const camAt = () => ({ pos: [0, 1.2, 3], look: [0, 1.0, 0], fov: 40, roll: 0 });\n"
                     "export const layersAt = () => [{ id: 1, alpha: 1 }];\n",
                     encoding="utf-8",
@@ -530,10 +531,11 @@ class PipelineContracts(unittest.TestCase):
                     "worldPos": [0.503, 1.2, 0.1], "worldAxisY": [0.0, 1.0, 0.0], "worldAxisZ": [0.0, 0.0, 1.0], "pass": True, "reasons": [],
                 }]},
             ]
-            with patch.object(cli, "_eval_story_cam_samples", return_value={"samples": good_samples}):
+            orb_ledger = [{"id": "orb", "owner": "hand", "a": 0, "b": 1}, {"id": "orb", "owner": "world", "a": 1, "b": 2}]
+            with patch.object(cli, "_eval_story_cam_samples", return_value={"samples": good_samples, "grip_ledger": orb_ledger}):
                 cli.cmd_check_grips(argparse.Namespace(
                     story_ts=str(story), remotion_root=str(root), output=str(root / "t_ok.json"),
-                    require_grips=True, max_pos_error=None, max_angle_deg=None, max_transfer_jump=None, warn_only=False,
+                    ledger="", require_grips=True, max_pos_error=None, max_angle_deg=None, max_transfer_jump=None, warn_only=False,
                 ))
             ok_rep = cli.release.read_json(root / "t_ok.json")
             self.assertEqual(ok_rep["overall_status"], "PASS")
@@ -542,7 +544,7 @@ class PipelineContracts(unittest.TestCase):
 
             bad_samples = json.loads(json.dumps(good_samples))
             bad_samples[1]["grips"][0]["worldPos"] = [0.65, 1.2, 0.1]  # 15 cm teleport at hand->world handoff
-            with patch.object(cli, "_eval_story_cam_samples", return_value={"samples": bad_samples}), \
+            with patch.object(cli, "_eval_story_cam_samples", return_value={"samples": bad_samples, "grip_ledger": orb_ledger}), \
                  self.assertRaises(SystemExit):
                 cli.cmd_check_grips(argparse.Namespace(
                     story_ts=str(story), remotion_root=str(root), output=str(root / "t_bad.json"),
@@ -569,7 +571,8 @@ class PipelineContracts(unittest.TestCase):
                  "signedAxisDeg": 0, "signedRollDeg": 0, "penetrationCount": 0, "worldPos": [0, 0, 0],
                  "worldAxisY": [0, 1, 0], "worldAxisZ": [0, 0, 1], "pass": True},
             ]}]
-            with patch.object(cli, "_eval_story_cam_samples", return_value={"samples": bad_samples}), \
+            k_ledger = [{"id": "k", "owner": "hand", "a": 0, "b": 1}]
+            with patch.object(cli, "_eval_story_cam_samples", return_value={"samples": bad_samples, "grip_ledger": k_ledger}), \
                  self.assertRaises(SystemExit):
                 cli.cmd_check_grips(argparse.Namespace(
                     story_ts=str(story), remotion_root=str(root), output=str(root / "g_bad.json"),
@@ -587,7 +590,7 @@ class PipelineContracts(unittest.TestCase):
                 "signedAxisDeg": 0, "signedRollDeg": 0, "penetrationCount": 0, "worldPos": [0, 0, 0],
                 "worldAxisY": [0, 1, 0], "worldAxisZ": [0, 0, 1], "pass": True, "reasons": [],
             }]}]
-            with patch.object(cli, "_eval_story_cam_samples", return_value={"samples": rel_samples}), \
+            with patch.object(cli, "_eval_story_cam_samples", return_value={"samples": rel_samples, "grip_ledger": [{"id": "k", "owner": "released", "a": 0, "b": 1}]}), \
                  self.assertRaises(SystemExit):
                 cli.cmd_check_grips(argparse.Namespace(
                     story_ts=str(story), remotion_root=str(root), output=str(root / "g_rel.json"),
@@ -642,6 +645,7 @@ class PipelineContracts(unittest.TestCase):
                 (vid / "story.ts").write_text(
                     "export const FPS = 30;\nexport const TOTAL = 1;\n"
                     "export const SHOTS = [{ id: 1, name: 's1', a: 0, b: 1 }];\n"
+                    "export const GRIP_LEDGER = [{ id: 'mirrorBlade', owner: 'hand', a: 0, b: 1 }];\n"
                     "export const camAt = () => ({ pos: [0, 1.2, 3], look: [0, 1.0, 0], fov: 40, roll: 0 });\n"
                     "export const layersAt = () => [{ id: 1, alpha: 1 }];\n",
                     encoding="utf-8",
@@ -758,42 +762,60 @@ class PipelineContracts(unittest.TestCase):
             vhash = cli.release.content_hash(video)
             verdict = root / "verdict.json"
 
-            # Self-approval MUST fail
+            cast_f = root / "cast.jpg"; cast_f.write_bytes(b"cast")
+            open_f = root / "open.mp4"; open_f.write_bytes(b"open")
+            crop_f = root / "crop.png"; crop_f.write_bytes(b"crop")
+            valid_evidence = [
+                {"kind": "cast_sheet", "path": "cast.jpg", "sha256": cli.release.content_hash(cast_f)},
+                {"kind": "opening_clip", "path": "open.mp4", "sha256": cli.release.content_hash(open_f), "source_video_sha256": vhash},
+                {"kind": "crops", "path": "crop.png", "sha256": cli.release.content_hash(crop_f)},
+            ]
+
+            # Bare string labels without hashed files MUST fail
             cli.write_json(verdict, {
-                "schema_version": 1, "slug": "demo", "builder": "agent_a", "reviewer": "Agent_A",
+                "schema_version": 1, "slug": "demo", "builder": "agent_a", "reviewer": "reviewer_b",
                 "status": "APPROVED", "manifest_fingerprint": "abc123", "video_sha256": vhash,
                 "evidence_reviewed": ["cast_sheet", "opening_strip", "crops"], "issues": [],
             })
             with self.assertRaises(ValueError):
-                cli.release.validate_reviewer_verdict(verdict, manifest=manifest, video=video)
+                cli.release.validate_reviewer_verdict(verdict, manifest=manifest, video=video, root=root)
+
+            # Self-approval MUST fail
+            cli.write_json(verdict, {
+                "schema_version": 1, "slug": "demo", "builder": "agent_a", "reviewer": "Agent_A",
+                "status": "APPROVED", "manifest_fingerprint": "abc123", "video_sha256": vhash,
+                "evidence_reviewed": valid_evidence, "issues": [],
+            })
+            with self.assertRaises(ValueError):
+                cli.release.validate_reviewer_verdict(verdict, manifest=manifest, video=video, root=root)
 
             # Unresolved reviewer issue MUST fail cmd_check_reviewer
             cli.write_json(verdict, {
                 "schema_version": 1, "slug": "demo", "builder": "agent_a", "reviewer": "reviewer_b",
                 "status": "APPROVED", "manifest_fingerprint": "abc123", "video_sha256": vhash,
-                "evidence_reviewed": ["cast_sheet", "opening_strip", "crops"],
+                "evidence_reviewed": valid_evidence,
                 "issues": [{"shot": "s1", "frame": 12, "expected": "grip", "observed": "slip", "severity": "major", "fix": "socket", "resolved": False}],
             })
             with self.assertRaises(SystemExit):
                 cli.cmd_check_reviewer(argparse.Namespace(
-                    verdict=str(verdict), manifest="", video=str(video), remotion_root="", output=str(root / "rv_bad.json"),
+                    verdict=str(verdict), manifest="", video=str(video), remotion_root=str(root), output=str(root / "rv_bad.json"),
                 ))
             self.assertEqual(cli.release.read_json(root / "rv_bad.json")["overall_status"], "FAIL")
 
-            # Independent reviewer passes cmd_check_reviewer
+            # Independent reviewer passes cmd_check_reviewer with typed hashed artifacts
             cli.write_json(verdict, {
                 "schema_version": 1, "slug": "demo", "builder": "agent_a", "reviewer": "reviewer_b",
                 "status": "APPROVED", "manifest_fingerprint": "abc123", "video_sha256": vhash,
-                "evidence_reviewed": ["cast_sheet", "opening_strip", "crops"], "issues": [],
+                "evidence_reviewed": valid_evidence, "issues": [],
             })
-            res = cli.release.validate_reviewer_verdict(verdict, manifest=manifest, video=video)
+            res = cli.release.validate_reviewer_verdict(verdict, manifest=manifest, video=video, root=root)
             self.assertEqual(res["reviewer"], "reviewer_b")
             cli.cmd_check_reviewer(argparse.Namespace(
-                verdict=str(verdict), manifest="", video=str(video), remotion_root="", output=str(root / "rv_ok.json"),
+                verdict=str(verdict), manifest="", video=str(video), remotion_root=str(root), output=str(root / "rv_ok.json"),
             ))
             self.assertEqual(cli.release.read_json(root / "rv_ok.json")["overall_status"], "PASS")
 
-            # build_manifest must record seal_scope="input_sealed" and populate actual episode engine_hashes
+            # build_manifest must record seal_scope="input_sealed", populate engine_hashes, AND stay immutable when reviewer-verdict.json is written later
             ws = root / "ws"
             src = ws / "src" / "videos" / "demo"
             proj = ws / "projects" / "demo"
@@ -815,9 +837,13 @@ class PipelineContracts(unittest.TestCase):
             (proj / "out" / "hook-review.json").write_text(json.dumps({}), encoding="utf-8")
             (proj / "out" / "shots.json").write_text(json.dumps({"shots": [{"id": 1, "a": 0, "b": 60}]}), encoding="utf-8")
             (proj / "provenance.json").write_text(json.dumps({"models": [], "assets": []}), encoding="utf-8")
-            built = cli.release.build_manifest(ws, "demo", "local-2k")
-            self.assertEqual(built["seal_scope"], "input_sealed")
-            self.assertIn("src/videos/demo/rig3d_core.ts", built["engine_hashes"])
+            built_before = cli.release.build_manifest(ws, "demo", "local-2k")
+            self.assertEqual(built_before["seal_scope"], "input_sealed")
+            self.assertIn("src/videos/demo/rig3d_core.ts", built_before["engine_hashes"])
+            self.assertNotIn("reviewer_verdict", built_before["files"])
+            cli.write_json(proj / "out" / "reviewer-verdict.json", {"schema_version": 1, "manifest_fingerprint": built_before["fingerprint"]})
+            built_after = cli.release.build_manifest(ws, "demo", "local-2k")
+            self.assertEqual(built_before["fingerprint"], built_after["fingerprint"])
 
     def test_check_camera_deliberate_hold_exception(self):
         with tempfile.TemporaryDirectory() as td:
@@ -890,7 +916,8 @@ class PipelineContracts(unittest.TestCase):
                 for f in range(5)
             ]
             crops_dir = root / "crops"
-            with patch.object(cli, "_eval_story_cam_samples", return_value={"fps": 30, "samples": samples}):
+            crop_ledger = [{"id": "kikoku", "owner": "hand", "a": 0, "b": 2}, {"id": "kikoku", "owner": "world", "a": 2, "b": 5}]
+            with patch.object(cli, "_eval_story_cam_samples", return_value={"fps": 30, "samples": samples, "grip_ledger": crop_ledger}):
                 cli.cmd_check_grips(argparse.Namespace(
                     story_ts=str(story), remotion_root=str(root), output=str(root / "g_crops.json"),
                     ledger="", require_grips=True, max_pos_error=None, max_angle_deg=None, max_transfer_jump=None,
@@ -906,6 +933,196 @@ class PipelineContracts(unittest.TestCase):
             with Image.open(strip_path) as im:
                 self.assertEqual(im.size, (384, 128))
             self.assertEqual(proof["strip_sha256"], cli.release.content_hash(strip_path))
+
+    def test_check_grips_requires_ledger_and_checks_detach_reattach_continuity(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            story = root / "story.ts"
+            story.touch()
+            sample = [{"f": 0, "sid": 1, "grips": [{
+                "id": "orb", "owner": "hand", "posErrorM": 0.0, "axisAngleDeg": 0.0, "rollAngleDeg": 0.0,
+                "signedAxisDeg": 0.0, "signedRollDeg": 0.0, "penetrationCount": 0,
+                "worldPos": [0.1, 1.0, 0.0], "worldAxisY": [0.0, 1.0, 0.0], "worldAxisZ": [0.0, 0.0, 1.0],
+                "pass": True, "reasons": [],
+            }]}]
+            # Without --ledger or GRIP_LEDGER, --require-grips MUST report INCOMPLETE
+            with patch.object(cli, "_eval_story_cam_samples", return_value={"samples": sample}), \
+                 self.assertRaises(SystemExit):
+                cli.cmd_check_grips(argparse.Namespace(
+                    story_ts=str(story), remotion_root=str(root), output=str(root / "g_noledger.json"),
+                    ledger="", require_grips=True, max_pos_error=None, max_angle_deg=None, max_transfer_jump=None, warn_only=False,
+                ))
+            self.assertEqual(cli.release.read_json(root / "g_noledger.json")["overall_status"], "INCOMPLETE")
+
+            # Detach/reattach teleport (released -> hand) MUST fail
+            detach_samples = [
+                {"f": 0, "sid": 1, "grips": [{
+                    "id": "orb", "owner": "hand", "posErrorM": 0.0, "axisAngleDeg": 0.0, "rollAngleDeg": 0.0,
+                    "signedAxisDeg": 0.0, "signedRollDeg": 0.0, "penetrationCount": 0,
+                    "worldPos": [0.1, 1.0, 0.0], "worldAxisY": [0.0, 1.0, 0.0], "worldAxisZ": [0.0, 0.0, 1.0],
+                    "pass": True, "reasons": [],
+                }]},
+                {"f": 1, "sid": 1, "grips": [{
+                    "id": "orb", "owner": "released", "posErrorM": 0.0, "axisAngleDeg": 0.0, "rollAngleDeg": 0.0,
+                    "signedAxisDeg": 0.0, "signedRollDeg": 0.0, "penetrationCount": 0,
+                    "worldPos": [0.105, 1.0, 0.0], "worldAxisY": [0.0, 1.0, 0.0], "worldAxisZ": [0.0, 0.0, 1.0],
+                    "pass": True, "reasons": [],
+                }]},
+                {"f": 2, "sid": 1, "grips": [{
+                    "id": "orb", "owner": "hand", "posErrorM": 0.0, "axisAngleDeg": 0.0, "rollAngleDeg": 0.0,
+                    "signedAxisDeg": 0.0, "signedRollDeg": 0.0, "penetrationCount": 0,
+                    "worldPos": [0.45, 1.0, 0.0], "worldAxisY": [0.0, 1.0, 0.0], "worldAxisZ": [0.0, 0.0, 1.0],
+                    "pass": True, "reasons": [],
+                }]},
+            ]
+            re_ledger = [
+                {"id": "orb", "owner": "hand", "a": 0, "b": 1},
+                {"id": "orb", "owner": "released", "a": 1, "b": 2},
+                {"id": "orb", "owner": "hand", "a": 2, "b": 3},
+            ]
+            with patch.object(cli, "_eval_story_cam_samples", return_value={"samples": detach_samples, "grip_ledger": re_ledger}), \
+                 self.assertRaises(SystemExit):
+                cli.cmd_check_grips(argparse.Namespace(
+                    story_ts=str(story), remotion_root=str(root), output=str(root / "g_reattach.json"),
+                    ledger="", require_grips=True, max_pos_error=None, max_angle_deg=None, max_transfer_jump=None, warn_only=False,
+                ))
+            re_rep = cli.release.read_json(root / "g_reattach.json")
+            self.assertEqual(re_rep["overall_status"], "FAIL")
+            self.assertTrue(any("transfer_discontinuity" in r for f in re_rep["failures"] for r in f["reasons"]))
+
+    def test_qa_audit_release_eligible_requires_independent_review(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            video = root / "master.mp4"; video.write_bytes(b"v")
+            shots = root / "projects" / "demo" / "out" / "shots.json"
+            shots.parent.mkdir(parents=True)
+            cli.write_json(shots, {"shots": [{"id": 1, "a": 0, "b": 180}]})
+            qa_dir = root / "qa"
+            manifest = {
+                "schema_version": 1, "seal_scope": "input_sealed", "slug": "demo", "fps": 30, "frames": 180,
+                "profile": "local-2k", "render": {"width": 1440, "height": 2560, "msaa": 4, "composition": "EpisodeShort2K"},
+                "compositions": {"master": "EpisodeShort2K"}, "files": {"shots": "projects/demo/out/shots.json", "mix": "projects/demo/audio/mix.wav", "mastering": "projects/demo/audio/mastering.json"},
+                "intentional_impacts": [], "sha256": {}, "fingerprint": "fp1",
+            }
+            (root / "projects" / "demo" / "audio").mkdir(parents=True)
+            (root / "projects" / "demo" / "audio" / "mix.wav").write_bytes(b"m")
+            cli.write_json(root / "projects" / "demo" / "audio" / "mastering.json", {"schema_version": 1})
+            cli.write_json(root / "episode.json", manifest)
+            receipt_path = root / "render-receipt.json"
+            vhash = cli.release.content_hash(video)
+            cli.write_json(receipt_path, {
+                "fingerprint": "fp1", "slug": "demo", "id": "EpisodeShort2K", "frames": 180, "fps": 30,
+                "frame_range": None, "video_sha256": vhash, "width": 1440, "height": 2560, "msaa": 4,
+                "browser_errors": [], "pre_effects": {},
+            })
+
+            def write_fake_qa(cmd, **_kw):
+                qa_dir.mkdir(parents=True, exist_ok=True)
+                cli.write_json(qa_dir / "frame-measurements.json", {
+                    "width": 1440, "height": 2560, "fps": "30/1", "frames": 180, "duration_s": 6.0,
+                    "color": {"space": "bt709", "transfer": "bt709", "primaries": "bt709"},
+                    "audio_tracks": 1, "audio_codec": "aac", "black": [], "white": [], "frozen": [], "held_pct": 0.0,
+                })
+                return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            with patch.object(cli.release, "validate_manifest", return_value=manifest), \
+                 patch.object(cli.release, "validate_mastering", return_value={"lufs": -14.5, "true_peak_dbtp": -2.0, "limiter_peak_gr_db": 1.0}), \
+                 patch.object(cli.release, "meter_audio", return_value={"lufs": -14.5, "true_peak_dbtp": -2.0}), \
+                 patch.object(cli.release, "aac_packet_hash", return_value="h1"), \
+                 patch.object(cli, "_validate_authored_impacts"), \
+                 patch.object(cli, "_run_release_checks", return_value={}), \
+                 patch.object(cli.subprocess, "run", side_effect=write_fake_qa):
+                out_unrev = root / "qa_unrev.json"
+                cli.cmd_qa_audit(argparse.Namespace(
+                    video=str(video), shots_json=str(shots), qa_dir=str(qa_dir), profile="local-2k",
+                    output=str(out_unrev), manifest=str(root / "episode.json"), render_receipt=str(receipt_path),
+                    pre_effects="", reviewer_verdict="", require_reviewer=False,
+                ))
+                unrev = cli.release.read_json(out_unrev)
+                self.assertEqual(unrev["technical_status"], "PASS")
+                self.assertFalse(unrev["release_approved"])
+                self.assertFalse(unrev["release_eligible"])
+
+                # Now add hashed evidence + reviewer-verdict.json -> release_eligible becomes True
+                cast_f = root / "cast.jpg"; cast_f.write_bytes(b"c")
+                open_f = root / "open.mp4"; open_f.write_bytes(b"o")
+                crop_f = root / "crop.png"; crop_f.write_bytes(b"r")
+                verdict_file = root / "projects" / "demo" / "out" / "reviewer-verdict.json"
+                cli.write_json(verdict_file, {
+                    "schema_version": 1, "slug": "demo", "builder": "agent_a", "reviewer": "reviewer_b",
+                    "status": "APPROVED", "manifest_fingerprint": "fp1", "video_sha256": vhash,
+                    "evidence_reviewed": [
+                        {"kind": "cast_sheet", "path": "cast.jpg", "sha256": cli.release.content_hash(cast_f)},
+                        {"kind": "opening_clip", "path": "open.mp4", "sha256": cli.release.content_hash(open_f), "source_video_sha256": vhash},
+                        {"kind": "crops", "path": "crop.png", "sha256": cli.release.content_hash(crop_f)},
+                    ],
+                    "issues": [],
+                })
+                out_rev = root / "qa_rev.json"
+                cli.cmd_qa_audit(argparse.Namespace(
+                    video=str(video), shots_json=str(shots), qa_dir=str(qa_dir), profile="local-2k",
+                    output=str(out_rev), manifest=str(root / "episode.json"), render_receipt=str(receipt_path),
+                    pre_effects="", reviewer_verdict="", require_reviewer=True,
+                ))
+                rev = cli.release.read_json(out_rev)
+                self.assertEqual(rev["technical_status"], "PASS")
+                self.assertTrue(rev["release_approved"])
+                self.assertTrue(rev["release_eligible"])
+
+    def test_package_pc_enforces_exact_allowlist_and_excludes_study_refs(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ws = root / "ws"
+            proj = ws / "projects" / "demo"
+            other_proj = ws / "projects" / "other"
+            (ws / "src" / "videos" / "demo").mkdir(parents=True)
+            (proj / "audio").mkdir(parents=True)
+            (proj / "ref_pack" / "approved_media").mkdir(parents=True)
+            (proj / "qa").mkdir(parents=True)
+            (other_proj).mkdir(parents=True)
+            (ws / "public" / "assets").mkdir(parents=True)
+            (ws / "package.json").write_text("{}", encoding="utf-8")
+            (ws / "src" / "videos" / "demo" / "story.ts").write_text("// s", encoding="utf-8")
+            (proj / "audio" / "mix.wav").write_bytes(b"mix")
+            (proj / "audio" / "stem_voice.wav").write_bytes(b"stem")
+            (proj / "ref_pack" / "approved_media" / "study.png").write_bytes(b"study")
+            study_asset = ws / "public" / "assets" / "study_ref.png"; study_asset.write_bytes(b"s")
+            rel_asset = ws / "public" / "assets" / "hero.glb"; rel_asset.write_bytes(b"g")
+            (ws / "stray_secret.txt").write_text("do_not_ship", encoding="utf-8")
+            (other_proj / "other.md").write_text("other", encoding="utf-8")
+            cli.write_json(proj / "ref_pack" / "manifest.json", {
+                "schema_version": 1, "slug": "demo",
+                "sources": [
+                    {"id": "s1", "locator": "x", "canon_tier": "primary_manga", "view_status": "observed", "permitted_use": "private_study", "local_path": "public/assets/study_ref.png"},
+                    {"id": "s2", "locator": "y", "canon_tier": "primary_manga", "view_status": "observed", "permitted_use": "release_allowed", "local_path": "public/assets/hero.glb"},
+                ],
+            })
+            zip_out = root / "draft.zip"
+            rep_out = root / "pkg_rep.json"
+            cli.cmd_package_pc(argparse.Namespace(
+                remotion_root=str(ws), slug="demo", out_zip=str(zip_out), output=str(rep_out), profile="local-2k", draft=True,
+            ))
+            rep = cli.release.read_json(rep_out)
+            self.assertTrue(rep["allowlist_verified"])
+            self.assertIn("public/assets/study_ref.png", rep["excluded_non_release_refs"])
+            import zipfile
+            with zipfile.ZipFile(zip_out, "r") as zf:
+                names = set(zf.namelist())
+            self.assertIn("ws/src/videos/demo/story.ts", names)
+            self.assertIn("ws/public/assets/hero.glb", names)
+            self.assertNotIn("ws/stray_secret.txt", names)
+            self.assertNotIn("ws/public/assets/study_ref.png", names)
+            self.assertNotIn("ws/projects/demo/ref_pack/approved_media/study.png", names)
+            self.assertNotIn("ws/projects/demo/audio/stem_voice.wav", names)
+            self.assertNotIn("ws/projects/other/other.md", names)
+
+    def test_doctor_reports_healthy_toolchain(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "doc.json"
+            cli.cmd_doctor(argparse.Namespace(output=str(out)))
+            rep = cli.release.read_json(out)
+            self.assertEqual(rep["overall_status"], "PASS")
+            self.assertEqual(rep["missing_required"], [])
 
 
 if __name__ == "__main__":

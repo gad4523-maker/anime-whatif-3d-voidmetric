@@ -46,9 +46,22 @@ CRITICAL RULES:
   "manifest_fingerprint": "<sha256-from-episode.json>",
   "video_sha256": "<sha256-of-rendered-mp4>",
   "evidence_reviewed": [
-    "cast_sheet",
-    "opening_strip",
-    "crops"
+    {
+      "kind": "cast_sheet",
+      "path": "projects/<slug>/out/preview_cast_sheet.jpg",
+      "sha256": "<64-hex>"
+    },
+    {
+      "kind": "opening_clip",
+      "path": "projects/<slug>/out/opening_f0_f84.mp4",
+      "sha256": "<64-hex>",
+      "source_video_sha256": "<sha256-of-rendered-mp4>"
+    },
+    {
+      "kind": "crops",
+      "path": "projects/<slug>/out/grip_crops/kikoku_f000042_strip.png",
+      "sha256": "<64-hex>"
+    }
   ],
   "issues": [
     {
