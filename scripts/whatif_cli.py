@@ -1445,7 +1445,7 @@ def _run_release_checks(root: Path, manifest: dict, video: Path | None, qa_dir: 
         "beats": beats_cmd,
         "camera": ["check-camera", *story],
         "determinism": ["check-determinism", *story],
-        "grips": ["check-grips", *story],
+        "grips": ["check-grips", *story, "--require-grips"],
     }
     if "ref_pack" in inputs:
         checks["ref_pack"] = ["check-ref-pack", "--manifest", inputs["ref_pack"], "--remotion-root", str(root), "--strict-release"]
@@ -2945,6 +2945,7 @@ process.stdout.write(JSON.stringify({
   })),
   hasTargets: scene || exp.FRAMING_TARGETS != null, hasOccluders: scene || exp.OCCLUDERS != null, samples,
   grip_ledger: scene ? (exp.GRIP_LEDGER ?? exp.gripLedger ?? null) : undefined,
+  deliberate_holds: !determinism ? (exp.DELIBERATE_HOLDS ?? exp.deliberateHolds ?? null) : undefined,
   caption_layout: exp.CAPTION_LAYOUT, caption_chunks: exp.SUBTITLE_CHUNKS,
 }));
 }
@@ -2985,6 +2986,172 @@ def _finite_vec3(value: Any, label: str) -> list[float]:
     if not isinstance(value, (list, tuple)) or len(value) != 3:
         raise ValueError(f"Expected length-3 vector for {label}")
     return [_finite_number(value[i], f"{label}[{i}]") for i in range(3)]
+
+
+def _project_world_to_pixel(cam: dict[str, Any], world_pos: list[float], width: int, height: int) -> tuple[int, int]:
+    """Project a 3D world coordinate through camera pos/look/fov/roll into clamped image pixel coordinates."""
+    pos = [float(v) for v in cam.get("pos", [0.0, 1.2, 3.0])]
+    look = [float(v) for v in cam.get("look", [0.0, 1.0, 0.0])]
+    fov_deg = float(cam.get("fov", 40.0))
+    roll_deg = float(cam.get("roll", 0.0))
+    fwd = _vec_norm(_vec_sub(look, pos))
+    up_ref = [0.0, 0.0, 1.0] if abs(fwd[1]) > 0.98 else [0.0, 1.0, 0.0]
+    right0 = _vec_norm(_vec_cross(fwd, up_ref))
+    up0 = _vec_norm(_vec_cross(right0, fwd))
+    rad = math.radians(roll_deg)
+    ca, sa = math.cos(rad), math.sin(rad)
+    right = [right0[i] * ca + up0[i] * sa for i in range(3)]
+    up = [up0[i] * ca - right0[i] * sa for i in range(3)]
+    rel = _vec_sub([float(v) for v in world_pos], pos)
+    dz = max(0.05, _vec_dot(rel, fwd))
+    dx = _vec_dot(rel, right)
+    dy = _vec_dot(rel, up)
+    tan_y = max(1e-5, math.tan(math.radians(fov_deg * 0.5)))
+    tan_x = tan_y * (width / max(1, height))
+    ndc_x = dx / (dz * tan_x)
+    ndc_y = dy / (dz * tan_y)
+    px = max(0, min(width - 1, int(round((ndc_x * 0.5 + 0.5) * width))))
+    py = max(0, min(height - 1, int(round((0.5 - ndc_y * 0.5) * height))))
+    return px, py
+
+
+def _export_grip_crop_proofs(
+    remotion_root: Path,
+    samples: list[dict[str, Any]],
+    transfer_proofs: list[dict[str, Any]],
+    failures: list[dict[str, Any]],
+    out_dir: Path,
+    video: str = "",
+    composition: str = "",
+    gl: str = "angle",
+    fps: int = 30,
+    crop_size: int = 512,
+) -> list[dict[str, Any]]:
+    """Export native crops + side-by-side [f-1 | f | f+1] strips centered on transfer/failing grip sockets."""
+    from PIL import Image
+
+    if not video and not composition:
+        fail("--export-crops-dir requires --video or --composition")
+    vid_path = Path(video).resolve() if video else None
+    if vid_path is not None and not vid_path.is_file():
+        fail(f"Video not found for --export-crops-dir: {vid_path}")
+    npx_bin = None
+    if vid_path is None:
+        npx_bin = shutil.which("npx") or shutil.which("npx.cmd")
+        if not npx_bin:
+            fail("npx not found on PATH for --export-crops-dir with --composition")
+
+    by_frame: dict[int, dict[str, Any]] = {}
+    for s in samples:
+        by_frame.setdefault(int(s.get("f", 0)), s)
+    max_frame = max(by_frame) if by_frame else 0
+
+    events: list[tuple[str, int]] = []
+    seen_ev: set[tuple[str, int]] = set()
+    for tp in transfer_proofs:
+        key = (str(tp["grip_id"]), int(tp["frame"]))
+        if key not in seen_ev:
+            seen_ev.add(key)
+            events.append(key)
+    for fail_row in failures:
+        if fail_row.get("frame") is None:
+            continue
+        key = (str(fail_row.get("grip_id") or "grip"), int(fail_row["frame"]))
+        if key not in seen_ev:
+            seen_ev.add(key)
+            events.append(key)
+        if len(events) >= 12:
+            break
+    if not events:
+        for s in samples:
+            for g in s.get("grips") or []:
+                if isinstance(g, dict) and g.get("owner") in {"hand", "world"} and g.get("id"):
+                    events.append((str(g["id"]), int(s.get("f", 0))))
+                    break
+            if events:
+                break
+    if not events:
+        return []
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    proofs: list[dict[str, Any]] = []
+    frame_cache: dict[int, Path] = {}
+
+    with tempfile.TemporaryDirectory(prefix="voidmetric_grip_frames_") as tmp:
+        tmp_dir = Path(tmp)
+
+        def render_full_frame(idx: int) -> Path:
+            if idx in frame_cache:
+                return frame_cache[idx]
+            full_png = tmp_dir / f"full_{idx:06d}.png"
+            if vid_path is not None:
+                proc = subprocess.run([
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-ss", f"{idx / max(1, fps):.6f}", "-i", str(vid_path), "-frames:v", "1", str(full_png),
+                ], capture_output=True, text=True)
+                if proc.returncode != 0 or not full_png.is_file():
+                    fail(f"FFmpeg frame extraction failed at frame {idx}: {proc.stderr[-300:]}")
+            else:
+                proc = subprocess.run([
+                    str(npx_bin), "remotion", "still", composition, str(full_png),
+                    "--frame", str(idx), "--image-format", "png", "--gl", gl, "--concurrency", "1",
+                ], cwd=str(remotion_root), capture_output=True, text=True)
+                if proc.returncode != 0 or not full_png.is_file():
+                    fail(f"Remotion frame still failed at frame {idx}: {(proc.stderr or proc.stdout)[-300:]}")
+            frame_cache[idx] = full_png
+            return full_png
+
+        for gid, center_f in events[:12]:
+            safe_gid = re.sub(r"[^a-zA-Z0-9_-]+", "_", gid).strip("_") or "grip"
+            triplet = [max(0, center_f - 1), center_f, min(max_frame, center_f + 1)]
+            panel_imgs: list[Image.Image] = []
+            frame_entries: list[dict[str, Any]] = []
+            for idx in triplet:
+                full_png = render_full_frame(idx)
+                with Image.open(full_png) as img:
+                    rgb = img.convert("RGB")
+                    w_px, h_px = rgb.size
+                    samp = by_frame.get(idx) or by_frame.get(center_f) or {}
+                    g_match = next((g for g in samp.get("grips") or [] if isinstance(g, dict) and g.get("id") == gid), None)
+                    wpos = g_match.get("worldPos") if isinstance(g_match, dict) else None
+                    if isinstance(wpos, list) and len(wpos) == 3:
+                        cx, cy = _project_world_to_pixel(samp, wpos, w_px, h_px)
+                    else:
+                        cx, cy = w_px // 2, h_px // 2
+                    cw = min(crop_size, w_px)
+                    ch = min(crop_size, h_px)
+                    x0 = max(0, min(w_px - cw, cx - cw // 2))
+                    y0 = max(0, min(h_px - ch, cy - ch // 2))
+                    crop = rgb.crop((x0, y0, x0 + cw, y0 + ch))
+                crop_path = out_dir / f"{safe_gid}_f{idx:06d}.png"
+                crop.save(crop_path)
+                panel_imgs.append(crop)
+                frame_entries.append({
+                    "frame": idx,
+                    "center_px": [cx, cy],
+                    "crop_box": [x0, y0, x0 + cw, y0 + ch],
+                    "crop_path": str(crop_path),
+                    "crop_sha256": release.content_hash(crop_path),
+                })
+
+            strip_w = sum(im.width for im in panel_imgs)
+            strip_h = max(im.height for im in panel_imgs)
+            strip = Image.new("RGB", (strip_w, strip_h))
+            ox = 0
+            for im in panel_imgs:
+                strip.paste(im, (ox, 0))
+                ox += im.width
+            strip_path = out_dir / f"{safe_gid}_f{center_f:06d}_strip.png"
+            strip.save(strip_path)
+            proofs.append({
+                "grip_id": gid,
+                "frame": center_f,
+                "triplet": triplet,
+                "strip_path": str(strip_path),
+                "strip_sha256": release.content_hash(strip_path),
+                "frames": frame_entries,
+            })
+    return proofs
 
 
 def cmd_check_grips(args: argparse.Namespace) -> None:
@@ -3203,6 +3370,19 @@ def cmd_check_grips(args: argparse.Namespace) -> None:
         "failed_count": len(failures),
         "failures": failures,
     }
+    if getattr(args, "export_crops_dir", ""):
+        report["crop_proofs"] = _export_grip_crop_proofs(
+            remotion_root=Path(args.remotion_root).resolve(),
+            samples=samples,
+            transfer_proofs=transfer_proofs,
+            failures=failures,
+            out_dir=Path(args.export_crops_dir).resolve(),
+            video=getattr(args, "video", ""),
+            composition=getattr(args, "composition", ""),
+            gl=getattr(args, "gl", "angle"),
+            fps=int(scene_data.get("fps") or 30),
+            crop_size=int(getattr(args, "crop_size", 512)),
+        )
     write_json(Path(args.output), report)
     print(f"Grip check {status} (samples={grips_checked}, active={active_count}, transfers={transfer_checks}, failures={len(failures)}). Report: {args.output}")
     if status == "INCOMPLETE" or (status == "FAIL" and not args.warn_only):
@@ -3514,6 +3694,9 @@ def cmd_check_camera(args: argparse.Namespace) -> None:
 
     shot_reports: list[dict[str, Any]] = []
     tripod_shots: list[str] = []
+    raw_holds: Any = None
+    if getattr(args, "deliberate_holds", ""):
+        raw_holds = release.read_json(Path(args.deliberate_holds).resolve())
 
     if args.story_ts:
         story_path = Path(args.story_ts).resolve()
@@ -3521,41 +3704,12 @@ def cmd_check_camera(args: argparse.Namespace) -> None:
         if not story_path.exists():
             fail(f"story.ts not found: {story_path}")
         data = _eval_story_cam_samples(story_path, remotion_root)
+        if raw_holds is None and data.get("deliberate_holds"):
+            raw_holds = data["deliberate_holds"]
         fps = float(data["fps"])
         samples = data["samples"]
         dur_s = len(samples) / max(1.0, fps)
         step_fps = fps
-
-        speeds: list[float] = []
-        per_shot: dict[int | str, list[float]] = {}
-        for i in range(len(samples) - 1):
-            c0, c1 = samples[i], samples[i + 1]
-            if c0["sid"] != c1["sid"]:
-                speeds.append(-1.0)  # shot boundary cut
-                continue
-            sp = _cam_proj_px_speed(c0, c1)
-            if sp > 120.0:
-                speeds.append(-1.0)  # intra-shot hard cut (`cut: true`)
-                continue
-            speeds.append(sp)
-            per_shot.setdefault(c0["sid"], []).append(sp)
-
-        for sh in data.get("shots", []):
-            sid = sh["id"]
-            s_sp = sorted(per_shot.get(sid, []))
-            s_dur = round((int(sh["b"]) - int(sh["a"])) / fps, 2)
-            s_med = round(s_sp[len(s_sp) // 2], 2) if s_sp else 0.0
-            s_p90 = round(s_sp[int(len(s_sp) * 0.9)], 2) if s_sp else 0.0
-            s_hold = round((sum(1 for v in s_sp if v < 0.5) / max(1, len(s_sp))) * 100.0, 1)
-            is_tripod = s_dur >= 2.5 and s_med < 0.65 and s_p90 < 3.0
-            if is_tripod:
-                tripod_shots.append(f"shot {sid} ({sh['name']}, {s_dur}s, med={s_med} px/f)")
-            shot_reports.append({
-                "id": sid, "name": sh["name"], "dur_s": s_dur,
-                "median_px_f": s_med, "p90_px_f": s_p90, "hold_pct": s_hold,
-                "status": "TRIPOD_FAIL" if is_tripod else "PASS",
-            })
-        mode = "story_ts"
     else:
         vid_path = Path(args.video).resolve()
         if not vid_path.exists():
@@ -3563,15 +3717,83 @@ def cmd_check_camera(args: argparse.Namespace) -> None:
         speeds, dur_s = _video_phase_speeds(vid_path)
         step_fps = 15.0
         mode = "video_fft"
+        samples = []
+        data = {}
 
-    valid = sorted([s for s in speeds if s >= 0.0])
-    if not valid:
+    validated_holds: list[dict[str, Any]] = []
+    exempt_frames: set[int] = set()
+    if raw_holds is not None:
+        hold_rows = raw_holds.get("holds", []) if isinstance(raw_holds, dict) else raw_holds
+        if not isinstance(hold_rows, list):
+            fail("deliberate_holds must be a list of reviewed {a, b, reason, reviewer} objects")
+        for idx, h in enumerate(hold_rows):
+            if not isinstance(h, dict):
+                fail(f"Deliberate hold #{idx + 1} must be an object")
+            ha, hb = h.get("a"), h.get("b")
+            reason = str(h.get("reason") or "").strip()
+            reviewer = str(h.get("reviewer") or "").strip()
+            if type(ha) is not int or type(hb) is not int or not 0 <= ha < hb:
+                fail(f"Deliberate hold #{idx + 1} has invalid integer range a..b: {h}")
+            if not reason or not reviewer:
+                fail(f"Deliberate hold #{idx + 1} [{ha}..{hb}) requires non-empty 'reason' and 'reviewer' sign-off")
+            validated_holds.append({"a": ha, "b": hb, "reason": reason, "reviewer": reviewer})
+            exempt_frames.update(range(ha, hb))
+
+    if args.story_ts:
+        speeds = []
+        speed_frames: list[int] = []
+        per_shot: dict[int | str, list[float]] = {}
+        for i in range(len(samples) - 1):
+            c0, c1 = samples[i], samples[i + 1]
+            if c0["sid"] != c1["sid"]:
+                speeds.append(-1.0)  # shot boundary cut
+                speed_frames.append(int(c0.get("f", i)))
+                continue
+            sp = _cam_proj_px_speed(c0, c1)
+            if sp > 120.0:
+                speeds.append(-1.0)  # intra-shot hard cut (`cut: true`)
+                speed_frames.append(int(c0.get("f", i)))
+                continue
+            f_idx = int(c0.get("f", i))
+            speeds.append(sp)
+            speed_frames.append(f_idx)
+            per_shot.setdefault(c0["sid"], []).append(sp)
+
+        for sh in data.get("shots", []):
+            sid = sh["id"]
+            sa, sb = int(sh["a"]), int(sh["b"])
+            s_sp = sorted(per_shot.get(sid, []))
+            s_dur = round((sb - sa) / fps, 2)
+            s_med = round(s_sp[len(s_sp) // 2], 2) if s_sp else 0.0
+            s_p90 = round(s_sp[int(len(s_sp) * 0.9)], 2) if s_sp else 0.0
+            s_hold = round((sum(1 for v in s_sp if v < 0.5) / max(1, len(s_sp))) * 100.0, 1)
+            covered_by_hold = sb > sa and all(f in exempt_frames for f in range(sa, sb))
+            is_tripod = (not covered_by_hold) and s_dur >= 2.5 and s_med < 0.65 and s_p90 < 3.0
+            if is_tripod:
+                tripod_shots.append(f"shot {sid} ({sh['name']}, {s_dur}s, med={s_med} px/f)")
+            shot_reports.append({
+                "id": sid, "name": sh["name"], "dur_s": s_dur,
+                "median_px_f": s_med, "p90_px_f": s_p90, "hold_pct": s_hold,
+                "status": "DELIBERATE_HOLD" if covered_by_hold else ("TRIPOD_FAIL" if is_tripod else "PASS"),
+            })
+        mode = "story_ts"
+    else:
+        speed_frames = [int(round(i * 30.0 / step_fps)) for i in range(len(speeds))]
+
+    valid_raw = sorted([s for s in speeds if s >= 0.0])
+    if not valid_raw:
         fail("No valid camera motion samples measured.")
+    raw_med = valid_raw[len(valid_raw) // 2]
+    raw_hold_pct = (sum(1 for s in valid_raw if s < 0.5) / len(valid_raw)) * 100.0
+
+    valid_eff = sorted([s for idx, s in enumerate(speeds) if s >= 0.0 and speed_frames[idx] not in exempt_frames])
+    deliberate_hold_samples = len(valid_raw) - len(valid_eff)
+    valid = valid_eff or valid_raw
 
     med = valid[len(valid) // 2]
     p75 = valid[int(len(valid) * 0.75)]
     p90 = valid[int(len(valid) * 0.90)]
-    hold_pct = (sum(1 for s in valid if s < 0.5) / len(valid)) * 100.0
+    hold_pct = (sum(1 for s in valid if s < 0.5) / len(valid)) * 100.0 if valid_eff else 0.0
     move_pct = (sum(1 for s in valid if s >= 2.0) / len(valid)) * 100.0
 
     # Count distinct deliberate moves (>= 4.5 px/f lasting >= 4 frames @ 30fps)
@@ -3587,7 +3809,8 @@ def cmd_check_camera(args: argparse.Namespace) -> None:
             cur = 0
     if cur >= min_run:
         bursts += 1
-    bursts_per_10s = bursts / max(0.1, dur_s / 10.0)
+    non_hold_dur_s = max(0.5, dur_s * (len(valid_eff) / max(1, len(valid_raw)))) if validated_holds else dur_s
+    bursts_per_10s = bursts / max(0.1, non_hold_dur_s / 10.0)
 
     failures: list[str] = []
     variety = _camera_staging_variety(samples, data.get("shots", [])) if mode == "story_ts" else None
@@ -3608,11 +3831,15 @@ def cmd_check_camera(args: argparse.Namespace) -> None:
     report = {
         "mode": mode,
         "duration_s": round(dur_s, 2),
+        "raw_median_px_f": round(raw_med, 2),
+        "raw_hold_pct": round(raw_hold_pct, 1),
         "median_px_f": round(med, 2),
         "p75_px_f": round(p75, 2),
         "p90_px_f": round(p90, 2),
         "hold_pct": round(hold_pct, 1),
         "move_pct": round(move_pct, 1),
+        "deliberate_hold_frames": deliberate_hold_samples,
+        "deliberate_holds": validated_holds,
         "bursts_total": bursts,
         "bursts_per_10s": round(bursts_per_10s, 2),
         **({"azimuth_span_deg": variety["azimuth_span_deg"], "look_travel_m": variety["look_travel_m"]} if variety else {}),
@@ -4314,6 +4541,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_cam.add_argument("--min-median", type=float, default=0.85, help="Minimum median 720p camera speed in px/f (default 0.85; target 1.5-3.6)")
     p_cam.add_argument("--max-hold-pct", type=float, default=45.0, help="Maximum allowed tripod hold %% (<0.5 px/f, default 45.0)")
     p_cam.add_argument("--min-bursts-per-10s", type=float, default=2.5, help="Minimum deliberate camera moves (>=4.5 px/f) per 10s (default 2.5; target 4.5-7.6)")
+    p_cam.add_argument("--deliberate-holds", default="", help="Optional JSON of reviewed stationary holds [{a, b, reason, reviewer}] (or export DELIBERATE_HOLDS in story.ts)")
     p_cam.add_argument("--warn-only", action="store_true", help="Return exit code 0 even if tripod thresholds fail")
     p_cam.add_argument("--output", required=True, help="Path to write camera audit JSON report")
     p_cam.set_defaults(func=cmd_check_camera)
@@ -4333,6 +4561,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_gr.add_argument("--max-pos-error", type=float, default=None, help="Optional override max position error in meters")
     p_gr.add_argument("--max-angle-deg", type=float, default=None, help="Optional override max axis/roll angle error in degrees")
     p_gr.add_argument("--max-transfer-jump", type=float, default=None, help="Optional override max hand<->world transfer discontinuity in meters")
+    p_gr.add_argument("--export-crops-dir", default="", help="Optional output folder for native [f-1 | f | f+1] grip/transfer crop strips")
+    p_gr.add_argument("--video", default="", help="Rendered MP4 source for --export-crops-dir frame extraction")
+    p_gr.add_argument("--composition", default="", help="Remotion composition id (fallback when --video is omitted with --export-crops-dir)")
+    p_gr.add_argument("--gl", default="angle", choices=["angle", "swangle", "angle-egl", "egl", "swiftshader"])
+    p_gr.add_argument("--crop-size", type=int, default=512, help="Square pixel size for exported grip crops (default 512)")
     p_gr.add_argument("--warn-only", action="store_true", help="Return exit code 0 even if grip checks fail")
     p_gr.set_defaults(func=cmd_check_grips)
 

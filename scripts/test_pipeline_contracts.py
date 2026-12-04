@@ -278,7 +278,10 @@ class PipelineContracts(unittest.TestCase):
             }
             calls = []
 
+            full_calls = []
+
             def fake_run(cmd, capture_output=True, encoding="utf-8", errors="replace"):
+                full_calls.append(list(cmd))
                 tool = cmd[2]
                 out = Path(cmd[-1])
                 calls.append(tool)
@@ -290,6 +293,8 @@ class PipelineContracts(unittest.TestCase):
                 reports = cli._run_release_checks(root, manifest, None, qa_dir, failures, incomplete)
             self.assertIn("check-camera", calls)
             self.assertIn("check-grips", calls)
+            grip_invocations = [c for c in full_calls if len(c) > 2 and c[2] == "check-grips"]
+            self.assertTrue(grip_invocations and "--require-grips" in grip_invocations[0])
             self.assertEqual(reports["camera"]["status"], "FAIL")
             self.assertIn("camera gate failed", failures)
             self.assertEqual(incomplete, [])
@@ -813,6 +818,94 @@ class PipelineContracts(unittest.TestCase):
             built = cli.release.build_manifest(ws, "demo", "local-2k")
             self.assertEqual(built["seal_scope"], "input_sealed")
             self.assertIn("src/videos/demo/rig3d_core.ts", built["engine_hashes"])
+
+    def test_check_camera_deliberate_hold_exception(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            story = root / "story.ts"
+            story.touch()
+            shots = [
+                {"id": 1, "name": "hold", "a": 0, "b": 90},
+                {"id": 2, "name": "move", "a": 90, "b": 150},
+            ]
+            samples = []
+            for f in range(90):
+                samples.append({"f": f, "sid": 1, "pos": [0.0, 1.2, 3.5], "look": [0.0, 1.2, 0.0], "fov": 38, "roll": 0})
+            for f in range(90, 150):
+                u = (f - 90) / 60.0
+                samples.append({"f": f, "sid": 2, "pos": [2.2 * math.sin(u * 1.4), 1.3, 3.5 * math.cos(u * 1.4)], "look": [0.0, 1.2, 0.0], "fov": 38, "roll": 0})
+
+            with patch.object(cli, "_eval_story_cam_samples", return_value={"fps": 30, "shots": shots, "samples": samples}), \
+                 self.assertRaises(SystemExit):
+                cli.cmd_check_camera(argparse.Namespace(
+                    story_ts=str(story), remotion_root=str(root), video="", min_median=0.85,
+                    max_hold_pct=45.0, min_bursts_per_10s=2.5, deliberate_holds="", warn_only=False, output=str(root / "cam_nohold.json"),
+                ))
+            self.assertEqual(cli.release.read_json(root / "cam_nohold.json")["overall_status"], "FAIL")
+
+            bad_holds = root / "bad_holds.json"
+            cli.write_json(bad_holds, [{"a": 0, "b": 90, "reason": "Twist silence", "reviewer": ""}])
+            with patch.object(cli, "_eval_story_cam_samples", return_value={"fps": 30, "shots": shots, "samples": samples}), \
+                 self.assertRaises(SystemExit):
+                cli.cmd_check_camera(argparse.Namespace(
+                    story_ts=str(story), remotion_root=str(root), video="", min_median=0.85,
+                    max_hold_pct=45.0, min_bursts_per_10s=2.5, deliberate_holds=str(bad_holds), warn_only=False, output=str(root / "cam_badhold.json"),
+                ))
+
+            ok_holds = root / "ok_holds.json"
+            cli.write_json(ok_holds, [{"a": 0, "b": 90, "reason": "Twist silence tension hold", "reviewer": "director_b"}])
+            with patch.object(cli, "_eval_story_cam_samples", return_value={"fps": 30, "shots": shots, "samples": samples}):
+                cli.cmd_check_camera(argparse.Namespace(
+                    story_ts=str(story), remotion_root=str(root), video="", min_median=0.85,
+                    max_hold_pct=45.0, min_bursts_per_10s=2.5, deliberate_holds=str(ok_holds), warn_only=False, output=str(root / "cam_okhold.json"),
+                ))
+            ok_rep = cli.release.read_json(root / "cam_okhold.json")
+            self.assertEqual(ok_rep["overall_status"], "PASS")
+            self.assertGreater(ok_rep["raw_hold_pct"], 50.0)
+            self.assertLessEqual(ok_rep["hold_pct"], 10.0)
+            self.assertEqual(ok_rep["shots"][0]["status"], "DELIBERATE_HOLD")
+
+    def test_check_grips_exports_native_f_minus_1_f_f_plus_1_crop_strips(self):
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            story = root / "story.ts"
+            story.touch()
+            video = root / "test.mp4"
+            subprocess.run([
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", "testsrc=size=360x640:rate=30:duration=0.2",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", str(video),
+            ], check=True)
+            samples = [
+                {"f": f, "sid": 1, "pos": [0.0, 1.2, 3.0], "look": [0.0, 1.0, 0.0], "fov": 40.0, "roll": 0.0, "grips": [{
+                    "id": "kikoku", "owner": "hand" if f < 2 else "world",
+                    "posErrorM": 0.001, "axisAngleDeg": 1.0, "rollAngleDeg": 1.0,
+                    "signedAxisDeg": 0.5, "signedRollDeg": 0.5, "guardClearanceM": 0.06, "minGuardClearance": 0.035,
+                    "penetrationCount": 0, "posToleranceM": 0.01, "angleToleranceDeg": 15.0, "maxTransferJumpM": 0.02,
+                    "worldPos": [0.1, 1.1, 0.0], "worldAxisY": [0.0, 1.0, 0.0], "worldAxisZ": [0.0, 0.0, 1.0],
+                    "pass": True, "reasons": [],
+                }]}
+                for f in range(5)
+            ]
+            crops_dir = root / "crops"
+            with patch.object(cli, "_eval_story_cam_samples", return_value={"fps": 30, "samples": samples}):
+                cli.cmd_check_grips(argparse.Namespace(
+                    story_ts=str(story), remotion_root=str(root), output=str(root / "g_crops.json"),
+                    ledger="", require_grips=True, max_pos_error=None, max_angle_deg=None, max_transfer_jump=None,
+                    export_crops_dir=str(crops_dir), video=str(video), composition="", gl="angle", crop_size=128, warn_only=False,
+                ))
+            rep = cli.release.read_json(root / "g_crops.json")
+            self.assertEqual(rep["overall_status"], "PASS")
+            self.assertEqual(len(rep["crop_proofs"]), 1)
+            proof = rep["crop_proofs"][0]
+            self.assertEqual(proof["triplet"], [1, 2, 3])
+            strip_path = Path(proof["strip_path"])
+            self.assertTrue(strip_path.is_file())
+            with Image.open(strip_path) as im:
+                self.assertEqual(im.size, (384, 128))
+            self.assertEqual(proof["strip_sha256"], cli.release.content_hash(strip_path))
 
 
 if __name__ == "__main__":

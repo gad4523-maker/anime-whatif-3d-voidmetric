@@ -2842,3 +2842,177 @@ export function buildAnimeHead3D(
 
   return { group, headMesh, noseMesh };
 }
+
+export type ModularFaceExpr = AnimeExpr | "surprise" | "fear" | "effort" | "relief";
+
+export type ModularFaceRigOpts = {
+  scleraColor?: string;
+  irisColor?: string;
+  pupilColor?: string;
+  browColor?: string;
+  lidColor?: string;
+  mouthColor?: string;
+  eyeScale?: number;
+  eyeSeparation?: number;
+  eyeHeight?: number;
+  faceDepth?: number;
+  blinkSeed?: number;
+};
+
+export type ModularFaceRig = {
+  group: THREE.Group;
+  irisL: THREE.Mesh;
+  irisR: THREE.Mesh;
+  lidL: THREE.Mesh;
+  lidR: THREE.Mesh;
+  browL: THREE.Mesh;
+  browR: THREE.Mesh;
+  mouth: THREE.Mesh;
+  setGaze: (gx: number, gy: number) => void;
+  setExpr: (expr: ModularFaceExpr | string, t?: number, talk?: boolean, autoBlink?: boolean) => void;
+  dispose: () => void;
+};
+
+/**
+ * Zero-allocation geometry/morph face layer rig (`createModularFaceRig`):
+ * Moves 3D iris, eyelid, brow, and mouth geometry in local head space with zero `1024^2` canvas redraws.
+ */
+export function createModularFaceRig(opts: ModularFaceRigOpts = {}): ModularFaceRig {
+  const es = opts.eyeScale ?? 1.0;
+  const eyeDx = opts.eyeSeparation ?? 0.044;
+  const eyeY = opts.eyeHeight ?? 0.116;
+  const faceZ = opts.faceDepth ?? 0.098;
+  const blinkSeed = opts.blinkSeed ?? 0.37;
+
+  const group = new THREE.Group();
+  group.name = "modular_face_rig";
+
+  const disposables: { dispose: () => void }[] = [];
+  const track = <T extends { dispose: () => void }>(item: T): T => {
+    disposables.push(item);
+    return item;
+  };
+
+  const matSclera = track(makeAnimeMat({ color: opts.scleraColor ?? "#f8f9fc", shadowColor: "#d9e0f0", rimStrength: 0.05 }));
+  const matIris = track(makeAnimeMat({ color: opts.irisColor ?? "#2b6cff", shadowColor: "#142a6b", rimStrength: 0.12 }));
+  const matPupil = track(makeAnimeMat({ color: opts.pupilColor ?? "#100c18", shadowColor: "#0a0710", rimStrength: 0.0 }));
+  const matBrow = track(makeAnimeMat({ color: opts.browColor ?? "#18141e", shadowColor: "#100c16", rimStrength: 0.0 }));
+  const matLid = track(makeAnimeMat({ color: opts.lidColor ?? "#120a18", shadowColor: "#120a18", rimStrength: 0.0 }));
+  const matMouth = track(makeAnimeMat({ color: opts.mouthColor ?? "#7d293b", shadowColor: "#4f1522", rimStrength: 0.04 }));
+
+  const geoSclera = track(new THREE.PlaneGeometry(0.032 * es, 0.022 * es));
+  const geoIris = track(new THREE.CircleGeometry(0.0086 * es, 18));
+  const geoPupil = track(new THREE.CircleGeometry(0.0040 * es, 14));
+  const geoLid = track(new THREE.PlaneGeometry(0.034 * es, 0.024 * es));
+  const geoBrow = track(new THREE.BoxGeometry(0.034 * es, 0.0042 * es, 0.004));
+  const geoMouth = track(new THREE.PlaneGeometry(0.026 * es, 0.009 * es));
+
+  const scleraL = new THREE.Mesh(geoSclera, matSclera);
+  scleraL.position.set(eyeDx, eyeY, faceZ);
+  scleraL.layers.set(NOINK);
+  const scleraR = new THREE.Mesh(geoSclera, matSclera);
+  scleraR.position.set(-eyeDx, eyeY, faceZ);
+  scleraR.layers.set(NOINK);
+
+  const irisL = new THREE.Mesh(geoIris, matIris);
+  irisL.position.set(eyeDx, eyeY, faceZ + 0.0012);
+  irisL.layers.set(NOINK);
+  const pupilL = new THREE.Mesh(geoPupil, matPupil);
+  pupilL.position.set(0, 0, 0.0006);
+  pupilL.layers.set(NOINK);
+  irisL.add(pupilL);
+
+  const irisR = new THREE.Mesh(geoIris, matIris);
+  irisR.position.set(-eyeDx, eyeY, faceZ + 0.0012);
+  irisR.layers.set(NOINK);
+  const pupilR = new THREE.Mesh(geoPupil, matPupil);
+  pupilR.position.set(0, 0, 0.0006);
+  pupilR.layers.set(NOINK);
+  irisR.add(pupilR);
+
+  const lidL = new THREE.Mesh(geoLid, matLid);
+  lidL.position.set(eyeDx, eyeY + 0.011 * es, faceZ + 0.0024);
+  lidL.scale.set(1, 0.14, 1);
+  lidL.layers.set(NOINK);
+
+  const lidR = new THREE.Mesh(geoLid, matLid);
+  lidR.position.set(-eyeDx, eyeY + 0.011 * es, faceZ + 0.0024);
+  lidR.scale.set(1, 0.14, 1);
+  lidR.layers.set(NOINK);
+
+  const browL = new THREE.Mesh(geoBrow, matBrow);
+  browL.position.set(eyeDx, eyeY + 0.020 * es, faceZ + 0.003);
+  browL.layers.set(NOINK);
+
+  const browR = new THREE.Mesh(geoBrow, matBrow);
+  browR.position.set(-eyeDx, eyeY + 0.020 * es, faceZ + 0.003);
+  browR.layers.set(NOINK);
+
+  const mouth = new THREE.Mesh(geoMouth, matMouth);
+  mouth.position.set(0, eyeY - 0.056, faceZ + 0.0016);
+  mouth.scale.set(1.0, 0.25, 1);
+  mouth.layers.set(NOINK);
+
+  group.add(scleraL, scleraR, irisL, irisR, lidL, lidR, browL, browR, mouth);
+
+  const setGaze = (gx: number, gy: number) => {
+    const cx = Math.max(-1, Math.min(1, gx));
+    const cy = Math.max(-1, Math.min(1, gy));
+    const dx = cx * 0.0068 * es;
+    const dy = cy * 0.0042 * es;
+    irisL.position.set(eyeDx + dx, eyeY + dy, faceZ + 0.0012);
+    irisR.position.set(-eyeDx + dx, eyeY + dy, faceZ + 0.0012);
+  };
+
+  const setExpr = (rawExpr: ModularFaceExpr | string, t = -1, talk = false, autoBlink = true) => {
+    const e = String(rawExpr || "neutral").toLowerCase();
+    const canBlink = autoBlink && t >= 0 && e !== "shock" && e !== "surprise" && e !== "pain" && e !== "smug_closed";
+    let isBlinking = false;
+    if (canBlink) {
+      const shifted = t + 0.4 + blinkSeed * 1.3;
+      const slot = Math.floor(shifted / 2.45);
+      const h = Math.sin((slot + blinkSeed * 11.7) * 91.3) * 43758.5453;
+      const frac = h - Math.floor(h);
+      const localT = shifted - slot * 2.45;
+      const blinkAt = 0.35 + frac * 1.6;
+      isBlinking = localT >= blinkAt && localT < blinkAt + 0.10;
+    }
+
+    const lidScaleY = isBlinking || e === "smug_closed" || e === "pain" ? 1.0 : e === "relief" ? 0.42 : e === "effort" || e === "intense" || e === "snarl" ? 0.34 : e === "shock" || e === "surprise" ? 0.06 : 0.14;
+    lidL.scale.y = lidScaleY;
+    lidR.scale.y = lidScaleY;
+    lidL.position.y = eyeY + (0.011 - lidScaleY * 0.011) * es;
+    lidR.position.y = eyeY + (0.011 - lidScaleY * 0.011) * es;
+
+    const browDrop = e === "effort" || e === "intense" || e === "snarl" ? -0.004 : e === "surprise" || e === "shock" || e === "fear" ? 0.005 : 0;
+    const browTilt = e === "effort" || e === "intense" || e === "snarl" ? -0.22 : e === "fear" ? 0.18 : e === "smirk" ? -0.08 : 0;
+    browL.position.y = eyeY + 0.020 * es + browDrop;
+    browR.position.y = eyeY + 0.020 * es + browDrop;
+    browL.rotation.z = browTilt;
+    browR.rotation.z = e === "smirk" ? 0.04 : -browTilt;
+
+    const irisScale = e === "shock" || e === "fear" ? 0.78 : e === "surprise" ? 0.92 : 1.0;
+    irisL.scale.set(irisScale, irisScale, 1);
+    irisR.scale.set(irisScale, irisScale, 1);
+
+    const talkPulse = talk && t >= 0 ? (0.35 + 0.65 * Math.abs(Math.sin(t * 14.0))) : 0;
+    const baseOpen = e === "shout" ? 1.4 : e === "shock" || e === "surprise" ? 1.0 : e === "effort" || e === "snarl" ? 0.55 : e === "grin" ? 0.72 : 0.22;
+    mouth.scale.set(e === "grin" || e === "relief" ? 1.25 : e === "shock" || e === "surprise" ? 0.72 : 1.0, Math.max(baseOpen, talkPulse * 1.45), 1);
+  };
+
+  return {
+    group,
+    irisL,
+    irisR,
+    lidL,
+    lidR,
+    browL,
+    browR,
+    mouth,
+    setGaze,
+    setExpr,
+    dispose: () => {
+      for (const item of disposables) item.dispose();
+    },
+  };
+}

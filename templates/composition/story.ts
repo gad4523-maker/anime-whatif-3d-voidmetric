@@ -171,3 +171,25 @@ export const lightBlendAt = (_id: number, _f: number): LightBlend | undefined =>
 export const LOOK_CHECK_FRAMES: number[] = DIRECTED_SHOTS.flatMap((s) => [
   Math.floor((s.a + s.b - 1) / 2), ...s.key_frames, ...s.anchors.map((cue) => cue.action_frame),
 ]);
+
+export type GripLedgerEntry = {
+  id: string;
+  owner: "hand" | "world" | "released" | "none";
+  a: number;
+  b: number;
+  char_id?: string;
+  prop_id?: string;
+};
+
+// Explicit shot-level contact ledger (replace "none" entry when hero props are active so check-grips --require-grips verifies every frame).
+export const GRIP_LEDGER: GripLedgerEntry[] = [{ id: "unarmed", owner: "none", a: 0, b: TOTAL }];
+
+export type DeliberateHoldSpec = {
+  a: number;
+  b: number;
+  reason: string;
+  reviewer: string;
+};
+
+// Optional reviewed stationary-camera beat exceptions for check-camera (never leave reviewer/reason blank).
+export const DELIBERATE_HOLDS: DeliberateHoldSpec[] = [];
