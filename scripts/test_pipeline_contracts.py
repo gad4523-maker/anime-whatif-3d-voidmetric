@@ -1124,6 +1124,53 @@ class PipelineContracts(unittest.TestCase):
             self.assertEqual(rep["overall_status"], "PASS")
             self.assertEqual(rep["missing_required"], [])
 
+    def test_init_episode_scaffolds_reference_request_and_validates_landmarks(self):
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td) / "ws"
+            cli.cmd_init_episode(argparse.Namespace(
+                slug="ref-check", title="Ref Check Episode", remotion_root=str(ws),
+                profile="cloud-1080p", bootstrap_remotion=False, start_production=False,
+                words_json=None, output=str(ws / "init.json"), force=False,
+                upgrade_engine=False, dry_run=False,
+            ))
+            proj = ws / "projects" / "ref-check"
+            req_md = proj / "ref_pack" / "REFERENCE_REQUEST.md"
+            self.assertTrue(req_md.is_file())
+            self.assertTrue((proj / "ref_pack" / "approved_media").is_dir())
+            req_text = req_md.read_text(encoding="utf-8")
+            self.assertIn("90° Side Profile", req_text)
+            self.assertIn("Signature Powers, VFX, Domains, Auras & Hand-Signs", req_text)
+            self.assertIn("Held Weapons, Relics & Hero Props", req_text)
+            self.assertIn("Environments, Set Zones & Lighting Mood", req_text)
+
+            manifest = proj / "ref_pack" / "manifest.json"
+            cli.write_json(manifest, {
+                "schema_version": 1, "slug": "ref-check",
+                "sources": [{"id": "s1", "locator": "Canon Ch.1", "canon_tier": "primary_manga", "view_status": "observed", "permitted_use": "link_only"}],
+            })
+            lm_path = proj / "ref_pack" / "cast" / "hero" / "landmarks.json"
+            # Missing 'profile' and 'back' views MUST fail check-ref-pack
+            cli.write_json(lm_path, {
+                "schema_version": 1, "character_id": "hero",
+                "views": {"front": "observed", "three_quarter": "observed"},
+            })
+            with self.assertRaises(SystemExit):
+                cli.cmd_check_ref_pack(argparse.Namespace(
+                    manifest=str(manifest), remotion_root=str(ws), strict_release=False,
+                    output=str(Path(td) / "rp_bad.json"),
+                ))
+            # Complete 4-angle landmarks MUST pass check-ref-pack
+            cli.write_json(lm_path, {
+                "schema_version": 1, "character_id": "hero",
+                "views": {"front": "observed", "three_quarter": "observed", "profile": "observed", "back": "inferred"},
+            })
+            rp_ok = Path(td) / "rp_ok.json"
+            cli.cmd_check_ref_pack(argparse.Namespace(
+                manifest=str(manifest), remotion_root=str(ws), strict_release=False,
+                output=str(rp_ok),
+            ))
+            self.assertEqual(cli.release.read_json(rp_ok)["overall_status"], "PASS")
+
 
 if __name__ == "__main__":
     unittest.main()

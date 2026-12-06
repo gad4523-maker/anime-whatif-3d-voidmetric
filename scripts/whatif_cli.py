@@ -480,18 +480,25 @@ def cmd_init_episode(args: argparse.Namespace) -> None:
         copy_if_missing(TEMPLATES_DIR / "engine" / eng_file, bridge_dir / eng_file)
 
     # Instantiate doc templates with episode title & slug
-    for tpl_name, dst_name in [
-        ("LORE_FACT_SHEET_template.md", "LORE_FACT_SHEET.md"),
-        ("SCRIPT_template.md", "SCRIPT.md"),
-        ("PLAN_template.md", "PLAN.md"),
+    for tpl_name, dst_path in [
+        ("LORE_FACT_SHEET_template.md", proj_dir / "LORE_FACT_SHEET.md"),
+        ("SCRIPT_template.md", proj_dir / "SCRIPT.md"),
+        ("PLAN_template.md", proj_dir / "PLAN.md"),
+        ("REFERENCE_REQUEST_template.md", proj_dir / "ref_pack" / "REFERENCE_REQUEST.md"),
     ]:
         src = TEMPLATES_DIR / "docs" / tpl_name
-        dst = proj_dir / dst_name
-        if not dst.exists() or (args.force and not (args.start_production and dst_name == "PLAN.md")):
+        dst_path.parent.mkdir(parents=True, exist_ok=True)
+        if not dst_path.exists() or (args.force and not (args.start_production and dst_path.name == "PLAN.md")):
             txt = src.read_text(encoding="utf-8")
             txt = txt.replace("{{EPISODE_TITLE}}", args.title).replace("{{EPISODE_SLUG}}", slug)
-            dst.write_text(txt, encoding="utf-8")
-            copied_files.append(str(dst))
+            dst_path.write_text(txt, encoding="utf-8")
+            copied_files.append(str(dst_path))
+
+    for rp_sub in ("cast", "props", "optics", "look", "approved_media"):
+        rp_dir = proj_dir / "ref_pack" / rp_sub
+        if not rp_dir.exists():
+            rp_dir.mkdir(parents=True, exist_ok=True)
+            created_dirs.append(str(rp_dir))
 
     out_path = Path(args.output).resolve()
     upgrade_report = None
@@ -518,8 +525,8 @@ def cmd_init_episode(args: argparse.Namespace) -> None:
         "next_steps": [
             "1. If on a fresh cloud sandbox, run `npm install` in remotion_root and `pip install numpy scipy pillow`.",
             "2. Complete Canon Fact-Check & fill LORE_FACT_SHEET.md (flagging any manga spoilers).",
-            "3. Draft SCRIPT.md (150-175 words, 52-62 s), finish the adversarial lore audit, and run check-script --strict.",
-            "4. Build guest 3D anime rig(s) in rig3d_guest.ts, export .glb, and get turnaround approval.",
+            "3. Draft SCRIPT.md (150-175 words, 52-62 s), fill ref_pack/REFERENCE_REQUEST.md + ref_pack/manifest.json + landmarks.json, ask the user for needed 2D character (front/3-4/profile/back), power/VFX, prop & 3+ environment refs (unless skipped), and pass check-script --strict + check-ref-pack.",
+            "4. Build guest 3D anime rig(s) tailored to ref_pack/ landmarks in rig3d_guest.ts (using buildAnimeNeck3D + custom buildAnimeHead3D/createAnimeFaceController proportions), export .glb, and get CastSheet3D turnaround approval.",
             "5. Lock PLAN.md after voice alignment and run check-blueprint, then rerun init-episode with --start-production.",
             "6. Author the locked shots and run check-framing --story-ts --plan, check-camera, and EpisodeLookCheck3D.",
             "7. Render via `render-cloud` (cloud-1080p) or native EpisodeShort2K (local-2k), then run `qa-audit`.",
@@ -1939,7 +1946,7 @@ def cmd_package_pc(args: argparse.Namespace) -> None:
             "audio/audio_cues.json", "audio/events.json", "audio/mix.wav", "audio/mastering.json",
             "audio/music.wav", "audio/dsp_core.mjs", "audio/phys_sfx.mjs", "audio/phys_inst.mjs",
             "audio/audio_studio.mjs", "audio/mix_episode.py", "audio/dsp.py",
-            "ref_pack/manifest.json",
+            "ref_pack/manifest.json", "ref_pack/REFERENCE_REQUEST.md",
         )
         for rel in draft_proj_files:
             add_if_file(f"projects/{slug}/{rel}")
@@ -3704,6 +3711,21 @@ def cmd_check_ref_pack(args: argparse.Namespace) -> None:
                 failures.append(f"{bake_views}: unknown source_id '{sid}'")
             elif src.get("permitted_use") not in {"bake_allowed", "release_allowed"}:
                 failures.append(f"{bake_views}: source '{sid}' has permitted_use='{src.get('permitted_use')}' (must be bake_allowed or release_allowed)")
+
+    for lm_file in sorted((ref_dir / "cast").glob("*/landmarks.json")) if (ref_dir / "cast").is_dir() else []:
+        ldata = release.read_json(lm_file)
+        if not isinstance(ldata, dict) or ldata.get("schema_version") != 1:
+            failures.append(f"{lm_file}: requires schema_version 1")
+            continue
+        if not str(ldata.get("character_id") or "").strip():
+            failures.append(f"{lm_file}: requires non-empty character_id")
+        views = ldata.get("views")
+        if not isinstance(views, dict):
+            failures.append(f"{lm_file}: requires views object (front, three_quarter, profile, back)")
+        else:
+            for angle in ("front", "three_quarter", "profile", "back"):
+                if views.get(angle) not in {"observed", "inferred", "unavailable"}:
+                    failures.append(f"{lm_file}: views.{angle} must be 'observed', 'inferred', or 'unavailable'")
 
     for sock_file in sorted((ref_dir / "props").glob("*/socket.json")) if (ref_dir / "props").is_dir() else []:
         sdata = release.read_json(sock_file)

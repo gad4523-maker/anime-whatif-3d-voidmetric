@@ -4,13 +4,14 @@ Every Voidmetric episode keeps its pre-production canon research, asset rights c
 
 ```
 projects/<slug>/ref_pack/
+  REFERENCE_REQUEST.md           # Scaffolded Stage 3 checklist asking user for 4-angle cast, powers, props, 3+ sets & VO
   manifest.json                  # Required: source locators, canon tier, view status, permitted use, sha256
-  cast/<char_id>/landmarks.json  # Head/face/silhouette proportions, front/3-4/profile view status, colors
+  cast/<char_id>/landmarks.json  # Schema v1: character_id + views {front, three_quarter, profile, back} + face/body proportions
   props/<prop_id>/socket.json    # Grip origin, palm landmarks, forward/roll axes, guard plane, tolerances
   optics/<power_id>/notes.json   # Canon visuals, readable silhouette rules, forbidden tropes
   look/palette.json              # Shot-level color scripts & sky/ground/key-light ratios (no hardcoded presets)
   bake/<asset_id>/views.json     # Multi-view bake inputs (ONLY bake_allowed or release_allowed sources allowed)
-  approved_media/                # Local private-study / bake-cleared assets hashed by manifest.json
+  approved_media/                # Local private-study / bake-cleared assets hashed by manifest.json (never bundled in ZIPs!)
 ```
 
 ---
@@ -63,7 +64,28 @@ projects/<slug>/ref_pack/
 
 ---
 
-## 3. `props/<prop_id>/socket.json` Schema (`schema_version: 1`)
+## 3. `cast/<char_id>/landmarks.json` Schema (`schema_version: 1`)
+
+Validated by `whatif_cli.py check-ref-pack` whenever present:
+
+```json
+{
+  "schema_version": 1,
+  "character_id": "gojo_satoru",
+  "views": {
+    "front": "observed",
+    "three_quarter": "observed",
+    "profile": "observed",
+    "back": "inferred"
+  }
+}
+```
+
+Each angle in `views` (`front`, `three_quarter`, `profile`, `back`) MUST be `"observed"`, `"inferred"`, or `"unavailable"`.
+
+---
+
+## 4. `props/<prop_id>/socket.json` Schema (`schema_version: 1`)
 
 ```json
 {
