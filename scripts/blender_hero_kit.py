@@ -27,7 +27,16 @@ def _clear_scene() -> None:
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
-def _create_hero_head(collection: bpy.types.Collection) -> bpy.types.Object:
+def _create_hero_head(
+    collection: bpy.types.Collection,
+    *,
+    face_length: float = 1.0,
+    jaw_width: float = 1.0,
+    chin_width: float = 1.0,
+    cheek_width: float = 1.0,
+    forehead_height: float = 0.94,
+    neck_height: float = 0.135,
+) -> bpy.types.Object:
     mesh = bpy.data.meshes.new("Hero_Head_Mesh")
     obj = bpy.data.objects.new("Hero_Head", mesh)
     collection.objects.link(obj)
@@ -36,17 +45,20 @@ def _create_hero_head(collection: bpy.types.Collection) -> bpy.types.Object:
     bmesh.ops.create_uvsphere(bm, u_segments=24, v_segments=16, radius=0.115)
     for v in bm.verts:
         x, y, z = v.co.x, v.co.y, v.co.z
-        # Elongate slightly vertically, flatten front (+Y facing in Blender -> -Z in glTF), sharpen V-chin
-        v.co.x = x * 0.92
-        v.co.z = z * 1.18
+        # Stretch cranium (z > 0) vs lower face (z <= 0) independently, widen cheeks/jaw, and tune chin taper cleanly
+        v.co.x = x * (0.92 * cheek_width)
+        v.co.z = z * (1.16 * (forehead_height if z > 0.0 else face_length))
         if y < -0.02:
-            # Flatten front face plane slightly and taper lower jaw / pointed V-chin
-            v.co.y = -0.02 + (y + 0.02) * 0.65
-        if z < -0.02:
-            jaw_t = min(1.0, abs(z + 0.02) / 0.11)
-            v.co.x *= 1.0 - 0.58 * jaw_t
+            # Flatten front face plane (-Y in Blender) cleanly without protruding beak chin
+            v.co.y = -0.02 + (y + 0.02) * 0.68
+        if z < -0.015:
+            jaw_t = min(1.0, abs(z + 0.015) / 0.115)
+            # Blend between jaw_width at mid-jaw and chin_width at chin tip
+            taper_target = max(0.32, min(0.88, 0.42 * chin_width + (0.18 * (jaw_width - 1.0))))
+            width_blend = 1.0 - (1.0 - taper_target) * (jaw_t ** 1.25)
+            v.co.x *= width_blend
             if y < 0.0:
-                v.co.y -= 0.012 * jaw_t
+                v.co.y -= 0.006 * jaw_t
     bm.to_mesh(mesh)
     bm.free()
 
@@ -69,6 +81,34 @@ def _create_hero_head(collection: bpy.types.Collection) -> bpy.types.Object:
             v_sk.co = (bx * x_scale + dx, by + dy, bz + dz)
 
     obj.location = (0.0, 0.0, 1.56)
+
+    # Continuous sculpted anatomical Hero_Neck embedded deeply inside skull base (+Z) down into collar flare (-Z)
+    neck_mesh = bpy.data.meshes.new("Hero_Neck_Mesh")
+    neck_obj = bpy.data.objects.new("Hero_Neck", neck_mesh)
+    collection.objects.link(neck_obj)
+    nbm = bmesh.new()
+    embed_depth = 0.08
+    total_h = max(0.08, neck_height) + embed_depth
+    bmesh.ops.create_cone(
+        nbm,
+        cap_ends=True,
+        cap_tris=False,
+        segments=20,
+        radius1=0.056,
+        radius2=0.044,
+        depth=total_h,
+    )
+    for v in nbm.verts:
+        # Subtle trapezius flare near bottom edge (v.co.z < -total_h * 0.25)
+        if v.co.z < -total_h * 0.25:
+            flare_t = min(1.0, abs(v.co.z + total_h * 0.25) / (total_h * 0.25))
+            v.co.x *= 1.0 + 0.28 * flare_t
+            v.co.y *= 1.0 + 0.14 * flare_t
+    nbm.to_mesh(neck_mesh)
+    nbm.free()
+    neck_obj.parent = obj
+    # Center neck posteriorly (y=+0.020 in Blender == -Z rear in glTF!) & deeply up inside skull so ZERO gap exists
+    neck_obj.location = (0.0, 0.020, -0.055 - neck_height * 0.5 + embed_depth * 0.5)
     return obj
 
 
@@ -115,12 +155,29 @@ def _create_hand_with_socket(collection: bpy.types.Collection, side: str) -> bpy
     return hand_obj
 
 
-def build_hero_kit(out_glb: Path) -> Path:
+def build_hero_kit(
+    out_glb: Path,
+    *,
+    face_length: float = 1.0,
+    jaw_width: float = 1.0,
+    chin_width: float = 1.0,
+    cheek_width: float = 1.0,
+    forehead_height: float = 0.94,
+    neck_height: float = 0.135,
+) -> Path:
     _clear_scene()
     col = bpy.data.collections.new("VoidmetricHeroKit")
     bpy.context.scene.collection.children.link(col)
 
-    _create_hero_head(col)
+    _create_hero_head(
+        col,
+        face_length=face_length,
+        jaw_width=jaw_width,
+        chin_width=chin_width,
+        cheek_width=cheek_width,
+        forehead_height=forehead_height,
+        neck_height=neck_height,
+    )
     _create_hand_with_socket(col, "R")
     _create_hand_with_socket(col, "L")
 
@@ -140,12 +197,26 @@ def build_hero_kit(out_glb: Path) -> Path:
 
 def _parse_args() -> argparse.Namespace:
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
-    parser = argparse.ArgumentParser(description="Build Voidmetric Blender 4.5 hero head+hand+socket GLB")
+    parser = argparse.ArgumentParser(description="Build Voidmetric Blender 4.5 hero head+neck+hand+socket GLB")
     parser.add_argument("--out-glb", required=True, help="Output .glb path")
+    parser.add_argument("--face-length", type=float, default=1.0, help="Lower/midface vertical length multiplier")
+    parser.add_argument("--jaw-width", type=float, default=1.0, help="Gonion jaw-corner width multiplier")
+    parser.add_argument("--chin-width", type=float, default=1.0, help="Chin width/bluntness multiplier")
+    parser.add_argument("--cheek-width", type=float, default=1.0, help="Cheekbone width multiplier")
+    parser.add_argument("--forehead-height", type=float, default=0.94, help="Upper cranium dome height multiplier")
+    parser.add_argument("--neck-height", type=float, default=0.135, help="Exposed neck length below skull base (m)")
     return parser.parse_args(argv)
 
 
 if __name__ == "__main__":
     args = _parse_args()
-    dest = build_hero_kit(Path(args.out_glb).resolve())
+    dest = build_hero_kit(
+        Path(args.out_glb).resolve(),
+        face_length=args.face_length,
+        jaw_width=args.jaw_width,
+        chin_width=args.chin_width,
+        cheek_width=args.cheek_width,
+        forehead_height=args.forehead_height,
+        neck_height=args.neck_height,
+    )
     print(f"HERO_KIT_EXPORTED={dest}")

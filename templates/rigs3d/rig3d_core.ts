@@ -1843,26 +1843,64 @@ export function makeCanvasTex(w: number, h: number, draw: (ctx: CanvasRenderingC
 //   - Distortion-free planar front-face UV projection (76% of 1024px width maps flat onto front face!)
 //   - Real 3D sculpted anime nose (sharp in 3/4 & side profile!) + real 3D sculpted anime ears
 // =========================================================================
-export type AnimeHeadArchetype = "shonen_male" | "female_anime" | "muscular_boss" | "chibi_kid";
+export type AnimeHeadArchetype =
+  | "shonen_male"
+  | "female_anime"
+  | "muscular_boss"
+  | "chibi_kid"
+  | "sleek_bishonen"
+  | "angular_seinen"
+  | "soft_youth"
+  | "tall_elegant";
 
 export type AnimeHeadOpts = {
-  /** Character head archetype preset (tunes jaw sharpness, cheek softness, nose delicacy & width automatically!) */
+  /** Character head archetype preset (tunes jaw sharpness, cheek softness, face length, brow/nose/width automatically!) */
   archetype?: AnimeHeadArchetype;
-  /** Overall scale multiplier (default 1.0 -> ~0.255m tall shonen head) */
+  /** Overall scale multiplier (default 1.0 -> ~0.245m tall anime head) */
   scale?: number;
-  /** Width multiplier (default auto from archetype; e.g. 0.91 slender, 1.06 broad) */
+  /** Global width multiplier (default auto from archetype; e.g. 0.90 slender, 1.12 broad) */
   widthScale?: number;
-  /** Pointed chin sharpness 0.7..1.3 (default auto from archetype) */
+  /** Pointed chin sharpness 0.65..1.35 (default auto from archetype) */
   jawSharpness?: number;
+  /** Vertical jaw/midface length multiplier 0.78..1.25 (default auto from archetype; >1 sleek/tall, <1 compact/youthful) */
+  faceLength?: number;
+  /** Cranium dome height above brow 0.72..1.18 (default auto from archetype ~0.92; lower values prevent tall empty forehead) */
+  foreheadHeight?: number;
+  /** Front-to-back skull depth multiplier 0.85..1.20 (default auto from archetype) */
+  craniumDepth?: number;
+  /** Cheekbone / midface horizontal width multiplier 0.82..1.22 (default auto from archetype) */
+  cheekWidth?: number;
+  /** Gonion jaw-corner width multiplier 0.76..1.30 (default auto from archetype; >1.15 square seinen/boss jaw) */
+  jawWidth?: number;
+  /** Vertical position multiplier of jaw corner angle 0.75..1.25 (default auto from archetype) */
+  jawHeight?: number;
+  /** Lower jaw corner squareness/crispness 0..1.5 (0 = soft curved oval, 1 = sharp anime angle, 1.4 = square seinen) */
+  jawAngle?: number;
+  /** Chin tip width/bluntness multiplier 0.65..1.55 (0.75 razor V-chin, 1.0 balanced, 1.35 broad cleft/square chin) */
+  chinWidth?: number;
+  /** Chin forward protrusion offset -0.5..1.2 (default 0.0 -> clean natural profile without protruding pelican bump!) */
+  chinForward?: number;
   /** 3D nose protrusion scale (default auto from archetype) */
   noseScale?: number;
+  /** Nasal bridge crest height/sharpness multiplier 0.5..1.5 (default auto from archetype) */
+  noseBridge?: number;
+  /** Vertical nose tip shift in meters at scale=1 (e.g. -0.005 low, +0.005 upturned; default 0) */
+  noseTipY?: number;
+  /** Analytic 3D brow ridge depth multiplier 0..2.0 (default auto from archetype) */
+  browRidge?: number;
   /** 3D ear scale (default 1.0; set 0 to sculpt custom non-human ears!) */
   earScale?: number;
+  /** Embed continuous sub-cranial occipital neck socket inside head base (default true; prevents profile air gap!) */
+  neckSocket?: boolean;
+  /** Relative neck socket radius multiplier to match custom neck thickness (default 1.0) */
+  neckRadius?: number;
+  /** Optional per-ring overrides or transformer callback for bespoke skull silhouettes! */
+  customRings?: Partial<RingSpec>[] | ((baseRings: RingSpec[]) => RingSpec[]);
   /** Outline thickness (default 0.0042) */
   outline?: number;
   /** Outline ink color (default #160c20) */
   outlineColor?: string;
-  /** Subtle analytic 3D anime facial profile relief (superellipse jaw-edge + brow/socket/cheek/lip contour, 0..1.5, default 1.0) */
+  /** Subtle analytic 3D anime facial profile relief (superellipse jaw-edge + brow/socket/cheek contour, 0..1.5, default 1.0) */
   profileRelief?: number;
 };
 
@@ -1893,6 +1931,36 @@ export type AnimeFaceOpts = {
   gaze?: [number, number];
   eyeShape?: "sharp_shonen" | "wide_hero" | "narrow_cool" | "soft_female";
   eyeScale?: number;
+  /** Vertical eye center as fraction of texture height from top (default 0.535; lower = higher forehead, higher = lower eyes) */
+  eyeYFrac?: number;
+  /** Horizontal eye-to-eye spacing multiplier (default 1.0; <0.95 close-set sharp, >1.05 wide youthful) */
+  eyeSpacing?: number;
+  /** Horizontal eye width multiplier independent of height (default 1.0) */
+  eyeWidthScale?: number;
+  /** Vertical eye height multiplier independent of width (default 1.0; 0.76 sleek cool, 1.20 large youthful/shojo) */
+  eyeHeightScale?: number;
+  /** Outer-corner eye tilt (`-1.0` droopy tareme .. `0` level .. `+1.0` sharp upswept tsurime; default 0.15) */
+  eyeSlant?: number;
+  /** Iris & pupil size multiplier independent of eye opening (default 1.0; 0.78 sharp Gojo/seinen irises) */
+  irisScale?: number;
+  /** Upper/lower lash thickness multiplier (default 1.0) */
+  lashWeight?: number;
+  /** Vertical eyebrow shift in 1024px texture space (negative = closer to eyes for cool/intense characters; default 0) */
+  browHeightOffset?: number;
+  /** Eyebrow thickness multiplier (default 1.0) */
+  browThickness?: number;
+  /** Extra eyebrow inner-to-outer tilt in px (positive = fiercer slant; default 0) */
+  browSlantOffset?: number;
+  /** Horizontal mouth width multiplier (default 1.0) */
+  mouthWidthScale?: number;
+  /** Vertical mouth shift as fraction of texture height (default 0) */
+  mouthYOffset?: number;
+  /** Vertical nose shadow accent shift as fraction of texture height (default 0) */
+  noseYOffset?: number;
+  /** Cheek blush tint strength multiplier `0..2` (default 0.65; set 0 for stoic/cold characters) */
+  cheekBlush?: number;
+  /** Lower chin/jaw gradient shade strength `0..2` (default 0.70) */
+  jawContourAlpha?: number;
   /** Optional deterministic blink timing seed so multiple characters on-screen never blink in robotic unison! */
   blinkSeed?: number;
   /** Bounded LRU cache cap per face controller (default 16 textures, disposing oldest unused variants to cap VRAM) */
@@ -1920,6 +1988,21 @@ export function paintAnimeFaceTex(opts: AnimeFaceOpts = {}): THREE.CanvasTexture
   const [gazeX, gazeY] = opts.gaze ?? [0, 0];
   const eyeShape = opts.eyeShape ?? "sharp_shonen";
   const eScale = opts.eyeScale ?? 1.0;
+  const eyeYFrac = opts.eyeYFrac ?? 0.535;
+  const eyeSpacing = opts.eyeSpacing ?? 1.0;
+  const eyeWScale = opts.eyeWidthScale ?? 1.0;
+  const eyeHScale = opts.eyeHeightScale ?? 1.0;
+  const eyeSlant = Math.max(-1.0, Math.min(1.0, opts.eyeSlant ?? 0.15));
+  const irisScale = opts.irisScale ?? 1.0;
+  const lashWeight = opts.lashWeight ?? 1.0;
+  const browHeightOffset = opts.browHeightOffset ?? 0;
+  const browThickness = opts.browThickness ?? 1.0;
+  const browSlantOffset = opts.browSlantOffset ?? 0;
+  const mouthWScale = opts.mouthWidthScale ?? 1.0;
+  const mouthYOffset = opts.mouthYOffset ?? 0;
+  const noseYOffset = opts.noseYOffset ?? 0;
+  const cheekBlush = opts.cheekBlush ?? 0.65;
+  const jawContourAlpha = opts.jawContourAlpha ?? 0.70;
 
   return makeCanvasTex(1024, 1024, (ctx, w, h) => {
     // 1. Clean warm anime skin fill (edges & top-left corner remain clean skin for back-of-head UVs!)
@@ -1927,31 +2010,35 @@ export function paintAnimeFaceTex(opts: AnimeFaceOpts = {}): THREE.CanvasTexture
     ctx.fillRect(0, 0, w, h);
 
     const cx = w * 0.5;
-    const eyeY = h * 0.565;
-    const eyeDx = w * 0.168;
-    const eyeW = (eyeShape === "soft_female" ? 128 : 122) * eScale;
-    const eyeH = (eyeShape === "wide_hero" || eyeShape === "soft_female" ? 106 : eyeShape === "narrow_cool" ? 72 : 90) * eScale;
-    const noseY = h * 0.705;
-    const mouthY = h * 0.815;
+    const eyeY = h * eyeYFrac;
+    const eyeDx = w * 0.168 * eyeSpacing;
+    const eyeW = (eyeShape === "soft_female" ? 128 : 122) * eScale * eyeWScale;
+    const eyeH = (eyeShape === "wide_hero" || eyeShape === "soft_female" ? 106 : eyeShape === "narrow_cool" ? 72 : 90) * eScale * eyeHScale;
+    const noseY = h * (0.688 + noseYOffset);
+    const mouthY = h * (0.802 + mouthYOffset);
 
     const layout: AnimeFaceLayout = { cx, eyeY, eyeDx, eyeW, eyeH, noseY, mouthY };
 
-    // 2. Subtle crisp anime brow/cheek contour gradients (never muddy!)
-    const gChin = ctx.createLinearGradient(0, h * 0.84, 0, h);
-    gChin.addColorStop(0, "rgba(180, 115, 86, 0.0)");
-    gChin.addColorStop(1, "rgba(165, 96, 72, 0.24)");
-    ctx.fillStyle = gChin;
-    ctx.fillRect(0, h * 0.84, w, h * 0.16);
+    // 2. Subtle crisp anime brow/cheek contour gradients (configurable per character!)
+    if (jawContourAlpha > 0.01) {
+      const gChin = ctx.createLinearGradient(0, h * 0.84, 0, h);
+      gChin.addColorStop(0, "rgba(180, 115, 86, 0.0)");
+      gChin.addColorStop(1, `rgba(165, 96, 72, ${(0.24 * jawContourAlpha).toFixed(3)})`);
+      ctx.fillStyle = gChin;
+      ctx.fillRect(0, h * 0.84, w, h * 0.16);
+    }
 
-    // Subtle soft anime cheekbone warmth
-    for (const s of [-1, 1]) {
-      const bx = cx + s * (eyeDx + 32);
-      const by = eyeY + eyeH * 0.76;
-      const gBlush = ctx.createRadialGradient(bx, by, 6, bx, by, 72);
-      gBlush.addColorStop(0, "rgba(235, 132, 112, 0.18)");
-      gBlush.addColorStop(1, "rgba(235, 132, 112, 0.0)");
-      ctx.fillStyle = gBlush;
-      ctx.fillRect(bx - 75, by - 75, 150, 150);
+    // Subtle soft anime cheekbone warmth (controlled by cheekBlush; 0 disables blush for stoic/cold characters)
+    if (cheekBlush > 0.01) {
+      for (const s of [-1, 1]) {
+        const bx = cx + s * (eyeDx + 32);
+        const by = eyeY + eyeH * 0.76;
+        const gBlush = ctx.createRadialGradient(bx, by, 6, bx, by, 72);
+        gBlush.addColorStop(0, `rgba(235, 132, 112, ${(0.18 * cheekBlush).toFixed(3)})`);
+        gBlush.addColorStop(1, "rgba(235, 132, 112, 0.0)");
+        ctx.fillStyle = gBlush;
+        ctx.fillRect(bx - 75, by - 75, 150, 150);
+      }
     }
 
     // 3. Large Expressive Shonen Anime Eyes (symmetric crisp winged lashes + multi-ring iris + catchlights + blink/pain/smug!)
@@ -1964,6 +2051,9 @@ export function paintAnimeFaceTex(opts: AnimeFaceOpts = {}): THREE.CanvasTexture
       ctx.save();
       ctx.translate(ex, eyeY);
       ctx.scale(s, 1); // local +X points toward OUTER ear edge, -X points toward nose bridge!
+      // Rotate eye frame cleanly for tsurime (+ slant -> outer corner lifts) vs tareme (- slant -> outer corner softens)
+      const slantRad = -eyeSlant * 0.19;
+      if (Math.abs(slantRad) > 1e-4) ctx.rotate(slantRad);
 
       const topDrop = intense ? 14 : shock ? -12 : expr === "serious" ? 6 : 0;
       const openMul = shock ? 1.18 : intense ? 0.88 : expr === "serious" ? 0.94 : 1.0;
@@ -2056,8 +2146,9 @@ export function paintAnimeFaceTex(opts: AnimeFaceOpts = {}): THREE.CanvasTexture
         const gyClamped = Math.max(-1, Math.min(1, gazeY));
         const ix = -eyeW * 0.03 + s * gxClamped * eyeW * 0.30;
         const iy = hh * 0.04 + topDrop * 0.25 - gyClamped * hh * 0.24;
-        const irx = (shock ? 28 : expr === "snarl" ? 42 : 48) * eScale;
-        const iry = (shock ? 31 : expr === "snarl" ? 48 : 54) * eScale;
+        const iScaleCombined = eScale * irisScale * Math.min(eyeWScale, eyeHScale * 1.12);
+        const irx = (shock ? 28 : expr === "snarl" ? 42 : 48) * iScaleCombined;
+        const iry = (shock ? 31 : expr === "snarl" ? 48 : 54) * iScaleCombined;
 
         // Outer dark limbal ring
         ctx.fillStyle = irisDark;
@@ -2137,11 +2228,12 @@ export function paintAnimeFaceTex(opts: AnimeFaceOpts = {}): THREE.CanvasTexture
         ctx.fill();
         ctx.restore();
 
-        // Bold tapered winged upper eyelash + delicate outer feather flicks (iconic anime outer corner!)
+        // Bold tapered winged upper eyelash + delicate outer feather flicks (scaled cleanly by lashWeight!)
+        const lwLift = 1.0 + (lashWeight - 1.0) * 0.65;
         ctx.fillStyle = lashCol;
         ctx.beginPath();
         ctx.moveTo(-eyeW * 0.82, hh * 0.16);
-        ctx.quadraticCurveTo(-eyeW * 0.10, -hh * 0.78 + topDrop, eyeW * 0.96, -hh * 0.42 + topDrop * 0.5);
+        ctx.quadraticCurveTo(-eyeW * 0.10, -hh * (0.52 + 0.26 * lwLift) + topDrop, eyeW * 0.96, -hh * (0.14 + 0.28 * lwLift) + topDrop * 0.5);
         ctx.lineTo(eyeW * 0.84, -hh * 0.14 + topDrop * 0.5);
         ctx.quadraticCurveTo(-eyeW * 0.08, -hh * 0.52 + topDrop, -eyeW * 0.74, hh * 0.22);
         ctx.closePath();
@@ -2149,7 +2241,7 @@ export function paintAnimeFaceTex(opts: AnimeFaceOpts = {}): THREE.CanvasTexture
 
         // Delicate outer upper lash flicks
         ctx.strokeStyle = lashCol;
-        ctx.lineWidth = 4.2;
+        ctx.lineWidth = 4.2 * lashWeight;
         ctx.lineCap = "round";
         ctx.beginPath();
         ctx.moveTo(eyeW * 0.78, -hh * 0.28 + topDrop * 0.5);
@@ -2160,7 +2252,7 @@ export function paintAnimeFaceTex(opts: AnimeFaceOpts = {}): THREE.CanvasTexture
 
         // Crisp outer corner accent & delicate lower lash line
         ctx.strokeStyle = lashCol;
-        ctx.lineWidth = 5.5;
+        ctx.lineWidth = 5.5 * Math.max(0.7, lashWeight);
         ctx.lineCap = "round";
         ctx.beginPath();
         ctx.moveTo(eyeW * 0.76, hh * 0.22);
@@ -2176,13 +2268,15 @@ export function paintAnimeFaceTex(opts: AnimeFaceOpts = {}): THREE.CanvasTexture
         ctx.stroke();
       }
 
-      // Expressive sharp tapered shonen eyebrow (raises in shock/smug, slashes down in intense/snarl/shout, furrows upward in pain!)
-      const browTilt = intense ? 28 : pain ? -22 : expr === "smirk" || expr === "grin" ? 13 : shock ? -20 : smugClosed ? -8 : expr === "serious" ? 16 : 6;
-      const browLift = shock ? -26 : smugClosed ? -10 : intense ? 8 : 0;
+      // Expressive sharp tapered anime eyebrow (customizable browHeightOffset, browThickness, browSlantOffset!)
+      if (Math.abs(slantRad) > 1e-4) ctx.rotate(-slantRad * 0.55); // Keep brow partially anchored relative to skull while respecting half eye slant
+      const browTilt = (intense ? 28 : pain ? -22 : expr === "smirk" || expr === "grin" ? 13 : shock ? -20 : smugClosed ? -8 : expr === "serious" ? 16 : 6) + browSlantOffset;
+      const browLift = (shock ? -26 : smugClosed ? -10 : intense ? 8 : 0) + browHeightOffset;
+      const bt = browThickness;
       ctx.fillStyle = browCol;
       ctx.beginPath();
-      ctx.moveTo(-eyeW * 0.86, -hh * 0.76 + browTilt + browLift);
-      ctx.quadraticCurveTo(-eyeW * 0.06, -hh * 1.14 - browTilt * 0.28 + browLift, eyeW * 0.92, -hh * 0.88 - browTilt * 0.72 + browLift);
+      ctx.moveTo(-eyeW * 0.86, -hh * (0.64 + 0.12 * bt) + browTilt + browLift);
+      ctx.quadraticCurveTo(-eyeW * 0.06, -hh * (0.94 + 0.20 * bt) - browTilt * 0.28 + browLift, eyeW * 0.92, -hh * (0.74 + 0.14 * bt) - browTilt * 0.72 + browLift);
       ctx.lineTo(eyeW * 0.86, -hh * 0.74 - browTilt * 0.72 + browLift);
       ctx.quadraticCurveTo(-eyeW * 0.04, -hh * 0.94 - browTilt * 0.28 + browLift, -eyeW * 0.80, -hh * 0.58 + browTilt + browLift);
       ctx.closePath();
@@ -2218,8 +2312,11 @@ export function paintAnimeFaceTex(opts: AnimeFaceOpts = {}): THREE.CanvasTexture
     ctx.lineTo(cx + 6, noseY + 10);
     ctx.stroke();
 
-    // 5. Expressive Anime Mouth (10 full expressions + optional live lip-flap override!)
+    // 5. Expressive Anime Mouth (10 full expressions + optional live lip-flap override + horizontal mouthWidthScale!)
     ctx.save();
+    ctx.translate(cx, mouthY);
+    ctx.scale(mouthWScale, 1.0);
+    ctx.translate(-cx, -mouthY);
     ctx.strokeStyle = "#1c0d18";
     ctx.lineWidth = 6.5;
     ctx.lineCap = "round";
@@ -2383,12 +2480,33 @@ const VALID_ANIME_EXPRS = new Set<string>([
 /**
  * Paint a grayscale HDR emissive mask calibrated 1:1 to `paintAnimeFaceTex` irises so power awakenings illuminate ONLY the eyes!
  */
-export function paintAnimeEyeEmissiveTex(opts: Pick<AnimeFaceOpts, "expr" | "blink" | "gaze" | "eyeShape" | "eyeScale"> = {}): THREE.CanvasTexture {
+export function paintAnimeEyeEmissiveTex(
+  opts: Pick<
+    AnimeFaceOpts,
+    | "expr"
+    | "blink"
+    | "gaze"
+    | "eyeShape"
+    | "eyeScale"
+    | "eyeYFrac"
+    | "eyeSpacing"
+    | "eyeWidthScale"
+    | "eyeHeightScale"
+    | "eyeSlant"
+    | "irisScale"
+  > = {}
+): THREE.CanvasTexture {
   const expr: AnimeExpr = opts.expr ?? "smirk";
   const blink = opts.blink ?? false;
   const [gazeX, gazeY] = opts.gaze ?? [0, 0];
   const eyeShape = opts.eyeShape ?? "sharp_shonen";
   const eScale = opts.eyeScale ?? 1.0;
+  const eyeYFrac = opts.eyeYFrac ?? 0.535;
+  const eyeSpacing = opts.eyeSpacing ?? 1.0;
+  const eyeWScale = opts.eyeWidthScale ?? 1.0;
+  const eyeHScale = opts.eyeHeightScale ?? 1.0;
+  const eyeSlant = Math.max(-1.0, Math.min(1.0, opts.eyeSlant ?? 0.15));
+  const irisScale = opts.irisScale ?? 1.0;
 
   return makeCanvasTex(512, 512, (ctx, w, h) => {
     ctx.fillStyle = "#000000";
@@ -2396,19 +2514,21 @@ export function paintAnimeEyeEmissiveTex(opts: Pick<AnimeFaceOpts, "expr" | "bli
     if (blink || expr === "pain" || expr === "smug_closed") return;
 
     const cx = w * 0.5;
-    const eyeY = h * 0.565;
-    const eyeDx = w * 0.168;
-    const eyeW = (eyeShape === "soft_female" ? 64 : 61) * eScale;
-    const eyeH = (eyeShape === "wide_hero" || eyeShape === "soft_female" ? 53 : eyeShape === "narrow_cool" ? 36 : 45) * eScale;
+    const eyeY = h * eyeYFrac;
+    const eyeDx = w * 0.168 * eyeSpacing;
+    const eyeW = (eyeShape === "soft_female" ? 64 : 61) * eScale * eyeWScale;
+    const eyeH = (eyeShape === "wide_hero" || eyeShape === "soft_female" ? 53 : eyeShape === "narrow_cool" ? 36 : 45) * eScale * eyeHScale;
     const topDrop = expr === "intense" || expr === "snarl" || expr === "shout" ? 7 : expr === "shock" ? -6 : expr === "serious" ? 3 : 0;
     const openMul = expr === "shock" ? 1.18 : expr === "intense" || expr === "snarl" || expr === "shout" ? 0.88 : expr === "serious" ? 0.94 : 1.0;
     const hh = eyeH * openMul;
     const shock = expr === "shock";
+    const slantRad = -eyeSlant * 0.19;
 
     for (const s of [-1, 1]) {
       ctx.save();
       ctx.translate(cx + s * eyeDx, eyeY);
       ctx.scale(s, 1);
+      if (Math.abs(slantRad) > 1e-4) ctx.rotate(slantRad);
       ctx.beginPath();
       ctx.moveTo(-eyeW * 0.76, hh * 0.18);
       ctx.quadraticCurveTo(-eyeW * 0.12, -hh * 0.62 + topDrop, eyeW * 0.84, -hh * 0.28 + topDrop * 0.5);
@@ -2421,8 +2541,9 @@ export function paintAnimeEyeEmissiveTex(opts: Pick<AnimeFaceOpts, "expr" | "bli
       const gyClamped = Math.max(-1, Math.min(1, gazeY));
       const ix = -eyeW * 0.03 + s * gxClamped * eyeW * 0.30;
       const iy = hh * 0.04 + topDrop * 0.25 - gyClamped * hh * 0.24;
-      const irx = (shock ? 14 : expr === "snarl" ? 21 : 24) * eScale;
-      const iry = (shock ? 15.5 : expr === "snarl" ? 24 : 27) * eScale;
+      const iScaleCombined = eScale * irisScale * Math.min(eyeWScale, eyeHScale * 1.12);
+      const irx = (shock ? 14 : expr === "snarl" ? 21 : 24) * iScaleCombined;
+      const iry = (shock ? 15.5 : expr === "snarl" ? 24 : 27) * iScaleCombined;
 
       const ig = ctx.createRadialGradient(ix, iy, irx * 0.25, ix, iy, irx);
       ig.addColorStop(0.0, "#444444");
@@ -2527,6 +2648,12 @@ export function createAnimeFaceController(
         gaze: [gx, gy],
         eyeShape: baseOpts.eyeShape,
         eyeScale: baseOpts.eyeScale,
+        eyeYFrac: baseOpts.eyeYFrac,
+        eyeSpacing: baseOpts.eyeSpacing,
+        eyeWidthScale: baseOpts.eyeWidthScale,
+        eyeHeightScale: baseOpts.eyeHeightScale,
+        eyeSlant: baseOpts.eyeSlant,
+        irisScale: baseOpts.irisScale,
       });
       const activeEm = boundMat?.uniforms?.uEmissiveMap?.value as THREE.Texture | null | undefined;
       lruSet(emCache, key, tex, activeEm);
@@ -2615,14 +2742,170 @@ export function createAnimeFaceController(
  *   - Real 3D sculpted anime nose protruding cleanly in 3/4 & side profile!
  *   - Real 3D sculpted anime ears with inner concha recess & ink outline!
  */
-const HEAD_ARCHETYPE_DEFAULTS: Record<
-  AnimeHeadArchetype,
-  { scale: number; widthScale: number; jawSharpness: number; noseScale: number; earScale: number }
-> = {
-  shonen_male: { scale: 1.0, widthScale: 0.96, jawSharpness: 1.05, noseScale: 1.0, earScale: 1.0 },
-  female_anime: { scale: 0.96, widthScale: 0.94, jawSharpness: 1.14, noseScale: 0.72, earScale: 0.90 },
-  muscular_boss: { scale: 1.06, widthScale: 1.08, jawSharpness: 0.80, noseScale: 1.18, earScale: 1.05 },
-  chibi_kid: { scale: 1.16, widthScale: 1.06, jawSharpness: 0.86, noseScale: 0.65, earScale: 0.96 },
+type HeadArchetypeSpec = {
+  scale: number;
+  widthScale: number;
+  jawSharpness: number;
+  faceLength: number;
+  foreheadHeight: number;
+  craniumDepth: number;
+  cheekWidth: number;
+  jawWidth: number;
+  jawHeight: number;
+  jawAngle: number;
+  chinWidth: number;
+  chinForward: number;
+  noseScale: number;
+  noseBridge: number;
+  browRidge: number;
+  earScale: number;
+};
+
+const HEAD_ARCHETYPE_DEFAULTS: Record<AnimeHeadArchetype, HeadArchetypeSpec> = {
+  shonen_male: {
+    scale: 1.0,
+    widthScale: 0.97,
+    jawSharpness: 1.0,
+    faceLength: 1.0,
+    foreheadHeight: 0.92,
+    craniumDepth: 1.0,
+    cheekWidth: 0.98,
+    jawWidth: 0.96,
+    jawHeight: 1.0,
+    jawAngle: 1.0,
+    chinWidth: 0.94,
+    chinForward: 0.0,
+    noseScale: 0.98,
+    noseBridge: 1.0,
+    browRidge: 0.95,
+    earScale: 1.0,
+  },
+  female_anime: {
+    scale: 0.96,
+    widthScale: 0.94,
+    jawSharpness: 1.12,
+    faceLength: 0.94,
+    foreheadHeight: 0.92,
+    craniumDepth: 0.97,
+    cheekWidth: 0.96,
+    jawWidth: 0.85,
+    jawHeight: 0.92,
+    jawAngle: 0.6,
+    chinWidth: 0.82,
+    chinForward: -0.02,
+    noseScale: 0.72,
+    noseBridge: 0.8,
+    browRidge: 0.45,
+    earScale: 0.9,
+  },
+  muscular_boss: {
+    scale: 1.06,
+    widthScale: 1.08,
+    jawSharpness: 0.78,
+    faceLength: 1.08,
+    foreheadHeight: 0.88,
+    craniumDepth: 1.08,
+    cheekWidth: 1.1,
+    jawWidth: 1.24,
+    jawHeight: 1.1,
+    jawAngle: 1.45,
+    chinWidth: 1.44,
+    chinForward: 0.05,
+    noseScale: 1.18,
+    noseBridge: 1.28,
+    browRidge: 1.55,
+    earScale: 1.05,
+  },
+  chibi_kid: {
+    scale: 1.16,
+    widthScale: 1.07,
+    jawSharpness: 0.84,
+    faceLength: 0.82,
+    foreheadHeight: 0.96,
+    craniumDepth: 1.04,
+    cheekWidth: 1.12,
+    jawWidth: 1.02,
+    jawHeight: 0.84,
+    jawAngle: 0.35,
+    chinWidth: 1.15,
+    chinForward: -0.03,
+    noseScale: 0.62,
+    noseBridge: 0.65,
+    browRidge: 0.4,
+    earScale: 0.96,
+  },
+  sleek_bishonen: {
+    scale: 1.0,
+    widthScale: 0.93,
+    jawSharpness: 1.08,
+    faceLength: 1.06,
+    foreheadHeight: 0.9,
+    craniumDepth: 1.01,
+    cheekWidth: 0.92,
+    jawWidth: 0.88,
+    jawHeight: 1.02,
+    jawAngle: 0.95,
+    chinWidth: 0.86,
+    chinForward: 0.0,
+    noseScale: 0.95,
+    noseBridge: 1.12,
+    browRidge: 0.9,
+    earScale: 0.98,
+  },
+  angular_seinen: {
+    scale: 1.02,
+    widthScale: 1.04,
+    jawSharpness: 0.86,
+    faceLength: 1.08,
+    foreheadHeight: 0.9,
+    craniumDepth: 1.05,
+    cheekWidth: 1.02,
+    jawWidth: 1.18,
+    jawHeight: 1.08,
+    jawAngle: 1.38,
+    chinWidth: 1.32,
+    chinForward: 0.04,
+    noseScale: 1.12,
+    noseBridge: 1.25,
+    browRidge: 1.35,
+    earScale: 1.02,
+  },
+  soft_youth: {
+    scale: 0.98,
+    widthScale: 1.02,
+    jawSharpness: 0.92,
+    faceLength: 0.92,
+    foreheadHeight: 0.94,
+    craniumDepth: 1.0,
+    cheekWidth: 1.05,
+    jawWidth: 0.96,
+    jawHeight: 0.9,
+    jawAngle: 0.52,
+    chinWidth: 1.04,
+    chinForward: -0.02,
+    noseScale: 0.82,
+    noseBridge: 0.78,
+    browRidge: 0.65,
+    earScale: 0.96,
+  },
+  tall_elegant: {
+    scale: 0.99,
+    widthScale: 0.93,
+    jawSharpness: 1.04,
+    faceLength: 1.04,
+    foreheadHeight: 0.91,
+    craniumDepth: 0.98,
+    cheekWidth: 0.94,
+    jawWidth: 0.86,
+    jawHeight: 0.98,
+    jawAngle: 0.72,
+    chinWidth: 0.84,
+    chinForward: -0.01,
+    noseScale: 0.82,
+    noseBridge: 0.96,
+    browRidge: 0.55,
+    earScale: 0.92,
+  },
 };
 
 export function buildAnimeHead3D(
@@ -2630,13 +2913,26 @@ export function buildAnimeHead3D(
   faceMat: THREE.Material,
   skinMat: THREE.Material,
   opts: AnimeHeadOpts = {}
-): { group: THREE.Group; headMesh: THREE.Mesh; noseMesh: THREE.Mesh } {
+): { group: THREE.Group; headMesh: THREE.Mesh; noseMesh: THREE.Mesh; occiputSocketMesh?: THREE.Mesh } {
   const arch = HEAD_ARCHETYPE_DEFAULTS[opts.archetype ?? "shonen_male"];
   const sc = (opts.scale ?? 1.0) * arch.scale;
   const ws = opts.widthScale ?? arch.widthScale;
   const js = opts.jawSharpness ?? arch.jawSharpness;
+  const fl = opts.faceLength ?? arch.faceLength;
+  const fh = opts.foreheadHeight ?? arch.foreheadHeight;
+  const cd = opts.craniumDepth ?? arch.craniumDepth;
+  const ckW = opts.cheekWidth ?? arch.cheekWidth;
+  const jwW = opts.jawWidth ?? arch.jawWidth;
+  const jwH = opts.jawHeight ?? arch.jawHeight;
+  const ja = opts.jawAngle ?? arch.jawAngle;
+  const chW = opts.chinWidth ?? arch.chinWidth;
+  const chF = opts.chinForward ?? arch.chinForward;
   const ns = opts.noseScale ?? arch.noseScale;
+  const nb = opts.noseBridge ?? arch.noseBridge;
+  const br = opts.browRidge ?? arch.browRidge;
+  const nTipY = (opts.noseTipY ?? 0) * sc;
   const es = opts.earScale ?? arch.earScale;
+  const nr = opts.neckRadius ?? 1.0;
   const ow = (opts.outline ?? 0.0042) * sc;
   const inkCol =
     opts.outlineColor ??
@@ -2648,55 +2944,105 @@ export function buildAnimeHead3D(
   group.name = "anime_head_3d";
   parent.add(group);
 
-  // Shape helper: superellipse (p=2.22) skull-to-cheek planes + flat front mask (+Z) + razor V-chin + crisp jaw edge!
+  // Versatile skull-to-jaw shaper: superellipse planes tuned by `jawAngle`, clean planar face (+Z), and controlled chin projection (ZERO pelican-beak spike!)
   const makeFaceShape = (frontFlat: number, chinPinch: number, superP = 2.22) => (th: number): [number, number] => {
     const s = Math.sin(th); // +1 front (+Z), -1 back (-Z)
     const c = Math.abs(Math.cos(th)); // +1 sides (±X)
     const isFront = Math.max(0, s);
-    // Superellipse radius factor squares off temples & jaw planes cleanly like hand-drawn anime heads
     const se = relief > 0.01 ? Math.pow(Math.pow(c, superP) + Math.pow(Math.abs(s), superP), -1 / superP) : 1.0;
     const seBlend = 1.0 + (se - 1.0) * Math.min(1.0, relief) * 0.72;
-    // Flatten front face subtly so face reads as clean anime planar mask instead of a balloon
-    const zMul = seBlend * (1.0 - frontFlat * Math.pow(isFront, 1.8) + chinPinch * 0.14 * Math.pow(isFront, 4.0));
-    // Narrow lower front cheeks toward pointed V-chin while keeping back skull natural
-    const xMul = seBlend * (1.0 - chinPinch * 0.24 * Math.pow(isFront, 1.4) + (1.0 - chinPinch) * 0.03 * Math.pow(c, 2.0));
+    const chinZ = chF * 0.055 * chinPinch * Math.pow(isFront, 2.2);
+    const zMul = seBlend * Math.max(0.72, 1.0 - frontFlat * Math.pow(isFront, 1.8) + chinZ);
+    const xMul = seBlend * (1.0 - chinPinch * 0.22 * Math.pow(isFront, 1.4) + (1.0 - chinPinch) * 0.03 * Math.pow(c, 2.0));
     return [xMul, zMul];
   };
 
-  // Upswept side-profile jawline: lifts the back/sides of the lower jaw UP toward the ears so side profile is razor-sharp!
+  // Upswept side-profile jawline: lifts posterior jaw toward mastoid/ears; occiput_socket bridges cleanly below so zero neck gap occurs
   const makeJawLift = (lift: number) => (th: number): number => {
     const s = Math.sin(th); // +1 chin front, 0 ears, -1 back of neck
     const backFactor = Math.max(0, Math.min(1, (0.45 - s) / 1.45));
     return lift * Math.pow(backFactor, 1.35) * sc;
   };
 
-  // 14-ring Shonen Shield-Head Contour (y = 0.000 graceful pointed V-chin -> y = 0.262 cranium crown)
-  const rings: RingSpec[] = [
-    { y: 0.000 * sc, rx: (0.009 / js) * ws * sc, rz: 0.012 * sc, zOff: 0.045 * sc, yMod: makeJawLift(0.044) },
-    { y: 0.010 * sc, rx: (0.026 / js) * ws * sc, rz: 0.029 * sc, zOff: 0.042 * sc, shape: makeFaceShape(0.04, 0.78), yMod: makeJawLift(0.042) },
-    { y: 0.032 * sc, rx: (0.056 / Math.sqrt(js)) * ws * sc, rz: 0.060 * sc, zOff: 0.030 * sc, shape: makeFaceShape(0.07, 0.48), yMod: makeJawLift(0.034) },
-    // Crisp anime jaw corner (gonion) where vertical temple planes break cleanly inward to V-chin!
-    { y: 0.064 * sc, rx: 0.084 * ws * sc, rz: 0.086 * sc, zOff: 0.014 * sc, shape: makeFaceShape(0.11, 0.20), yMod: makeJawLift(0.018) },
-    { y: 0.094 * sc, rx: 0.092 * ws * sc, rz: 0.096 * sc, zOff: 0.005 * sc, shape: makeFaceShape(0.13, 0.05), yMod: makeJawLift(0.008) },
-    // Eye socket / cheekbone plane (flattest front mask so large eyes sit clean!)
-    { y: 0.124 * sc, rx: 0.095 * ws * sc, rz: 0.100 * sc, zOff: 0.000 * sc, shape: makeFaceShape(0.14, 0.0) },
-    // Subtle brow ridge & flat vertical temples
-    { y: 0.154 * sc, rx: 0.096 * ws * sc, rz: 0.104 * sc, zOff: -0.004 * sc, shape: makeFaceShape(0.11, 0.0) },
-    { y: 0.184 * sc, rx: 0.094 * ws * sc, rz: 0.105 * sc, zOff: -0.008 * sc, shape: makeFaceShape(0.07, 0.0) },
-    { y: 0.212 * sc, rx: 0.086 * ws * sc, rz: 0.098 * sc, zOff: -0.011 * sc, shape: makeFaceShape(0.03, 0.0) },
-    { y: 0.236 * sc, rx: 0.068 * ws * sc, rz: 0.080 * sc, zOff: -0.012 * sc },
-    { y: 0.252 * sc, rx: 0.040 * ws * sc, rz: 0.048 * sc, zOff: -0.010 * sc },
-    { y: 0.259 * sc, rx: 0.012 * ws * sc, rz: 0.015 * sc, zOff: -0.008 * sc },
+  const browY = 0.148 * fl * sc;
+  const baseRings: RingSpec[] = [
+    {
+      y: 0.0 * sc,
+      rx: (0.011 * chW / js) * ws * sc,
+      rz: (0.013 + 0.003 * Math.max(0, chW - 1)) * cd * sc,
+      zOff: (0.036 + chF * 0.008) * cd * sc,
+      yMod: makeJawLift(0.038 * jwH),
+    },
+    {
+      y: 0.012 * fl * sc,
+      rx: (0.030 * chW / Math.pow(js, 0.72)) * ws * sc,
+      rz: 0.031 * cd * sc,
+      zOff: (0.034 + chF * 0.006) * cd * sc,
+      shape: makeFaceShape(0.05, 0.72 / Math.max(0.75, chW), 2.05 + 0.25 * ja),
+      yMod: makeJawLift(0.036 * jwH),
+    },
+    {
+      y: 0.034 * fl * sc,
+      rx: (0.058 * (0.45 * chW + 0.55 * jwW) / Math.pow(js, 0.42)) * ws * sc,
+      rz: 0.060 * cd * sc,
+      zOff: (0.025 + chF * 0.003) * cd * sc,
+      shape: makeFaceShape(0.08, 0.42, 2.12 + 0.34 * ja),
+      yMod: makeJawLift(0.029 * jwH),
+    },
+    // Gonion jaw corner — crisp squared seinen vs soft youthful curve controlled by jawWidth/jawHeight/jawAngle
+    {
+      y: 0.064 * fl * jwH * sc,
+      rx: 0.084 * jwW * ws * sc,
+      rz: 0.086 * cd * sc,
+      zOff: 0.013 * cd * sc,
+      shape: makeFaceShape(0.11, 0.16, 2.15 + 0.38 * ja),
+      yMod: makeJawLift(0.016 * jwH),
+    },
+    {
+      y: 0.094 * fl * sc,
+      rx: 0.092 * (0.45 * jwW + 0.55 * ckW) * ws * sc,
+      rz: 0.096 * cd * sc,
+      zOff: 0.005 * cd * sc,
+      shape: makeFaceShape(0.13, 0.04, 2.18 + 0.20 * ja),
+      yMod: makeJawLift(0.007 * jwH),
+    },
+    // Eye socket / cheekbone plane
+    {
+      y: 0.122 * fl * sc,
+      rx: 0.095 * ckW * ws * sc,
+      rz: 0.100 * cd * sc,
+      zOff: 0.0 * sc,
+      shape: makeFaceShape(0.14, 0.0, 2.22),
+    },
+    // Brow ridge & vertical temples (foreheadHeight compacts or elongates cranium cleanly above browY!)
+    {
+      y: browY,
+      rx: 0.096 * (0.4 + 0.6 * ckW) * ws * sc,
+      rz: 0.104 * cd * sc,
+      zOff: -0.004 * cd * sc,
+      shape: makeFaceShape(0.11, 0.0, 2.22),
+    },
+    { y: browY + 0.029 * fh * sc, rx: 0.094 * ws * sc, rz: 0.105 * cd * sc, zOff: -0.008 * cd * sc, shape: makeFaceShape(0.07, 0.0, 2.20) },
+    { y: browY + 0.056 * fh * sc, rx: 0.085 * ws * sc, rz: 0.097 * cd * sc, zOff: -0.011 * cd * sc, shape: makeFaceShape(0.03, 0.0, 2.12) },
+    { y: browY + 0.079 * fh * sc, rx: 0.067 * ws * sc, rz: 0.079 * cd * sc, zOff: -0.012 * cd * sc },
+    { y: browY + 0.094 * fh * sc, rx: 0.039 * ws * sc, rz: 0.047 * cd * sc, zOff: -0.010 * cd * sc },
+    { y: browY + 0.101 * fh * sc, rx: 0.012 * ws * sc, rz: 0.015 * cd * sc, zOff: -0.008 * cd * sc },
   ];
+
+  let rings: RingSpec[] = baseRings;
+  if (typeof opts.customRings === "function") {
+    rings = opts.customRings(baseRings);
+  } else if (Array.isArray(opts.customRings)) {
+    rings = baseRings.map((r, idx) => (opts.customRings as Partial<RingSpec>[])[idx] ? { ...r, ...(opts.customRings as Partial<RingSpec>[])[idx] } : r);
+  }
 
   const headGeo = loftRings(rings, 40);
 
-  // Apply subtle analytic 3D anime facial relief (cheekbone fullness, eye-socket recess, brow, upper/lower lip & chin)
-  // Strictly gentle (1.2-3.0mm) so planar front face UVs remain undistorted while 3/4 & profile angles read crisp!
+  // Compute actual sculpted head bounds for aligned analytic relief & distortion-free planar UV projection
   const posAttr = headGeo.attributes.position as THREE.BufferAttribute;
   const uvAttr = headGeo.attributes.uv as THREE.BufferAttribute;
-  const faceHalfW = 0.096 * ws * sc;
-  const headH = 0.259 * sc;
+  const faceHalfW = Math.max(0.05 * sc, ...rings.map((r) => r.rx));
+  const headH = Math.max(0.14 * sc, rings[rings.length - 1].y);
   if (relief > 0.01) {
     const g2 = (v: number, c: number, s: number) => Math.exp(-Math.pow((v - c) / s, 2));
     for (let i = 0; i < posAttr.count; i++) {
@@ -2704,14 +3050,13 @@ export function buildAnimeHead3D(
       const y = posAttr.getY(i);
       const z = posAttr.getZ(i);
       if (z <= 0.015 * sc) continue;
-      // Smooth wide-kernel relief (sigma >= ring spacing) so 3/4 silhouette gains subtle anime cheek/brow/socket planes with zero chin creasing!
       const yn = (y / headH) * 2.0 - 1.0;
       const xn = x / Math.max(1e-4, faceHalfW);
       const frontWeight = Math.min(1.0, Math.max(0.0, (z - 0.015 * sc) / (0.068 * sc)));
       const cheek = 0.0020 * g2(yn, -0.22, 0.18) * g2(Math.abs(xn), 0.44, 0.25);
       const socket = -0.0022 * g2(yn, 0.04, 0.15) * g2(Math.abs(xn), 0.40, 0.26);
-      const brow = 0.0018 * g2(yn, 0.22, 0.14) * g2(xn, 0.0, 0.48);
-      const chinSoft = 0.0014 * g2(yn, -0.82, 0.16) * g2(xn, 0.0, 0.28);
+      const brow = 0.0018 * br * g2(yn, 0.22, 0.14) * g2(xn, 0.0, 0.48);
+      const chinSoft = (0.0006 + Math.max(0, chF) * 0.0010) * g2(yn, -0.82, 0.16) * g2(xn, 0.0, 0.28);
       const dz = (cheek + socket + brow + chinSoft) * sc * relief * frontWeight;
       posAttr.setZ(i, z + dz);
     }
@@ -2719,18 +3064,16 @@ export function buildAnimeHead3D(
     headGeo.computeVertexNormals();
   }
 
-  // Override UVs with distortion-free PLANAR FRONT-FACE PROJECTION so 76% of the 1024px texture maps flat onto the face!
+  // Override UVs with distortion-free PLANAR FRONT-FACE PROJECTION calibrated dynamically to headH & faceHalfW!
   for (let i = 0; i < posAttr.count; i++) {
     const x = posAttr.getX(i);
     const y = posAttr.getY(i);
     const z = posAttr.getZ(i);
     if (z > -0.012 * sc) {
-      // Smooth front planar projection (zero cylindrical squishing around cheeks!)
       const u = Math.max(0.04, Math.min(0.96, 0.5 + x / (faceHalfW * 2.42)));
       const v = Math.max(0.02, Math.min(0.98, y / headH));
       uvAttr.setXY(i, u, v);
     } else {
-      // Back & underside of skull sample clean skin corner of face texture!
       uvAttr.setXY(i, 0.02, 0.96);
     }
   }
@@ -2738,16 +3081,32 @@ export function buildAnimeHead3D(
 
   const headMesh = addPart(group, headGeo, faceMat, { outline: ow, outlineColor: inkCol, name: "anime_head_mesh" });
 
-  // Real 3D Sculpted Multi-Facet Anime Nose (radix blend + sleek dorsal ridge + crisp tip & alar wings!)
+  // Continuous sub-cranial occipital neck socket embedded under posterior skull base (prevents floating gap in 3/4 & profile poses!)
+  let occiputSocketMesh: THREE.Mesh | undefined;
+  if (opts.neckSocket !== false) {
+    const sockRings: RingSpec[] = [
+      { y: -0.014 * sc, rx: 0.0425 * nr * sc, rz: 0.0445 * nr * sc, zOff: -0.020 * cd * sc },
+      { y: 0.018 * fl * sc, rx: 0.0435 * nr * sc, rz: 0.0465 * nr * sc, zOff: -0.020 * cd * sc },
+      { y: 0.050 * fl * sc, rx: 0.049 * nr * ws * sc, rz: 0.054 * nr * cd * sc, zOff: -0.018 * cd * sc },
+      { y: 0.080 * fl * sc, rx: 0.056 * nr * ws * sc, rz: 0.064 * nr * cd * sc, zOff: -0.015 * cd * sc },
+    ];
+    occiputSocketMesh = addPart(group, loftRings(sockRings, 20), skinMat, {
+      outline: ow * 0.72,
+      outlineColor: inkCol,
+      name: "occiput_socket",
+    });
+  }
+
+  // Real 3D Sculpted Multi-Facet Anime Nose (parameterized bridge height, nasal tip vertical offset, and dorsal width)
   const noseGeo = new THREE.BufferGeometry();
   const nw = 0.011 * ns * sc;
-  const nhRadix = 0.129 * sc;
-  const nhBridge = 0.105 * sc;
-  const nhTip = 0.084 * sc;
-  const nhBot = 0.075 * sc;
-  const nzBase = 0.084 * sc;
-  const nzMid = (0.085 + 0.014 * ns) * sc;
-  const nzTip = (0.088 + 0.025 * ns) * sc;
+  const nhRadix = (0.129 * fl + nTipY * 0.35) * sc;
+  const nhBridge = (0.105 * fl + nTipY * 0.7) * sc;
+  const nhTip = (0.084 * fl) * sc + nTipY;
+  const nhBot = (0.075 * fl) * sc + nTipY * 0.7;
+  const nzBase = (0.084 - 0.002 * (1 - cd)) * cd * sc;
+  const nzMid = (0.085 + 0.014 * ns * nb) * cd * sc;
+  const nzTip = (0.088 + 0.025 * ns) * cd * sc;
   const nVerts = new Float32Array([
     0, nhRadix, nzBase + 0.0025 * sc,              // 0: radix bridge top
     0, nhBridge, nzMid,                             // 1: upper dorsal crest
@@ -2777,7 +3136,7 @@ export function buildAnimeHead3D(
     name: "anime_nose_3d",
   });
 
-  // Real 3D Sculpted Anime Ears (tapered lobe + outer helix C-rim + diagonal antihelix ridge + recessed concha bowl!)
+  // Real 3D Sculpted Anime Ears (aligned dynamically to cheek/jaw height & half-width!)
   if (es > 0.01) {
     const earShadeMat = makeAnimeMat({
       color: "#d49c7c",
@@ -2787,9 +3146,10 @@ export function buildAnimeHead3D(
       sssColor: "#eb6f54",
       sssStrength: 0.18,
     });
+    const earXBase = Math.max(0.080 * ws * sc, faceHalfW * 0.96);
     for (const side of [-1, 1] as const) {
       const earGrp = new THREE.Group();
-      earGrp.position.set(side * (faceHalfW * 0.96), 0.102 * sc, -0.006 * sc);
+      earGrp.position.set(side * earXBase, 0.102 * fl * sc, -0.006 * cd * sc);
       earGrp.rotation.set(0.06, -side * 0.42, -side * 0.14);
       group.add(earGrp);
 
@@ -2840,7 +3200,66 @@ export function buildAnimeHead3D(
     }
   }
 
-  return { group, headMesh, noseMesh };
+  return { group, headMesh, noseMesh, occiputSocketMesh };
+}
+
+export type AnimeNeckOpts = {
+  /** Scale multiplier matching `buildAnimeHead3D`'s effective scale (default 1.0) */
+  headScale?: number;
+  /** Thickness multiplier for slender vs broad neck columns (default 1.0) */
+  radiusScale?: number;
+  /** Posterior Z alignment relative to head pivot (default -0.020 * headScale so chin projects cleanly forward) */
+  neckOffsetZ?: number;
+  /** Trapezius / clavicle base flare multiplier where neck joins collar/chest (default 1.0) */
+  collarFlare?: number;
+  /** Outline thickness (default 0.0034) */
+  outline?: number;
+  /** Chromatic ink color matching skin */
+  outlineColor?: string;
+  /** Mesh name (default "neck") */
+  name?: string;
+};
+
+/**
+ * Build a continuous anatomical anime neck column that flares cleanly into the trapezius/collar below and embeds
+ * deeply (`headJoint.position.y + 0.115 * headScale`) inside the closed skull cranium above — guaranteeing ZERO
+ * floating air gap behind the jaw or occiput even under extreme head pitch, yaw, or tilt!
+ */
+export function buildAnimeNeck3D(
+  neckJoint: THREE.Object3D,
+  headJoint: THREE.Object3D,
+  skinMat: THREE.Material,
+  opts: AnimeNeckOpts = {}
+): { mesh: THREE.Mesh; topY: number; baseY: number } {
+  const hs = opts.headScale ?? 1.0;
+  const rs = opts.radiusScale ?? 1.0;
+  const headY = Math.max(0.06 * hs, headJoint.position.y || 0.095 * hs);
+  const zOff = opts.neckOffsetZ ?? -0.020 * hs;
+  const flare = opts.collarFlare ?? 1.0;
+  const baseY = -0.024 * hs;
+  const topY = headY + 0.115 * hs;
+
+  const neckRings: RingSpec[] = [
+    { y: baseY, rx: 0.066 * rs * flare * hs, rz: 0.054 * rs * flare * hs, zOff: zOff * 0.65 },
+    { y: 0.015 * hs, rx: 0.047 * rs * hs, rz: 0.046 * rs * hs, zOff: zOff * 0.85 },
+    { y: headY * 0.55, rx: 0.041 * rs * hs, rz: 0.043 * rs * hs, zOff },
+    { y: headY, rx: 0.041 * rs * hs, rz: 0.043 * rs * hs, zOff },
+    { y: headY + 0.055 * hs, rx: 0.043 * rs * hs, rz: 0.045 * rs * hs, zOff },
+    { y: topY, rx: 0.045 * rs * hs, rz: 0.046 * rs * hs, zOff },
+  ];
+
+  const inkCol =
+    opts.outlineColor ??
+    (skinMat.userData?.outlineColor as string | undefined) ??
+    deriveInkColor("#f2c7aa", "#1c0e20", 0.42);
+
+  const mesh = addPart(neckJoint, loftRings(neckRings, 20), skinMat, {
+    outline: opts.outline ?? 0.0034,
+    outlineColor: inkCol,
+    name: opts.name ?? "neck",
+  });
+
+  return { mesh, topY, baseY };
 }
 
 export type ModularFaceExpr = AnimeExpr | "surprise" | "fear" | "effort" | "relief";

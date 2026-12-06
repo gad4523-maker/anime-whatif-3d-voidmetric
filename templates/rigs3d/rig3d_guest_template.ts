@@ -20,6 +20,7 @@ import {
   applyXRayMode,
   attachBoneVisualizer,
   buildAnimeHead3D,
+  buildAnimeNeck3D,
   buildHand3D,
   buildSkinnedLimb,
   createAnimeFaceController,
@@ -56,6 +57,7 @@ export function buildGuestRig3D(opts?: { intense?: boolean; claws?: boolean; exp
   });
 
   const defaultExpr: AnimeExpr = opts?.expr ?? (opts?.intense ? "snarl" : "smirk");
+  // Customize per-character eye & brow layout from `ref_pack/` (never leave default generic face across characters!)
   const faceCtrl = createAnimeFaceController({
     skinColor: "#f5d0b5",
     skinShade: "#d49a7c",
@@ -66,6 +68,17 @@ export function buildGuestRig3D(opts?: { intense?: boolean; claws?: boolean; exp
     expr: defaultExpr,
     eyeShape: "sharp_shonen",
     eyeScale: 1.0,
+    eyeYFrac: 0.535, // balanced anime eye line (lower value raises eyes to reduce empty forehead!)
+    eyeSpacing: 1.0,
+    eyeWidthScale: 1.02,
+    eyeHeightScale: 0.94,
+    eyeSlant: 0.22, // positive = crisp tsurime outer lift; negative = softer tareme eyes
+    irisScale: 0.92,
+    lashWeight: 1.0,
+    browHeightOffset: -4,
+    browThickness: 1.0,
+    mouthWidthScale: 0.96,
+    cheekBlush: 0.35, // set 0 for cool/stoic characters; higher for youthful/warm leads
   });
 
   const mFace = makeAnimeMat({
@@ -291,58 +304,73 @@ export function buildGuestRig3D(opts?: { intense?: boolean; claws?: boolean; exp
     });
   }
 
-  // Slender anatomical anime neck extending cleanly into skull base
-  addPart(neck, sculptLimbGeo(0.165, 0.044, 0.043, 0.052), mSkin, {
-    pos: [0, 0.148, -0.014],
+  // Continuous anatomical anime neck flaring cleanly into chest/collar below and seating deeply inside skull base above (ZERO profile gap!)
+  buildAnimeNeck3D(neck, head, mSkin, {
+    headScale: 1.0,
+    radiusScale: 1.0,
+    neckOffsetZ: -0.020,
+    collarFlare: 1.0,
     outline: 0.0034,
     outlineColor: skinInk,
-    name: "neck",
   });
 
-  // ---- STUDIO 3D ANIME HEAD (Multi-Zone SDF Shadow + Jewel Eyes + Sculpted Multi-Facet Nose & Helix Ears!) ----
+  // ---- STUDIO 3D ANIME HEAD (Customize archetype + jaw/chin/cheek/brow/nose proportions to match target character's ref_pack!) ----
   buildAnimeHead3D(head, mFace, mSkin, {
+    archetype: "shonen_male",
     scale: 1.0,
-    widthScale: 0.95,
-    jawSharpness: 1.06,
-    noseScale: 1.0,
+    widthScale: 0.97,
+    jawSharpness: 1.02,
+    faceLength: 1.0,
+    foreheadHeight: 0.91,
+    craniumDepth: 1.0,
+    cheekWidth: 0.98,
+    jawWidth: 0.95,
+    jawHeight: 1.0,
+    jawAngle: 1.0,
+    chinWidth: 0.94,
+    chinForward: 0.0,
+    noseScale: 0.98,
+    noseBridge: 1.04,
+    browRidge: 0.95,
     earScale: 1.0,
+    neckSocket: true,
     outline: 0.0038,
     outlineColor: skinInk,
   });
 
-  // ---- Sculpted Crown Cap (Curved Hairline, ZERO Forehead Bowl-Cut Line!) + Layered Beveled Hair Ribbons ----
+  // ---- Sculpted Crown Cap (Curved Hairline framing natural forehead height!) + Layered Beveled Hair Ribbons ----
   const hairCapRings: RingSpec[] = [
     {
-      y: 0.165,
+      y: 0.155,
       rx: 0.098,
       rz: 0.106,
       zOff: -0.009,
-      // Front hairline arches high behind upper bangs so bangs drape cleanly with zero exposed cap edge!
-      yMod: (th) => (Math.sin(th) > 0 ? 0.036 * Math.sin(th) : -0.068 * Math.pow(-Math.sin(th), 0.9)),
+      // Front hairline arches cleanly behind upper bangs so bangs drape natural forehead with zero bald gap!
+      yMod: (th) => (Math.sin(th) > 0 ? 0.026 * Math.sin(th) : -0.068 * Math.pow(-Math.sin(th), 0.9)),
     },
-    { y: 0.205, rx: 0.097, rz: 0.108, zOff: -0.011 },
-    { y: 0.238, rx: 0.082, rz: 0.094, zOff: -0.012 },
-    { y: 0.258, rx: 0.052, rz: 0.062, zOff: -0.010 },
-    { y: 0.268, rx: 0.014, rz: 0.018, zOff: -0.008 },
+    { y: 0.190, rx: 0.097, rz: 0.108, zOff: -0.011 },
+    { y: 0.220, rx: 0.082, rz: 0.094, zOff: -0.012 },
+    { y: 0.240, rx: 0.052, rz: 0.062, zOff: -0.010 },
+    { y: 0.250, rx: 0.014, rz: 0.018, zOff: -0.008 },
   ];
   addPart(head, loftRings(hairCapRings, 32), mHairCrown, { outline: 0.0036, name: "hair_crown_cap" });
 
   // Sweeping Layered Crown & Back Anime Hair Ribbons (natural flow & lush mass, zero thin stick antennas!)
   const crownRibbons: Array<{ pts: [number, number, number][]; w: number; forkAt?: number }> = [
     // Upper crown voluminous swept tufts arching outward/back
-    { pts: [[-0.036, 0.242, -0.02], [-0.108, 0.282, -0.056], [-0.165, 0.268, -0.092]], w: 0.054 },
-    { pts: [[-0.018, 0.252, -0.03], [-0.052, 0.305, -0.072], [-0.088, 0.312, -0.115]], w: 0.058 },
-    { pts: [[0.000, 0.256, -0.035], [0.006, 0.312, -0.078], [0.014, 0.318, -0.122]], w: 0.062 },
-    { pts: [[0.018, 0.252, -0.03], [0.052, 0.305, -0.072], [0.088, 0.312, -0.115]], w: 0.058 },
-    { pts: [[0.036, 0.242, -0.02], [0.108, 0.282, -0.056], [0.165, 0.268, -0.092]], w: 0.054 },
+    { pts: [[-0.036, 0.224, -0.02], [-0.108, 0.264, -0.056], [-0.165, 0.250, -0.092]], w: 0.054 },
+    { pts: [[-0.018, 0.234, -0.03], [-0.052, 0.286, -0.072], [-0.088, 0.294, -0.115]], w: 0.058 },
+    { pts: [[0.000, 0.238, -0.035], [0.006, 0.294, -0.078], [0.014, 0.300, -0.122]], w: 0.062 },
+    { pts: [[0.018, 0.234, -0.03], [0.052, 0.286, -0.072], [0.088, 0.294, -0.115]], w: 0.058 },
+    { pts: [[0.036, 0.224, -0.02], [0.108, 0.264, -0.056], [0.165, 0.250, -0.092]], w: 0.054 },
     // Mid-side volume sweeping behind ears
-    { pts: [[-0.068, 0.206, -0.01], [-0.122, 0.204, -0.036], [-0.148, 0.156, -0.068]], w: 0.048 },
-    { pts: [[0.068, 0.206, -0.01], [0.122, 0.204, -0.036], [0.148, 0.156, -0.068]], w: 0.048 },
+    { pts: [[-0.068, 0.190, -0.01], [-0.122, 0.190, -0.036], [-0.148, 0.146, -0.068]], w: 0.048 },
+    { pts: [[0.068, 0.190, -0.01], [0.122, 0.190, -0.036], [0.148, 0.146, -0.068]], w: 0.048 },
     // Fuller lower back & nape locks overlapping skull down behind neck collar
-    { pts: [[-0.058, 0.162, -0.062], [-0.082, 0.105, -0.096], [-0.068, 0.030, -0.098]], w: 0.044 },
-    { pts: [[-0.022, 0.155, -0.074], [-0.026, 0.092, -0.106], [-0.014, 0.016, -0.105]], w: 0.046 },
-    { pts: [[0.022, 0.155, -0.074], [0.026, 0.092, -0.106], [0.014, 0.016, -0.105]], w: 0.046 },
-    { pts: [[0.058, 0.162, -0.062], [0.082, 0.105, -0.096], [0.068, 0.030, -0.098]], w: 0.044 },
+    { pts: [[-0.058, 0.150, -0.062], [-0.082, 0.098, -0.096], [-0.068, 0.026, -0.098]], w: 0.044 },
+    { pts: [[-0.022, 0.144, -0.074], [-0.026, 0.086, -0.106], [-0.014, 0.014, -0.105]], w: 0.046 },
+    { pts: [[0.022, 0.144, -0.074], [0.026, 0.086, -0.106], [0.014, 0.014, -0.105]], w: 0.046 },
+    { pts: [[0.058, 0.150, -0.062], [0.082, 0.098, -0.096], [0.068, 0.026, -0.098]], w: 0.044 },
   ];
   crownRibbons.forEach((spec, i) => {
     const geo = sculptHairRibbon(
@@ -358,17 +386,17 @@ export function buildGuestRig3D(opts?: { intense?: boolean; claws?: boolean; exp
     addPart(head, geo, mHair, { outline: 0.0032, name: `hair_ribbon_${i}` });
   });
 
-  // Layered Swept Front Fringe Bangs (staggered over upper forehead so ZERO hairline seam shows, parted above eyes!)
+  // Layered Swept Front Fringe Bangs (staggered over upper forehead so ZERO hairline seam shows, parted cleanly above eyes!)
   const bangRibbons: Array<{ pts: [number, number, number][]; w: number; forkAt?: number }> = [
-    { pts: [[-0.072, 0.244, 0.026], [-0.096, 0.194, 0.078], [-0.106, 0.130, 0.072]], w: 0.032 },
-    { pts: [[-0.042, 0.252, 0.036], [-0.060, 0.204, 0.096], [-0.064, 0.148, 0.094]], w: 0.034 },
-    { pts: [[-0.014, 0.256, 0.042], [-0.022, 0.208, 0.104], [-0.004, 0.148, 0.104]], w: 0.036, forkAt: 0.68 },
-    { pts: [[0.018, 0.256, 0.042], [0.028, 0.206, 0.104], [0.038, 0.150, 0.100]], w: 0.034 },
-    { pts: [[0.046, 0.250, 0.034], [0.068, 0.202, 0.094], [0.074, 0.144, 0.090]], w: 0.033 },
-    { pts: [[0.072, 0.242, 0.026], [0.096, 0.192, 0.078], [0.104, 0.128, 0.072]], w: 0.032 },
+    { pts: [[-0.072, 0.226, 0.026], [-0.096, 0.180, 0.078], [-0.106, 0.122, 0.072]], w: 0.032 },
+    { pts: [[-0.042, 0.234, 0.036], [-0.060, 0.190, 0.096], [-0.064, 0.138, 0.094]], w: 0.034 },
+    { pts: [[-0.014, 0.238, 0.042], [-0.022, 0.194, 0.104], [-0.004, 0.138, 0.104]], w: 0.036, forkAt: 0.68 },
+    { pts: [[0.018, 0.238, 0.042], [0.028, 0.192, 0.104], [0.038, 0.140, 0.100]], w: 0.034 },
+    { pts: [[0.046, 0.232, 0.034], [0.068, 0.188, 0.094], [0.074, 0.134, 0.090]], w: 0.033 },
+    { pts: [[0.072, 0.224, 0.026], [0.096, 0.178, 0.078], [0.104, 0.120, 0.072]], w: 0.032 },
     // Slim temple side-locks framing jawline cleanly while keeping sculpted ears visible!
-    { pts: [[-0.088, 0.204, 0.026], [-0.102, 0.132, 0.062], [-0.078, 0.056, 0.066]], w: 0.022 },
-    { pts: [[0.088, 0.204, 0.026], [0.102, 0.132, 0.062], [0.078, 0.056, 0.066]], w: 0.022 },
+    { pts: [[-0.088, 0.190, 0.026], [-0.102, 0.126, 0.062], [-0.078, 0.052, 0.066]], w: 0.022 },
+    { pts: [[0.088, 0.190, 0.026], [0.102, 0.126, 0.062], [0.078, 0.052, 0.066]], w: 0.022 },
   ];
   bangRibbons.forEach((spec, i) => {
     const geo = sculptHairRibbon(

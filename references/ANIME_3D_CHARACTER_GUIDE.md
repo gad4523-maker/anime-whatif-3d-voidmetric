@@ -60,7 +60,7 @@ From verified Manga/Databook/Anime references (and any user-supplied 2D sheets),
 1. **Canon Height & Proportions:**
    - Standard adult shonen/seinen male: `1.74–1.88 m` (reference Channel MC is `~1.72–1.74 m`).
    - Female anime lead: `1.58–1.70 m`; compact/kid: `1.25–1.45 m`; towering boss: `1.95–2.30 m`.
-   - Choose `headArchetype`: `"shonen_male" | "female_anime" | "muscular_boss" | "chibi_kid"`.
+   - Choose `headArchetype`: `"shonen_male" | "female_anime" | "muscular_boss" | "chibi_kid" | "sleek_bishonen" | "angular_seinen" | "soft_youth" | "tall_elegant"` **and** customize continuous facial landmarks from `ref_pack/` (`faceLength`, `foreheadHeight`, `cheekWidth`, `jawWidth`, `jawAngle`, `chinWidth`, `chinForward`, `eyeYFrac`, `eyeSlant`, `irisScale`, `mouthWidthScale`, `cheekBlush`) — **NEVER** copy template defaults verbatim so two characters never share the same generic face!
 2. **Exact Grounding Math (Mandatory `y = 0` Feet):**
    ```text
    hips.y = thighLen + shinLen + bootSoleDrop
@@ -176,13 +176,13 @@ root
 
 ---
 
-### Step 3 — Build the Studio 3D Head & 10-Expression Face Controller
+### Step 3 — Build the Studio 3D Head, Seamless Neck & 10-Expression Face Controller
 1. **Configure `createAnimeFaceController` first** (and bind `faceCtrl.attachMaterial(mFace)`):
-   - Always pass character-accurate `skinColor`, `skinShade`, 3-stop iris palette (`irisColor`, `irisInnerColor`, `irisDarkColor`), `browColor`, `lashColor`, and `eyeShape`.
+   - Always pass character-accurate `skinColor`, `skinShade`, 3-stop iris palette (`irisColor`, `irisInnerColor`, `irisDarkColor`), `browColor`, `lashColor`, and `eyeShape`, PLUS per-character facial layout knobs tuned to `ref_pack/`: `eyeYFrac` (`~0.535`, lower values raise eyes and eliminate tall empty foreheads), `eyeSpacing`, `eyeWidthScale`, `eyeHeightScale`, `eyeSlant` (`+` tsurime vs `-` tareme), `irisScale`, `lashWeight`, `browHeightOffset`, `browThickness`, `browSlantOffset`, `mouthWidthScale`, `cheekBlush` (`0` for cold/stoic characters).
    - Use **`customDraw(ctx, w, h, L)`** for **every permanent face feature** (scars, stone cracks, cheek tattoos, facial hair, freckles, elder wrinkles) using `L.cx`, `L.eyeY`, `L.eyeDx`, `L.eyeW`, `L.eyeH`, `L.noseY`, `L.mouthY` so features survive across all 10 expressions and blinks!
-2. **Sculpt the 3D Head (`buildAnimeHead3D`):**
-   - Pass `{ archetype, scale, widthScale, jawSharpness, noseScale, earScale, outline: 0.0036, outlineColor: skinInk }`.
-   - Remember to bridge the neck cleanly (`sculptLimbGeo(0.16, ...)` positioned inside the jaw base at `zOff: -0.012`) so side-profile and upward camera tilts show zero gap under the chin!
+2. **Sculpt the 3D Head (`buildAnimeHead3D`) & Continuous Neck (`buildAnimeNeck3D`):**
+   - Tailor `{ archetype, scale, widthScale, jawSharpness, faceLength, foreheadHeight, craniumDepth, cheekWidth, jawWidth, jawHeight, jawAngle, chinWidth, chinForward, noseScale, noseBridge, browRidge, earScale, neckSocket: true, outline: 0.0036, outlineColor: skinInk }` (or `customRings`) directly to the character's canon silhouette rather than leaving generic sharp-V-chin defaults.
+   - **MANDATORY Zero-Gap Neck Attachment:** ALWAYS build the neck with **`buildAnimeNeck3D(neck, head, mSkin, { headScale, radiusScale, outline: 0.0034, outlineColor: skinInk })`** (instead of short disconnected cylinders) alongside `neckSocket: true` (default) on `buildAnimeHead3D` so the neck column embeds cleanly up into the skull cranium and the occipital socket seals behind the jaw — zero air gap in 90° profile or upward tilts!
    - If the character wears glasses/visors/masks, curve the frame along the face (`z -= 0.39 * Math.abs(x) ** 1.5`, as proven in `captains.ts` L208) so frames hug the temples instead of floating flat.
 
 ---
@@ -234,7 +234,7 @@ Follow the strict 3-tier hair construction order (inspired by `img2threejs` + `r
 ### Step 8 — Mandatory Stage 4 `CastSheet3D` Visual Self-Critique Gate
 Render all 7 plates (`f0..f6`) of `CastSheet3D` and visually verify every check before touching Stage 5/6:
 - [ ] **`f0` (Guest 4-Panel Turnaround + X-Ray):** Clean grounding at `y = 0` on pedestal; zero bald back-of-head gap in panel 3; octahedral X-ray bones centered inside limbs/torso in panel 4.
-- [ ] **`f1` (Extreme Face & 3/4 Profile Close-Up):** Sharp V-chin & upswept profile jaw; clean 3D nose & ears (no blobby outline); crystal-clear eyes & brows unobstructed by bangs; warm shadow hue (no muddy grey).
+- [ ] **`f1` (Extreme Face & 3/4 Profile Close-Up):** **ZERO floating/disconnected neck gap** behind the jaw or occiput in 90° profile; character-specific jaw/chin/cheek/eye/brow proportions matching `ref_pack/` (never a generic dorito-chin clone or oversized empty forehead); clean 3D nose & ears (no blobby outline); crystal-clear eyes & brows framed cleanly by bangs; warm shadow hue (no muddy grey).
 - [ ] **`f2` & `f3` (MC Turnaround + Scale Lineup):** Guest height accurately scaled next to `~1.74 m` locked Channel MC; cohesive cel shading & outline weights between MC and Guest.
 - [ ] **`f4` & `f5` (8 Live Expressions):** `smirk`, `grin`, `shout`, `shock`, `intense`, `snarl`, `pain`, `smug_closed` all read unmistakably from mobile distance, with `customDraw` scars/markings intact across all 8!
 - [ ] **`f6` (Close-Up Hand Grips, Wrists & Held Props):** Every gripped sword/staff sits cleanly around the hilt *below* any guard (`tsuba`), curled fingers wrap around the handle without clipping through the guard, and active blades/fruits/palm orbs align naturally outward in combat & palm poses!
@@ -248,8 +248,8 @@ All core upgrades bridging our AI-sculpted rigs toward **Hoyoverse / ArcSys 10/1
 
 1. **Shader & Chromatic Outlines (`makeAnimeMat`, `buildAnimeFaceSdfTex`, `getHullMat`, `deriveInkColor`, `addPart`):**
    - Warm Skin SSS Terminator Band (`sssColor`, `sssStrength`, `sssWidth`), 256×256 Multi-Zone 2D SDF Face Shadow Map (`buildAnimeFaceSdfTex`), Selective HDR `emissiveMap`, View-Space MatCap (`matcapMap`, `matcapStrength`), GPU skeletal skinning (`#ifdef USE_SKINNING`), chromatic `outlineColorMix`, screen-space thickness clamping, and `gl_Position.z` anti-artifact bias.
-2. **Close-Up Head, Jewel Eyes & Smooth Gaze (`buildAnimeHead3D`, `paintAnimeFaceTex`, `paintAnimeEyeEmissiveTex`):**
-   - 8-vertex multi-facet sculpted anime nose bridge/tip/alar wings, outer helix + antihelix ear anatomy, radial iris fiber spokes, feathered outer lash flicks, lacrimal inner corner tint, brow furrow ticks, and `0.1`-step smooth iris gaze tracking.
+2. **Close-Up Head, Versatile Morphology, Seamless Neck & Smooth Gaze (`buildAnimeHead3D`, `buildAnimeNeck3D`, `paintAnimeFaceTex`, `paintAnimeEyeEmissiveTex`):**
+   - 8 head archetypes + continuous 3D jaw/chin/cheek/forehead/brow/nose parameters (`faceLength`, `foreheadHeight`, `cheekWidth`, `jawWidth`, `jawAngle`, `chinWidth`, `chinForward`, `noseBridge`, `browRidge`, `customRings`) + per-character 2D eye/brow/mouth layout (`eyeYFrac`, `eyeSpacing`, `eyeWidthScale`, `eyeHeightScale`, `eyeSlant`, `irisScale`, `browHeightOffset`, `browThickness`, `mouthWidthScale`, `cheekBlush`), plus embedded `occiput_socket` + `buildAnimeNeck3D` so 90° profile views never disconnect head from neck, alongside 8-vertex nose, helix ears, radial iris fibers, feathered lashes, and `0.1`-step iris gaze tracking.
 3. **Hair Ribbons, Thickened Garments & Deterministic Painters (`rig3d_core.ts`):**
    - `sculptHairRibbon` (parallel-transport beveled sheets + `forkAt`), `sculptGarmentShell` (open/closed pleated shells with solid wall thickness + inner lining), `paintHairStrandTex`, and `paintClothFoldTex`.
 4. **Anatomical 3-Phalanx Hands (`buildHand3D`):**
