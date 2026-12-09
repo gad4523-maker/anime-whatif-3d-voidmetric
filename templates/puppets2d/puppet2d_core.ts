@@ -24,6 +24,8 @@ export type PuppetExpr =
   | "wince"
   | "smug_closed";
 
+export type HandPose2D = "default" | "open" | "point" | "fist" | "peace";
+
 export type HandSocket2D = {
   root: THREE.Group;
   side: "L" | "R";
@@ -33,6 +35,7 @@ export type PuppetJointKey =
   | "root"
   | "hips"
   | "torso"
+  | "cloakBack"
   | "head"
   | "armL"
   | "armR"
@@ -80,6 +83,8 @@ export type PuppetJoints2D = {
   legR: THREE.Group;
   /** Articulated right knee joint (child of `legR`, rotates `shin_R` + boot). */
   kneeR: THREE.Group;
+  /** Articulated cape/cloak joint behind torso (`zOrder: -4`), swings & billows dynamically! */
+  cloakBack: THREE.Group;
   /** Attach 3D signature props behind the character's head/shoulders (e.g., Mahoraga's spinning 3D Wheel, wings, cape!) */
   backSocket: THREE.Group;
 };
@@ -94,6 +99,12 @@ export type AnimePuppet2D = {
   setSaturation: (sat: number) => void;
   setTint: (hex: THREE.ColorRepresentation) => void;
   setFlipX: (flipped: boolean) => void;
+  /** Live eye-gaze offset (`gx`, `gy` in `-1..+1`; e.g., `setGaze(-0.7, 0)` looks viewer-left toward a punching fist!). */
+  setGaze: (gx: number, gy?: number) => void;
+  /** Swap left/right hand silhouette live (`"default"` = forged SVG hand; `"open"`, `"point"`, `"fist"`, `"peace"` = bold-ink cartoon hands in exact sampled hand/glove color!). */
+  setHandPose: (side: "L" | "R", pose: HandPose2D) => void;
+  /** Live squash-and-stretch elasticity anchored at planted feet (`y = 0`, preserves horizontal flip cleanly!). */
+  setSquash: (sx: number, sy: number) => void;
   /** Orient the 2.5D puppet cleanly toward the camera (`"yaw"` keeps upright billboard; `"locked"` keeps fixed rotation). */
   faceCamera: (cam: THREE.Camera, mode?: "yaw" | "locked") => void;
   dispose: () => void;
@@ -141,6 +152,8 @@ export type ParsedSVGLayers = {
   knees: Record<string, [number, number]>;
   /** Optional normalized `[fx, fy]` foot tip coordinates parsed from `data-foot-x/y` on unbroken `leg_L` / `leg_R` */
   feet: Record<string, [number, number]>;
+  /** Optional sampled hand/glove hex fill colors parsed from `data-hand-color` on `hand_R` / `hand_L` */
+  handColors: Record<string, string>;
   /** Layer IDs tagged `data-full-head="1"` that replace the base `head` layer completely when active */
   fullHeadLayers: string[];
   /** Optional blanked faceplate geometry & sampled colors parsed from `<g id="head" data-code-face="1" ...>` */
@@ -153,6 +166,9 @@ uniform vec2 uBendOrigin;
 uniform vec2 uBendAxis;
 uniform float uBendAngle;
 uniform float uBendRadius;
+uniform float uWaveAmp;
+uniform float uWavePhase;
+uniform float uWaveTopY;
 
 varying vec2 vUv;
 varying vec3 vWorldPos;
@@ -184,6 +200,12 @@ void main() {
       pos.xy = uBendOrigin + center + across * norm;
     }
     // Proximal limb (along <= -uBendRadius): 100% rigid upper arm / thigh
+  }
+  if (uWaveAmp > 0.0001) {
+    float distDown = max(0.0, uWaveTopY - pos.y);
+    float falloff = smoothstep(0.02, 0.52, distDown);
+    pos.x += sin(uWavePhase - distDown * 7.5) * uWaveAmp * falloff;
+    pos.z += cos(uWavePhase * 0.85 - distDown * 6.0) * (uWaveAmp * 0.45) * falloff;
   }
   vec4 wp = modelMatrix * vec4(pos, 1.0);
   vWorldPos = wp.xyz;
@@ -268,6 +290,9 @@ export function makePuppetCardMat(
       uBendAxis: { value: new THREE.Vector2(0, -1) },
       uBendAngle: { value: 0.0 },
       uBendRadius: { value: 0.065 },
+      uWaveAmp: { value: 0.0 },
+      uWavePhase: { value: 0.0 },
+      uWaveTopY: { value: 0.35 },
     },
   });
 }
@@ -313,6 +338,7 @@ export function parseLayeredSVG(svgText: string, filterIds?: string[]): ParsedSV
   const elbows: Record<string, [number, number]> = {};
   const knees: Record<string, [number, number]> = {};
   const feet: Record<string, [number, number]> = {};
+  const handColors: Record<string, string> = {};
   const fullHeadLayers: string[] = [];
   let faceMeta: SVGCodeFaceMeta | undefined;
 
@@ -342,6 +368,8 @@ export function parseLayeredSVG(svgText: string, filterIds?: string[]): ParsedSV
     const fx = readAttrNum(openTag, "data-foot-x");
     const fy = readAttrNum(openTag, "data-foot-y");
     if (fx !== null && fy !== null) feet[id] = [fx, fy];
+    const hc = readAttrStr(openTag, "data-hand-color");
+    if (hc) handColors[id] = hc;
     if (/\bdata-full-head\s*=\s*["'](?:1|true)["']/i.test(openTag)) {
       fullHeadLayers.push(id);
     }
@@ -404,6 +432,8 @@ export function parseLayeredSVG(svgText: string, filterIds?: string[]): ParsedSV
       if (fx !== null && fy !== null && Number.isFinite(Number(fx)) && Number.isFinite(Number(fy))) {
         feet[id] = [Number(fx), Number(fy)];
       }
+      const hc = g.getAttribute("data-hand-color");
+      if (hc) handColors[id] = hc.trim();
       if (g.getAttribute("data-full-head") === "1" || g.getAttribute("data-full-head") === "true") {
         fullHeadLayers.push(id);
       }
@@ -428,7 +458,7 @@ export function parseLayeredSVG(svgText: string, filterIds?: string[]): ParsedSV
       layers[id] = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vbAttr}" width="${viewBox.width}" height="${viewBox.height}">${sharedHeader}${gMarkup}</svg>`;
       layerIds.push(id);
     }
-    if (layerIds.length > 0) return { viewBox, layers, layerIds, pivots, hands, elbows, knees, feet, fullHeadLayers, faceMeta };
+    if (layerIds.length > 0) return { viewBox, layers, layerIds, pivots, hands, elbows, knees, feet, handColors, fullHeadLayers, faceMeta };
   }
 
   // Headless Node fallback: balanced `<g ... id="...">...</g>` extraction + shared `<defs>`/`<style>`
@@ -471,7 +501,7 @@ export function parseLayeredSVG(svgText: string, filterIds?: string[]): ParsedSV
     layerIds.push(id);
   }
 
-  return { viewBox, layers, layerIds, pivots, hands, elbows, knees, feet, fullHeadLayers, faceMeta };
+  return { viewBox, layers, layerIds, pivots, hands, elbows, knees, feet, handColors, fullHeadLayers, faceMeta };
 }
 
 /** Rasterize any standalone SVG markup string into a crisp high-DPI `THREE.CanvasTexture`. */
@@ -539,6 +569,11 @@ export function createPuppetJoints2D(heightM = 1.74): { root: THREE.Group; joint
   backSocket.name = "back_prop_socket";
   backSocket.position.set(0, 0.64 * s, -0.065);
   torso.add(backSocket);
+
+  const cloakBack = new THREE.Group();
+  cloakBack.name = "cloakBack";
+  cloakBack.position.set(0, 0.44 * s, -0.016);
+  torso.add(cloakBack);
 
   const shoulderL = new THREE.Group();
   shoulderL.name = "shoulderL";
@@ -614,6 +649,7 @@ export function createPuppetJoints2D(heightM = 1.74): { root: THREE.Group; joint
     kneeL,
     legR,
     kneeR,
+    cloakBack,
     backSocket,
   };
   return { root, joints };
@@ -643,6 +679,8 @@ export function applyPuppetPose2D(
   joints.legR.rotation.set(0, 0, 0);
   joints.kneeL.rotation.set(0, 0, 0);
   joints.kneeR.rotation.set(0, 0, 0);
+  joints.cloakBack.rotation.set(0, 0, Math.sin(t * 2.2) * 0.025);
+  joints.cloakBack.scale.set(1.0 + Math.sin(t * 2.6) * 0.015, 1, 1);
 
   if (pose === "walk" || pose === "run") {
     const isRun = pose === "run";
@@ -654,6 +692,8 @@ export function applyPuppetPose2D(
     joints.hips.position.y = (isRun ? 0.81 : 0.83) * s + bounce;
     joints.torso.rotation.z = isRun ? -0.10 : -0.04;
     joints.head.rotation.z = isRun ? 0.08 : 0.03;
+    joints.cloakBack.rotation.z = (isRun ? 0.14 : 0.06) + Math.sin(ph - 0.8) * (isRun ? 0.08 : 0.035);
+    joints.cloakBack.scale.set(1.0 + (isRun ? 0.09 : 0.03), 1, 1);
     joints.legR.rotation.z = sw * stride;
     joints.legL.rotation.z = -sw * stride;
     joints.kneeR.rotation.z = Math.max(0, -sw) * (isRun ? 0.92 : 0.48);
@@ -686,6 +726,8 @@ export function applyPuppetPose2D(
     joints.kneeR.rotation.z = 0.24;
     joints.legL.rotation.z = 0.14;
     joints.kneeL.rotation.z = -0.24;
+    joints.cloakBack.rotation.z = Math.sin(t * 9.0) * 0.05;
+    joints.cloakBack.scale.set(1.08, 1, 1);
   } else if (pose === "wince" || pose === "burn") {
     joints.hips.position.y = 0.79 * s;
     joints.torso.rotation.z = 0.06;
@@ -710,6 +752,8 @@ export function applyPuppetPose2D(
     joints.legL.rotation.z = 0.22 * snap;
     joints.kneeL.rotation.z = -0.22 * snap;
     joints.head.rotation.z = 0.06 * snap;
+    joints.cloakBack.rotation.z = 0.16 * snap + Math.sin(t * 14.0) * 0.05;
+    joints.cloakBack.scale.set(1.0 + 0.14 * snap, 1, 1);
   } else if (pose === "power_point" || pose === "cast" || pose === "wake_orb") {
     joints.hips.position.y = 0.81 * s;
     joints.torso.rotation.z = -0.05;
@@ -761,7 +805,7 @@ export function applyPuppetPose2D(
 }
 
 export const DEFAULT_SVG_LAYER_SPECS: SVGLayerSpec[] = [
-  { id: "cloak_back", parent: "torso", zOrder: -4 },
+  { id: "cloak_back", parent: "cloakBack", zOrder: -4 },
   { id: "hair_back", parent: "head", zOrder: -3 },
   // Unbroken smooth GPU-bendable limbs (primary standard: bends smoothly at elbows & knees without cutting!)
   { id: "leg_R", parent: "legR", zOrder: -2 },
@@ -824,11 +868,15 @@ export function drawProceduralFaceCanvas(
     blink: boolean;
     talkOpen: number; // 0 = closed, 0.5 = mid, 1.0 = wide open
     padScale: number;
+    gazeX?: number; // -1 (viewer-left) .. +1 (viewer-right)
+    gazeY?: number; // -1 (down) .. +1 (up)
     drawExtra?: CodeFaceOptions["drawExtra"];
   }
 ): void {
   ctx.clearRect(0, 0, w, h);
   const { eyeColor, powerEyeColor, inkColor: ink, powerEffect, t, blink, talkOpen, padScale } = opts;
+  const userGazeX = Math.max(-1, Math.min(1, opts.gazeX ?? 0));
+  const userGazeY = Math.max(-1, Math.min(1, opts.gazeY ?? 0));
 
   // Inner calibrated face box centered inside padded canvas (padding gives room for tall eye flames & sweat drops!)
   const fw = w / padScale;
@@ -857,27 +905,50 @@ export function drawProceduralFaceCanvas(
   const isGrin = expr === "grin";
   const isPower = isIntense || isShout;
 
-  // Dramatic Saitama-style Serious Series brow-shadow & manga hatch lines behind eyes!
+  // Dramatic Saitama-style Serious Series brow-shadow & organic hand-inked manga hatch lines!
   if ((isIntense || isSerious) && powerEffect === "serious_shadow") {
     ctx.save();
-    const grad = ctx.createLinearGradient(0, fy0 - fh * 0.08, 0, eyeY + fh * 0.14);
-    grad.addColorStop(0, "rgba(18, 16, 26, 0.72)");
-    grad.addColorStop(0.62, "rgba(18, 16, 26, 0.42)");
-    grad.addColorStop(1, "rgba(18, 16, 26, 0.0)");
-    ctx.fillStyle = grad;
+    // Soft arched elliptical gloom shadow (feathers smoothly with zero boxy side edges!)
+    ctx.save();
+    ctx.translate(cx, fy0 + fh * 0.20);
+    ctx.scale(1.22, 0.62);
+    const rg = ctx.createRadialGradient(0, -fh * 0.06, fw * 0.05, 0, 0, fw * 0.42);
+    rg.addColorStop(0.0, "rgba(17, 15, 24, 0.78)");
+    rg.addColorStop(0.58, "rgba(17, 15, 24, 0.46)");
+    rg.addColorStop(0.84, "rgba(17, 15, 24, 0.16)");
+    rg.addColorStop(1.0, "rgba(17, 15, 24, 0.0)");
+    ctx.fillStyle = rg;
     ctx.beginPath();
-    ctx.roundRect(fx0 + fw * 0.06, fy0 - fh * 0.02, fw * 0.88, fh * 0.46, fw * 0.12);
+    ctx.arc(0, 0, fw * 0.44, 0, Math.PI * 2);
     ctx.fill();
-    // Crisp vertical manga intensity hatch strokes across forehead shadow
-    ctx.strokeStyle = "rgba(17, 16, 24, 0.55)";
-    ctx.lineWidth = Math.max(2.2, inkW * 0.36);
-    for (let i = -5; i <= 5; i++) {
-      const hx = cx + i * fw * 0.072;
+    ctx.restore();
+
+    // Organic variable-length, variable-weight manga intensity hatches (feathered smoothly at sides!)
+    for (let i = -8; i <= 8; i++) {
+      const u = i / 8;
+      const arch = 1.0 - u * u * 0.72;
+      const jitter = Math.sin(i * 4.3 + 1.1) * 0.5 + 0.5;
+      const hx = cx + u * fw * 0.39 + Math.sin(i * 7.1) * fw * 0.008;
+      const yTop = fy0 + fh * (0.04 + (1 - arch) * 0.09 + jitter * 0.04);
+      const yBot = eyeY - fh * (0.01 + (1 - arch) * 0.07) + (jitter - 0.5) * fh * 0.06;
+      if (yBot <= yTop + 4) continue;
+      const alpha = (0.28 + 0.42 * arch) * (0.65 + 0.35 * jitter);
+      ctx.strokeStyle = `rgba(17, 15, 24, ${alpha.toFixed(2)})`;
+      ctx.lineWidth = Math.max(1.6, inkW * (0.22 + 0.22 * jitter * arch));
       ctx.beginPath();
-      ctx.moveTo(hx, fy0 + fh * 0.01);
-      ctx.lineTo(hx, eyeY - fh * 0.05 + (Math.abs(i) % 2) * fh * 0.04);
+      ctx.moveTo(hx, yTop);
+      ctx.lineTo(hx, yBot);
       ctx.stroke();
     }
+    // Subtle dark manga nose-bridge & brow-center tension shadow
+    ctx.fillStyle = "rgba(17, 15, 24, 0.34)";
+    ctx.beginPath();
+    ctx.moveTo(cx - fw * 0.06, eyeY - fh * 0.05);
+    ctx.lineTo(cx + fw * 0.06, eyeY - fh * 0.05);
+    ctx.lineTo(cx + fw * 0.024, noseY - fh * 0.02);
+    ctx.lineTo(cx - fw * 0.024, noseY - fh * 0.02);
+    ctx.closePath();
+    ctx.fill();
     ctx.restore();
   }
 
@@ -888,7 +959,7 @@ export function drawProceduralFaceCanvas(
     ctx.translate(ex, eyeY);
 
     if (isDeadpan) {
-      // Iconic Saitama "OK." deadpan minimalist wide ovals + tiny blank center dots!
+      // Iconic Saitama "OK." deadpan minimalist wide ovals + live-gaze blank dot pupils!
       const rx = fw * 0.105;
       const ry = fh * 0.068;
       ctx.fillStyle = "#ffffff";
@@ -900,7 +971,7 @@ export function drawProceduralFaceCanvas(
       ctx.stroke();
       ctx.fillStyle = ink;
       ctx.beginPath();
-      ctx.arc(0, 0, Math.max(3.5, fw * 0.024), 0, Math.PI * 2);
+      ctx.arc(userGazeX * rx * 0.45, -userGazeY * ry * 0.38, Math.max(3.5, fw * 0.024), 0, Math.PI * 2);
       ctx.fill();
     } else if (isWince) {
       // Squeezed > < anime wince eyes
@@ -927,7 +998,7 @@ export function drawProceduralFaceCanvas(
       ctx.quadraticCurveTo(0, fh * 0.05, fw * 0.125, fh * 0.01);
       ctx.stroke();
     } else if (isShock) {
-      // Huge wide cartoon circular shock eyes with tiny pinned pupils!
+      // Huge wide cartoon circular shock eyes with tiny pinned pupils + live gaze!
       const r = fw * 0.138;
       ctx.fillStyle = "#ffffff";
       ctx.strokeStyle = ink;
@@ -938,8 +1009,8 @@ export function drawProceduralFaceCanvas(
       ctx.stroke();
 
       // Tiny terrified pinned iris + black dot pupil
-      const jitterX = Math.sin(t * 28 + side) * fw * 0.008;
-      const jitterY = Math.cos(t * 24 - side) * fh * 0.008;
+      const jitterX = Math.sin(t * 28 + side) * fw * 0.008 + userGazeX * r * 0.34;
+      const jitterY = Math.cos(t * 24 - side) * fh * 0.008 - userGazeY * r * 0.30;
       ctx.fillStyle = eyeColor;
       ctx.beginPath();
       ctx.arc(jitterX, jitterY, r * 0.34, 0, Math.PI * 2);
@@ -971,34 +1042,35 @@ export function drawProceduralFaceCanvas(
       // Clip iris inside eye shape
       ctx.save();
       ctx.clip();
-      const gazeX = Math.sin(t * 1.1) * fw * 0.015;
+      const gazeX = userGazeX * rx * 0.38 + Math.sin(t * 1.1) * fw * 0.010;
+      const gazeY = -userGazeY * ry * 0.30;
       const activeIris = isPower && powerEffect !== "none" ? powerEyeColor : eyeColor;
       const irisR = Math.min(rx, ry) * (isPower ? 0.76 : 0.74);
 
       if (isPower && powerEffect !== "none") {
-        const g = ctx.createRadialGradient(gazeX, 0, irisR * 0.15, gazeX, 0, irisR * 1.45);
+        const g = ctx.createRadialGradient(gazeX, gazeY, irisR * 0.15, gazeX, gazeY, irisR * 1.45);
         g.addColorStop(0, "#ffffff");
         g.addColorStop(0.42, activeIris);
         g.addColorStop(1, "rgba(0, 210, 255, 0.15)");
         ctx.fillStyle = g;
         ctx.beginPath();
-        ctx.arc(gazeX, 0, irisR * 1.4, 0, Math.PI * 2);
+        ctx.arc(gazeX, gazeY, irisR * 1.4, 0, Math.PI * 2);
         ctx.fill();
       } else {
         ctx.fillStyle = activeIris;
         ctx.beginPath();
-        ctx.arc(gazeX, ry * 0.05, irisR, 0, Math.PI * 2);
+        ctx.arc(gazeX, ry * 0.05 + gazeY, irisR, 0, Math.PI * 2);
         ctx.fill();
       }
 
       // Crisp black pupil + bright anime catchlight
       ctx.fillStyle = isIntense && powerEffect === "dark_determination" ? "#0b4f6c" : ink;
       ctx.beginPath();
-      ctx.arc(gazeX, ry * 0.05, irisR * (isPower ? 0.34 : 0.45), 0, Math.PI * 2);
+      ctx.arc(gazeX, ry * 0.05 + gazeY, irisR * (isPower ? 0.34 : 0.45), 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = "#ffffff";
       ctx.beginPath();
-      ctx.arc(gazeX - irisR * 0.38, -irisR * 0.32, irisR * 0.28, 0, Math.PI * 2);
+      ctx.arc(gazeX - irisR * 0.38, gazeY - irisR * 0.32, irisR * 0.28, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
 
@@ -1224,6 +1296,96 @@ export function drawProceduralFaceCanvas(
 }
 
 /**
+ * Draw crisp Mahoraga-style bold-ink expressive cartoon hand poses (`open`, `point`, `fist`, `peace`)
+ * centered on the wrist top (`cx, 0.24*h`) pointing downward along `+Y` in canvas (`-Y` in Three.js)
+ * so mounting on `joints.handR.root` / `joints.handL.root` inherits the exact forearm & elbow bend angle!
+ */
+export function drawExpressiveHandCanvas(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  pose: Exclude<HandPose2D, "default">,
+  side: "L" | "R",
+  fillColor: string,
+  inkColor = "#111018"
+): void {
+  ctx.clearRect(0, 0, w, h);
+  ctx.save();
+  const cx = w * 0.5;
+  const wy = h * 0.24;
+  ctx.translate(cx, wy);
+  if (side === "R") ctx.scale(-1, 1);
+
+  const lw = Math.max(8, w * 0.052);
+  ctx.fillStyle = fillColor;
+  ctx.strokeStyle = inkColor;
+  ctx.lineWidth = lw;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  const drawFinger = (x0: number, y0: number, len: number, thick: number, ang: number) => {
+    ctx.save();
+    ctx.translate(x0, y0);
+    ctx.rotate(ang);
+    ctx.beginPath();
+    ctx.roundRect(-thick * 0.5, -thick * 0.2, thick, len, thick * 0.5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  if (pose === "open") {
+    drawFinger(-w * 0.14, h * 0.16, h * 0.25, w * 0.135, 0.55);
+    drawFinger(-w * 0.07, h * 0.24, h * 0.32, w * 0.125, 0.22);
+    drawFinger(w * 0.03, h * 0.26, h * 0.35, w * 0.125, 0.0);
+    drawFinger(w * 0.13, h * 0.24, h * 0.31, w * 0.12, -0.24);
+    drawFinger(w * 0.20, h * 0.19, h * 0.24, w * 0.11, -0.48);
+    ctx.beginPath();
+    ctx.ellipse(w * 0.02, h * 0.14, w * 0.18, h * 0.17, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (pose === "point") {
+    drawFinger(-w * 0.04, h * 0.20, h * 0.42, w * 0.135, 0.05);
+    ctx.beginPath();
+    ctx.roundRect(-w * 0.17, -h * 0.02, w * 0.36, h * 0.30, w * 0.14);
+    ctx.fill();
+    ctx.stroke();
+    ctx.lineWidth = lw * 0.72;
+    ctx.beginPath();
+    ctx.arc(w * 0.09, h * 0.16, w * 0.065, 0, Math.PI * 1.4);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.14, h * 0.12);
+    ctx.quadraticCurveTo(-w * 0.04, h * 0.20, w * 0.06, h * 0.15);
+    ctx.stroke();
+  } else if (pose === "peace") {
+    drawFinger(-w * 0.07, h * 0.20, h * 0.39, w * 0.13, 0.22);
+    drawFinger(w * 0.06, h * 0.20, h * 0.38, w * 0.13, -0.20);
+    ctx.beginPath();
+    ctx.roundRect(-w * 0.17, -h * 0.02, w * 0.36, h * 0.29, w * 0.14);
+    ctx.fill();
+    ctx.stroke();
+  } else {
+    ctx.beginPath();
+    ctx.roundRect(-w * 0.20, -h * 0.03, w * 0.42, h * 0.34, w * 0.16);
+    ctx.fill();
+    ctx.stroke();
+    ctx.lineWidth = lw * 0.72;
+    for (const kx of [-w * 0.06, w * 0.05, w * 0.14]) {
+      ctx.beginPath();
+      ctx.moveTo(kx, h * 0.17);
+      ctx.lineTo(kx, h * 0.30);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.roundRect(-w * 0.19, h * 0.09, w * 0.24, h * 0.12, w * 0.06);
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
  * Load a **Voidmetric `forge-puppet-svg`** OR **Google Flow — Nano Banana 3 SVG Editor** layered `.svg` file
  * into an articulated 2.5D Three.js puppet.
  * Automatically activates the live code-driven Canvas2D face engine when `<g id="head" data-code-face="1">` is present!
@@ -1265,6 +1427,10 @@ export async function loadLayeredSVGPuppet(
     const [nx, ny] = svgToRoot(parsed.pivots.head);
     joints.head.position.set(nx - hipX, ny - hipY - torsoY, 0.012);
     joints.backSocket.position.set(nx - hipX, ny - hipY - torsoY + 0.14 * (heightM / 1.74), -0.065);
+  }
+  if (parsed.pivots.cloak_back) {
+    const [cxp, cyp] = svgToRoot(parsed.pivots.cloak_back);
+    joints.cloakBack.position.set(cxp - hipX, cyp - hipY - torsoY, -0.016);
   }
   const shRPiv = parsed.pivots.upper_arm_R ?? parsed.pivots.arm_R;
   if (shRPiv) {
@@ -1335,6 +1501,8 @@ export async function loadLayeredSVGPuppet(
   const exprMeshes = new Map<PuppetExpr, THREE.Mesh[]>();
   const fullHeadSet = new Set(parsed.fullHeadLayers);
   const baseHeadMeshes: THREE.Mesh[] = [];
+  const baseHandMeshes: Record<"L" | "R", THREE.Mesh[]> = { L: [], R: [] };
+  const cloakMats: THREE.ShaderMaterial[] = [];
   const formMeshes = new Map<string, THREE.Mesh[]>();
   const specMap = new Map(specs.map((sp) => [sp.id, sp]));
 
@@ -1406,12 +1574,23 @@ export async function loadLayeredSVGPuppet(
     const tex = await rasterizeSVGToTexture(markup, pxW, pxH);
     const mat = makePuppetCardMat(tex, sharedState);
     const bend = bendSpecs[id];
+    const isCloak = id === "cloak_back";
     const geo = bend
       ? new THREE.PlaneGeometry(cardW, cardH, 32, 64)
+      : isCloak
+      ? new THREE.PlaneGeometry(cardW, cardH, 16, 28)
       : new THREE.PlaneGeometry(cardW, cardH);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.name = `svg_layer_${id}`;
     mesh.layers.set(NOINK);
+
+    if (isCloak) {
+      const topPt = parsed.pivots.cloak_back ?? [0.5, 0.35];
+      mat.uniforms.uWaveTopY.value = (0.5 - topPt[1]) * cardH;
+      mat.uniforms.uWaveAmp.value = 0.014 * (heightM / 1.74);
+      mesh.frustumCulled = false;
+      cloakMats.push(mat);
+    }
 
     if (bend) {
       const proxV = svgToMeshLocal(bend.prox);
@@ -1443,6 +1622,8 @@ export async function loadLayeredSVGPuppet(
 
     disposables.push(tex, mat, geo);
     if (id === "head") baseHeadMeshes.push(mesh);
+    if (id === "hand_R") baseHandMeshes.R.push(mesh);
+    if (id === "hand_L") baseHandMeshes.L.push(mesh);
     if (spec.expr) {
       const list = exprMeshes.get(spec.expr) ?? [];
       list.push(mesh);
@@ -1505,9 +1686,70 @@ export async function loadLayeredSVGPuppet(
 
   let curExpr: PuppetExpr = opts.defaultExpr ?? "neutral";
   let curForm = opts.defaultForm ?? "base";
+  let curGazeX = 0;
+  let curGazeY = 0;
+  let lastExprT = 0;
+  let lastExprTalk = false;
+  let lastExprBlink = true;
+  let curFlip = 1;
+  let curSquashX = 1;
+  let curSquashY = 1;
+
+  // Lazy-created expressive Canvas2D hand pose overlays (`open` / `point` / `fist` / `peace`) mounted on `handR` / `handL`!
+  const handPoseOverlays: Partial<
+    Record<
+      "L" | "R",
+      {
+        mesh: THREE.Mesh;
+        ctx: CanvasRenderingContext2D;
+        tex: THREE.CanvasTexture;
+        curPose: HandPose2D;
+      }
+    >
+  > = {};
+  const ensureHandOverlay = (side: "L" | "R") => {
+    if (handPoseOverlays[side] || typeof document === "undefined") return handPoseOverlays[side];
+    const cv = document.createElement("canvas");
+    cv.width = 256;
+    cv.height = 256;
+    const ctx = cv.getContext("2d");
+    if (!ctx) return undefined;
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    tex.generateMipmaps = true;
+    const hMat = makePuppetCardMat(tex, sharedState);
+    hMat.depthWrite = false;
+    const sz = 0.21 * (heightM / 1.74);
+    const hGeo = new THREE.PlaneGeometry(sz, sz);
+    const hMesh = new THREE.Mesh(hGeo, hMat);
+    hMesh.name = `svg_hand_pose_${side}`;
+    hMesh.layers.set(NOINK);
+    // Align hand pose co-linear with the character's forearm angle so wrist + fingers flow straight out of the cuff!
+    const bSpec = side === "R" ? bendSpecs.arm_R : bendSpecs.arm_L;
+    let wristAng = side === "R" ? -0.32 : 0.32;
+    if (bSpec) {
+      const oV = svgToMeshLocal(bSpec.origin);
+      const tV = svgToMeshLocal(bSpec.tip);
+      const dv = tV.sub(oV);
+      if (dv.lengthSq() > 1e-5) wristAng = Math.atan2(dv.x, -dv.y);
+    }
+    const off = sz * 0.24;
+    hMesh.position.set(Math.sin(wristAng) * off, -Math.cos(wristAng) * off, 0.008);
+    hMesh.rotation.z = wristAng;
+    hMesh.visible = false;
+    (side === "R" ? joints.handR.root : joints.handL.root).add(hMesh);
+    disposables.push(tex, hMat, hGeo);
+    const entry = { mesh: hMesh, ctx, tex, curPose: "default" as HandPose2D };
+    handPoseOverlays[side] = entry;
+    return entry;
+  };
 
   const paintCodeFaceNow = (expr: PuppetExpr, t: number, talk: boolean, autoBlink: boolean) => {
     if (!codeFaceCtx || !codeFaceTex) return;
+    lastExprT = t;
+    lastExprTalk = talk;
+    lastExprBlink = autoBlink;
     const blink = autoBlink && t >= 0 && ((t * 1.0) % 4.1) > 3.96;
     const talkWave = talk ? Math.max(0, Math.sin(t * 24.0) * 0.65 + Math.cos(t * 15.0) * 0.35) : 0;
     const talkBucket = talk ? Math.round(talkWave * 4) : 0;
@@ -1517,7 +1759,9 @@ export async function loadLayeredSVGPuppet(
         : expr === "shock"
         ? Math.floor(t * 12)
         : Math.floor(t * 4);
-    const key = `${expr}|${blink ? 1 : 0}|${talkBucket}|${animBucket}`;
+    const gxQ = Math.round(curGazeX * 10);
+    const gyQ = Math.round(curGazeY * 10);
+    const key = `${expr}|${blink ? 1 : 0}|${talkBucket}|${animBucket}|${gxQ}|${gyQ}`;
     if (key === codeFaceLastKey) return;
     codeFaceLastKey = key;
 
@@ -1530,6 +1774,8 @@ export async function loadLayeredSVGPuppet(
       blink,
       talkOpen: talkBucket / 4,
       padScale: codeFacePad,
+      gazeX: curGazeX,
+      gazeY: curGazeY,
       drawExtra: opts.codeFace?.drawExtra,
     });
     codeFaceTex.needsUpdate = true;
@@ -1570,6 +1816,16 @@ export async function loadLayeredSVGPuppet(
       applyPuppetPose2D(joints, heightM, pose, effectiveT);
       // Preserve custom SVG pixel-calibrated hips height offset cleanly!
       joints.hips.position.y += baseHipsY - 0.84 * (heightM / 1.74);
+      // Drive dynamic GPU cape-hem wind ripple (calm idle breeze -> energetic punch/run billow!)
+      if (cloakMats.length > 0) {
+        const isHighEnergy = pose === "punch" || pose === "strike" || pose === "run" || pose === "power_aura" || pose === "power_point";
+        const amp = (isHighEnergy ? 0.032 : pose === "walk" || pose === "shock" ? 0.020 : 0.011) * (heightM / 1.74);
+        const speed = isHighEnergy ? 11.5 : 5.2;
+        for (const cm of cloakMats) {
+          cm.uniforms.uWaveAmp.value = amp;
+          cm.uniforms.uWavePhase.value = effectiveT * speed;
+        }
+      }
     },
     setExpr(expr, t = 0, talk = false, autoBlink = true) {
       const key = (expr === "pain" ? "wince" : expr === "snarl" ? "intense" : expr) as PuppetExpr;
@@ -1592,8 +1848,45 @@ export async function loadLayeredSVGPuppet(
       sharedState.uTint.value.set(hex);
     },
     setFlipX(flipped) {
-      const ax = Math.abs(root.scale.x || 1);
-      root.scale.x = flipped ? -ax : ax;
+      curFlip = flipped ? -1 : 1;
+      root.scale.x = curFlip * curSquashX;
+    },
+    setGaze(gx, gy = 0) {
+      curGazeX = Math.max(-1, Math.min(1, gx));
+      curGazeY = Math.max(-1, Math.min(1, gy));
+      if (useCodeFace) {
+        paintCodeFaceNow(curExpr, lastExprT, lastExprTalk, lastExprBlink);
+      }
+    },
+    setHandPose(side, pose) {
+      const baseList = baseHandMeshes[side];
+      if (pose === "default") {
+        for (const m of baseList) m.visible = true;
+        const ov = handPoseOverlays[side];
+        if (ov) {
+          ov.mesh.visible = false;
+          ov.curPose = "default";
+        }
+        return;
+      }
+      const ov = ensureHandOverlay(side);
+      if (!ov) return;
+      for (const m of baseList) m.visible = false;
+      ov.mesh.visible = true;
+      if (ov.curPose !== pose) {
+        ov.curPose = pose;
+        const fill =
+          parsed.handColors[side === "R" ? "hand_R" : "hand_L"] ??
+          parsed.faceMeta?.skinColor ??
+          "#f8cca4";
+        drawExpressiveHandCanvas(ov.ctx, 256, 256, pose, side, fill, codeFaceInkColor);
+        ov.tex.needsUpdate = true;
+      }
+    },
+    setSquash(sx, sy) {
+      curSquashX = Math.max(0.5, Math.min(1.6, sx));
+      curSquashY = Math.max(0.5, Math.min(1.6, sy));
+      root.scale.set(curFlip * curSquashX, curSquashY, 1);
     },
     faceCamera(cam, mode = "yaw") {
       if (mode === "locked") return;
@@ -1950,6 +2243,16 @@ export function buildVectorPuppet2D(style: VectorPuppetStyle): AnimePuppet2D {
     setFlipX(flipped) {
       const ax = Math.abs(root.scale.x || 1);
       root.scale.x = flipped ? -ax : ax;
+    },
+    setGaze(_gx, _gy = 0) {
+      // Vector fallback puppet keeps canonical eye focus
+    },
+    setHandPose(_side, _pose) {
+      // Vector fallback puppet keeps canonical ball hands
+    },
+    setSquash(sx, sy) {
+      const sign = root.scale.x < 0 ? -1 : 1;
+      root.scale.set(sign * Math.max(0.5, Math.min(1.6, sx)), Math.max(0.5, Math.min(1.6, sy)), 1);
     },
     faceCamera(cam, mode = "yaw") {
       if (mode === "locked") return;

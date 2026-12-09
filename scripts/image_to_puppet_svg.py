@@ -202,22 +202,61 @@ def _segment_body_parts(
                     k23 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (23, 23))
                     cape_with_ink = cv2.bitwise_and(cv2.dilate(cape_wings, k23, iterations=1), fg * 255)
                     cape_rgba = np.zeros_like(canvas)
-                    cys_all = np.where(cape_with_ink.sum(axis=1) > 0)[0]
+                    cys_all = np.where(cape_wings.sum(axis=1) > 0)[0]
                     if len(cys_all) >= 12:
                         cy_top, cy_bot = int(cys_all.min()), int(cys_all.max())
+                        # Measure clean outer left/right cape silhouette along the lower cape body (avoiding armpit notches!)
+                        lx_pts: list[tuple[int, int]] = []
+                        rx_pts: list[tuple[int, int]] = []
                         for ry in range(cy_top, cy_bot + 1):
-                            rxs = np.where(cape_with_ink[ry, :] > 0)[0]
+                            rxs = np.where(cape_wings[ry, :] > 0)[0]
                             if len(rxs) < 6:
                                 continue
-                            lx_c, rx_c = int(rxs.min()), int(rxs.max())
-                            cape_rgba[ry, lx_c : rx_c + 1, :3] = cape_rgb
-                            cape_rgba[ry, lx_c : rx_c + 1, 3] = 255
+                            lx_pts.append((ry, int(rxs.min())))
+                            rx_pts.append((ry, int(rxs.max())))
+                        if len(lx_pts) >= 10:
+                            # Fit smooth linear cape drape sides from upper mid-cape down to bottom hem
+                            # and taper cleanly behind the upper shoulders (no boxy armpit ears, zero leg notches!)
+                            y_arr_l = np.array([p[0] for p in lx_pts], dtype=np.float32)
+                            x_arr_l = np.array([p[1] for p in lx_pts], dtype=np.float32)
+                            y_arr_r = np.array([p[0] for p in rx_pts], dtype=np.float32)
+                            x_arr_r = np.array([p[1] for p in rx_pts], dtype=np.float32)
+                            # Use robust middle-to-lower 70% of cape rows to fit straight/draped cape edges cleanly
+                            y_fit_lo = cy_top + int((cy_bot - cy_top) * 0.20)
+                            y_fit_hi = cy_bot - 6
+                            ml = (y_arr_l >= y_fit_lo) & (y_arr_l <= y_fit_hi)
+                            mr = (y_arr_r >= y_fit_lo) & (y_arr_r <= y_fit_hi)
+                            if int(ml.sum()) >= 6 and int(mr.sum()) >= 6:
+                                sl_l, ic_l = np.polyfit(y_arr_l[ml], x_arr_l[ml], 1)
+                                sl_r, ic_r = np.polyfit(y_arr_r[mr], x_arr_r[mr], 1)
+                                y_sh_taper = max(y_neck + 18, cy_top - 22)
+                                top_lx = int(np.clip(sl_l * y_sh_taper + ic_l + 14, x0, cx - 20))
+                                top_rx = int(np.clip(sl_r * y_sh_taper + ic_r - 14, cx + 20, x1))
+                                bot_lx = int(np.clip(sl_l * cy_bot + ic_l - 2, x0, cx - 20))
+                                bot_rx = int(np.clip(sl_r * cy_bot + ic_r + 2, cx + 20, x1))
+                                poly = np.array(
+                                    [
+                                        [top_lx, y_sh_taper],
+                                        [top_rx, y_sh_taper],
+                                        [bot_rx, cy_bot],
+                                        [bot_lx, cy_bot],
+                                    ],
+                                    dtype=np.int32,
+                                )
+                                cape_fill_m = np.zeros((h, w), dtype=np.uint8)
+                                cv2.fillPoly(cape_fill_m, [poly], 255)
+                                cape_rgba[cape_fill_m > 0, :3] = cape_rgb
+                                cape_rgba[cape_fill_m > 0, 3] = 255
+                                # Crisp, uniform 6px anime black outline along left, bottom, and right cape edges!
+                                cv2.polylines(
+                                    cape_rgba,
+                                    [poly],
+                                    isClosed=True,
+                                    color=(18, 16, 26, 255),
+                                    thickness=6,
+                                    lineType=cv2.LINE_AA,
+                                )
                         cape_luma = 0.299 * canvas[:, :, 0] + 0.587 * canvas[:, :, 1] + 0.114 * canvas[:, :, 2]
-                        cape_ink_edge = (cape_with_ink > 0) & (cape_luma < 65) & (cape_wings == 0)
-                        cape_span_m = (cape_rgba[:, :, 3] > 127).astype(np.uint8) * 255
-                        cape_eroded = cv2.erode(cape_span_m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11)), iterations=1)
-                        cape_border = (cape_span_m > 0) & (cape_eroded == 0)
-                        cape_rgba[cape_border & cape_ink_edge, :3] = (18, 16, 26)
 
                         # Strip cape wings + cape outer/bottom ink from `body_fg` while keeping torso/legs/arms intact!
                         body_non_cape_fill = (fg > 0) & (~cape_col_m) & (cape_luma >= 65)
@@ -507,20 +546,34 @@ def _segment_body_parts(
         np.max(t_rgba[:, :, :3].astype(np.int16), axis=2)
         - np.min(t_rgba[:, :, :3].astype(np.int16), axis=2)
     )
-    # Sample upper-jacket bright fill color around the shoulder-corner zone
-    upper_t_m = (torso_mask[y_sh_top : armpit_r[1] + 12, torso_wall_r : torso_wall_l + 1] > 127) & (
-        t_luma[y_sh_top : armpit_r[1] + 12, torso_wall_r : torso_wall_l + 1] > 160
+    # Sample dominant torso jacket color strictly from the clean mid-chest band BELOW any white collar/clasps!
+    chest_y0 = min(y_hip - 16, max(armpit_r[1], armpit_l[1]) + 4)
+    chest_y1 = min(y_hip - 12, chest_y0 + max(32, int(ch * 0.12)))
+    chest_x0 = min(torso_wall_l - 8, torso_wall_r + 10)
+    chest_x1 = max(chest_x0 + 8, torso_wall_l - 10)
+    chest_m = (torso_mask[chest_y0:chest_y1, chest_x0:chest_x1] > 127) & (
+        t_luma[chest_y0:chest_y1, chest_x0:chest_x1] > 65
     )
-    upper_t_rgb = t_rgba[y_sh_top : armpit_r[1] + 12, torso_wall_r : torso_wall_l + 1, :3][upper_t_m]
-    jacket_rgb = np.median(upper_t_rgb, axis=0).astype(np.uint8) if len(upper_t_rgb) >= 12 else np.array([242, 244, 248], dtype=np.uint8)
+    chest_rgb = t_rgba[chest_y0:chest_y1, chest_x0:chest_x1, :3][chest_m]
+    jacket_rgb = np.array([242, 244, 248], dtype=np.uint8)
+    if len(chest_rgb) >= 12:
+        q_j = (chest_rgb // 16).astype(np.int32)
+        ks_j = q_j[:, 0] * 256 + q_j[:, 1] * 16 + q_j[:, 2]
+        uq_j, cnts_j = np.unique(ks_j, return_counts=True)
+        bk_j = int(uq_j[int(np.argmax(cnts_j))])
+        jacket_rgb = np.median(chest_rgb[ks_j == bk_j], axis=0).astype(np.uint8)
 
     for wx, ay_lim, is_left_wall in ((torso_wall_r, armpit_r[1], True), (torso_wall_l, armpit_l[1], False)):
         # 1) Erase curved sleeve-cap black D-arc strictly inside the outer shoulder-corner pocket!
-        #    Check BOTH low luma (<95) AND low chroma (<30) so colored jacket stars/stripes are 100% preserved!
+        #    UNIVERSAL COLOR-CONTINUITY RULE: Only erase a dark stroke when the fabric immediately ABOVE and
+        #    immediately BELOW the dark stroke share the SAME color (`dist < 46`), filling with that exact
+        #    local fabric color! This erases Johnny's sleeve-cap D-arc cleanly (white above & white below)
+        #    while 100% protecting Saitama's contrasting white-cape-collar-to-yellow-jumpsuit border!
         pocket_w = max(14, int(arm_rad * 1.45))
         px0 = max(0, wx + 4) if is_left_wall else max(0, wx - pocket_w)
         px1 = min(w, wx + pocket_w) if is_left_wall else min(w, wx - 4)
         arc_mask = np.zeros((h, w), dtype=np.uint8)
+        fill_samples: list[np.ndarray] = []
         for rx in range(px0, px1):
             col_ys = np.where(torso_mask[y_neck : ay_lim + 12, rx] > 127)[0]
             if len(col_ys) < 10:
@@ -538,14 +591,31 @@ def _segment_body_parts(
                 & (t_luma[y_erase_lo:y_erase_hi, rx] < 105)
                 & (t_chroma[y_erase_lo:y_erase_hi, rx] < 32)
             )
-            if int(dark_arc.sum()) > 0:
-                arc_mask[y_erase_lo:y_erase_hi, rx] = np.where(dark_arc, 255, 0).astype(np.uint8)
-        if int(arc_mask.sum()) > 0:
-            # Dilate by 2px cleanly to kill anti-aliased gray halo while strictly protecting colored stars!
+            dark_idxs = np.where(dark_arc)[0]
+            if len(dark_idxs) == 0:
+                continue
+            # Compare fabric color directly above the dark stroke vs directly below it (skip contrasting collar borders!)
+            y_d0 = y_erase_lo + int(dark_idxs.min())
+            y_d1 = y_erase_lo + int(dark_idxs.max())
+            ab_slice = t_rgba[max(top_ty + 2, y_d0 - 7) : max(top_ty + 3, y_d0 - 1), rx, :3]
+            bl_slice = t_rgba[min(h - 1, y_d1 + 2) : min(h, y_d1 + 9), rx, :3]
+            ab_ok = ab_slice[np.max(ab_slice, axis=1) > 110] if len(ab_slice) else ab_slice
+            bl_ok = bl_slice[np.max(bl_slice, axis=1) > 110] if len(bl_slice) else bl_slice
+            if len(bl_ok) == 0:
+                continue
+            bl_med = np.median(bl_ok.astype(np.float32), axis=0)
+            if len(ab_ok) > 0:
+                ab_med = np.median(ab_ok.astype(np.float32), axis=0)
+                if float(np.linalg.norm(ab_med - bl_med)) > 46.0:
+                    continue
+            arc_mask[y_erase_lo:y_erase_hi, rx] = np.where(dark_arc, 255, 0).astype(np.uint8)
+            fill_samples.append(bl_med)
+        if int(arc_mask.sum()) > 0 and fill_samples:
+            local_fill = np.median(np.stack(fill_samples, axis=0), axis=0).astype(np.uint8)
             k5 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
             arc_dil = cv2.dilate(arc_mask, k5, iterations=1)
             safe_erase = (arc_dil > 0) & (torso_mask > 127) & (t_chroma < 38)
-            t_rgba[safe_erase, :3] = jacket_rgb
+            t_rgba[safe_erase, :3] = local_fill
 
         # 2) Stroke a clean, unbroken vertical black border along the torso wall from top corner down past armpit!
         x_probe = max(0, min(w - 1, wx + 4 if is_left_wall else wx - 4))
@@ -756,8 +826,8 @@ def _segment_body_parts(
     knee_r_pt = _find_limb_mid_joint(parts["leg_R"], hip_r_pt, foot_r_pt, 0.46)
     knee_l_pt = _find_limb_mid_joint(parts["leg_L"], hip_l_pt, foot_l_pt, 0.46)
 
-    # Extend both unbroken legs smoothly upward by ~18px behind the torso hem with rounded hip ball caps
-    # so wide running/jumping/kicking leg swings NEVER expose a gap under the jacket/belt hem!
+    # Extend both unbroken legs smoothly upward by ~18px behind the torso hem with shaft-centered rounded hip ball caps
+    # composited strictly BEHIND the original thigh art so zero crotch notch or hip gap ever appears!
     for lk, hpt in (("leg_R", hip_r_pt), ("leg_L", hip_l_pt)):
         tr = parts[lk]
         tm = tr[:, :, 3] > 127
@@ -766,16 +836,30 @@ def _segment_body_parts(
             row_mid = int(np.percentile(ys_t, 35))
             xs_m = xs_t[np.abs(ys_t - row_mid) <= 4]
             leg_rad = max(12, int(round((xs_m.max() - xs_m.min() + 1) * 0.50))) if len(xs_m) >= 4 else 18
+            lx_shaft = int(round(float(np.mean(xs_m)))) if len(xs_m) >= 4 else hpt[0]
             upper_leg_m = tm & (yy <= row_mid + 20)
             pants_rgb = _sample_limb_fill(tr, upper_leg_m, (32, 42, 68))
             hip_cap = np.zeros_like(tr)
-            p_top = (hpt[0], max(0, y_hip - 14))
-            p_mid = (hpt[0], min(h - 1, y_crotch + 16))
+            p_top = (lx_shaft, max(0, y_hip - 16))
+            p_mid = (lx_shaft, min(h - 1, y_crotch + 14))
             ink_lt = max(5, min(7, int(round(leg_rad * 0.28))))
             cv2.line(hip_cap, p_top, p_mid, (*ink_col, 255), thickness=leg_rad * 2, lineType=cv2.LINE_AA)
             cv2.line(hip_cap, p_top, p_mid, (*pants_rgb, 255), thickness=max(8, leg_rad * 2 - ink_lt * 2), lineType=cv2.LINE_AA)
-            hip_cap[tm & (yy >= y_crotch + 4)] = tr[tm & (yy >= y_crotch + 4)]
-            parts[lk] = hip_cap
+            # Keep original thigh art untouched below y_hip + 4 and add a subtle inner-pelvis overlap (+10px
+            # strictly above y_crotch - 2) so wide leg strides/crouches NEVER open a tiny V-gap at the crotch!
+            if lk == "leg_R":
+                hip_cap[y_crotch - 2 :, cx:] = 0
+                hip_cap[: y_crotch - 2, min(w, cx + 10) :] = 0
+                # Softly bridge pelvis behind belt with solid pants fill (no internal vertical ink seam)
+                cv2.rectangle(hip_cap, (lx_shaft, max(0, y_hip - 12)), (min(w - 1, cx + 8), max(0, y_crotch - 3)), (*pants_rgb, 255), thickness=-1)
+            else:
+                hip_cap[y_crotch - 2 :, :cx] = 0
+                hip_cap[: y_crotch - 2, : max(0, cx - 10)] = 0
+                cv2.rectangle(hip_cap, (max(0, cx - 8), max(0, y_hip - 12)), (lx_shaft, max(0, y_crotch - 3)), (*pants_rgb, 255), thickness=-1)
+            out_leg = hip_cap.copy()
+            orig_keep = tm & (yy >= y_hip + 4)
+            out_leg[orig_keep] = tr[orig_keep]
+            parts[lk] = out_leg
 
     # Attach extracted cape (`cloak_back`) behind torso & legs when detected!
     if cape_rgba is not None and int((cape_rgba[:, :, 3] > 127).sum()) > 400:
@@ -1127,6 +1211,23 @@ def forge_puppet_svg(
     if debug_png is not None:
         _write_debug_sheet(debug_png, canvas, parts, pivots, face_meta=face_meta)
 
+    # Sample exact hand/glove fill colors for live procedural hand-pose swaps (`setHandPose`)!
+    hand_colors: dict[str, str] = {}
+    for hk in ("hand_R", "hand_L"):
+        if hk in parts:
+            hr = parts[hk]
+            pts = hr[:, :, :3][hr[:, :, 3] > 127]
+            if len(pts) >= 10:
+                non_ink = pts[np.max(pts, axis=1) > 40]
+                if len(non_ink) < 8:
+                    non_ink = pts
+                q_h = (non_ink // 16).astype(np.int32)
+                ks_h = q_h[:, 0] * 256 + q_h[:, 1] * 16 + q_h[:, 2]
+                uq_h, cnts_h = np.unique(ks_h, return_counts=True)
+                bk_h = int(uq_h[int(np.argmax(cnts_h))])
+                med_h = np.median(non_ink[ks_h == bk_h], axis=0).astype(int)
+                hand_colors[hk] = f"#{int(med_h[0]):02x}{int(med_h[1]):02x}{int(med_h[2]):02x}"
+
     svg_groups: list[str] = []
     emitted_layers: list[str] = []
     layer_order = (
@@ -1159,6 +1260,8 @@ def forge_puppet_svg(
             kx, ky = pivots["knee_L"]
             fx, fy = pivots["foot_L"]
             extra = f' data-knee-x="{kx:.4f}" data-knee-y="{ky:.4f}" data-foot-x="{fx:.4f}" data-foot-y="{fy:.4f}"'
+        elif layer_id in ("hand_R", "hand_L") and layer_id in hand_colors:
+            extra = f' data-hand-color="{hand_colors[layer_id]}"'
         elif layer_id == "head" and face_meta.get("code_face"):
             extra = (
                 f' data-code-face="1"'
