@@ -35,10 +35,14 @@ export type PuppetJointKey =
   | "head"
   | "armL"
   | "armR"
+  | "elbowL"
+  | "elbowR"
   | "handL"
   | "handR"
   | "legL"
-  | "legR";
+  | "legR"
+  | "kneeL"
+  | "kneeR";
 
 export type SVGLayerSpec = {
   /** Exact `<g id="...">` name inside the Nano Banana 3 SVG file */
@@ -61,12 +65,20 @@ export type PuppetJoints2D = {
   head: THREE.Group;
   shoulderL: THREE.Group;
   armL: THREE.Group;
+  /** Articulated left elbow joint (child of `armL`, rotates `forearm_L` + `hand_L`). */
+  elbowL: THREE.Group;
   handL: HandSocket2D;
   shoulderR: THREE.Group;
   armR: THREE.Group;
+  /** Articulated right elbow joint (child of `armR`, rotates `forearm_R` + `hand_R`). */
+  elbowR: THREE.Group;
   handR: HandSocket2D;
   legL: THREE.Group;
+  /** Articulated left knee joint (child of `legL`, rotates `shin_L` + boot). */
+  kneeL: THREE.Group;
   legR: THREE.Group;
+  /** Articulated right knee joint (child of `legR`, rotates `shin_R` + boot). */
+  kneeR: THREE.Group;
   /** Attach 3D signature props behind the character's head/shoulders (e.g., Mahoraga's spinning 3D Wheel, wings, cape!) */
   backSocket: THREE.Group;
 };
@@ -460,41 +472,61 @@ export function createPuppetJoints2D(heightM = 1.74): { root: THREE.Group; joint
 
   const shoulderL = new THREE.Group();
   shoulderL.name = "shoulderL";
-  shoulderL.position.set(0.19 * s, 0.42 * s, 0.008);
+  shoulderL.position.set(0.19 * s, 0.42 * s, -0.008);
   torso.add(shoulderL);
 
   const armL = new THREE.Group();
   armL.name = "armL";
   shoulderL.add(armL);
 
+  const elbowL = new THREE.Group();
+  elbowL.name = "elbowL";
+  elbowL.position.set(0.01 * s, -0.21 * s, 0.002);
+  armL.add(elbowL);
+
   const handLRoot = new THREE.Group();
   handLRoot.name = "handL";
-  handLRoot.position.set(0.02 * s, -0.42 * s, 0.012);
-  armL.add(handLRoot);
+  handLRoot.position.set(0.01 * s, -0.21 * s, 0.022);
+  elbowL.add(handLRoot);
 
   const shoulderR = new THREE.Group();
   shoulderR.name = "shoulderR";
-  shoulderR.position.set(-0.19 * s, 0.42 * s, 0.008);
+  shoulderR.position.set(-0.19 * s, 0.42 * s, -0.008);
   torso.add(shoulderR);
 
   const armR = new THREE.Group();
   armR.name = "armR";
   shoulderR.add(armR);
 
+  const elbowR = new THREE.Group();
+  elbowR.name = "elbowR";
+  elbowR.position.set(-0.01 * s, -0.21 * s, 0.002);
+  armR.add(elbowR);
+
   const handRRoot = new THREE.Group();
   handRRoot.name = "handR";
-  handRRoot.position.set(-0.02 * s, -0.42 * s, 0.012);
-  armR.add(handRRoot);
+  handRRoot.position.set(-0.01 * s, -0.21 * s, 0.022);
+  elbowR.add(handRRoot);
 
   const legL = new THREE.Group();
   legL.name = "legL";
-  legL.position.set(0.085 * s, 0, -0.004);
+  legL.position.set(0.085 * s, 0, -0.006);
   hips.add(legL);
+
+  const kneeL = new THREE.Group();
+  kneeL.name = "kneeL";
+  kneeL.position.set(0, -0.38 * s, 0.002);
+  legL.add(kneeL);
 
   const legR = new THREE.Group();
   legR.name = "legR";
-  legR.position.set(-0.085 * s, 0, -0.004);
+  legR.position.set(-0.085 * s, 0, -0.006);
   hips.add(legR);
+
+  const kneeR = new THREE.Group();
+  kneeR.name = "kneeR";
+  kneeR.position.set(0, -0.38 * s, 0.002);
+  legR.add(kneeR);
 
   const joints: PuppetJoints2D = {
     hips,
@@ -502,18 +534,22 @@ export function createPuppetJoints2D(heightM = 1.74): { root: THREE.Group; joint
     head,
     shoulderL,
     armL,
+    elbowL,
     handL: { root: handLRoot, side: "L" },
     shoulderR,
     armR,
+    elbowR,
     handR: { root: handRRoot, side: "R" },
     legL,
+    kneeL,
     legR,
+    kneeR,
     backSocket,
   };
   return { root, joints };
 }
 
-/** Shared expressive 2.5D puppet posing helper (breathing, shock recoil, punch, cast, sword guard, slump, power reveal). */
+/** Shared expressive 2.5D puppet posing helper with full elbow & knee articulation (idle, walk, run, shock, punch, cast, jump, combat). */
 export function applyPuppetPose2D(
   joints: PuppetJoints2D,
   heightM: number,
@@ -529,65 +565,153 @@ export function applyPuppetPose2D(
   joints.head.rotation.set(0, 0, Math.sin(t * 1.4) * 0.025);
   joints.armL.rotation.set(0, 0, 0.05 + Math.sin(t * 2.0) * 0.02);
   joints.armR.rotation.set(0, 0, -0.05 - Math.sin(t * 2.0) * 0.02);
+  joints.elbowL.rotation.set(0, 0, 0.04 + Math.sin(t * 2.0) * 0.02);
+  joints.elbowR.rotation.set(0, 0, -0.04 - Math.sin(t * 2.0) * 0.02);
+  joints.handL.root.rotation.set(0, 0, 0);
+  joints.handR.root.rotation.set(0, 0, 0);
   joints.legL.rotation.set(0, 0, 0);
   joints.legR.rotation.set(0, 0, 0);
+  joints.kneeL.rotation.set(0, 0, 0);
+  joints.kneeR.rotation.set(0, 0, 0);
 
-  if (pose === "shock" || pose === "recoil") {
-    joints.hips.position.y = 0.87 * s;
+  if (pose === "walk" || pose === "run") {
+    const isRun = pose === "run";
+    const freq = isRun ? 10.5 : 6.2;
+    const stride = isRun ? 0.56 : 0.34;
+    const ph = t * freq;
+    const sw = Math.sin(ph);
+    const bounce = Math.abs(Math.cos(ph)) * (isRun ? 0.075 : 0.032) * s;
+    joints.hips.position.y = (isRun ? 0.81 : 0.83) * s + bounce;
+    joints.torso.rotation.z = isRun ? -0.10 : -0.04;
+    joints.head.rotation.z = isRun ? 0.08 : 0.03;
+    joints.legR.rotation.z = sw * stride;
+    joints.legL.rotation.z = -sw * stride;
+    joints.kneeR.rotation.z = Math.max(0, -sw) * (isRun ? 0.92 : 0.48);
+    joints.kneeL.rotation.z = Math.max(0, sw) * (isRun ? 0.92 : 0.48);
+    joints.armR.rotation.z = -sw * (isRun ? 0.65 : 0.34);
+    joints.armL.rotation.z = sw * (isRun ? 0.65 : 0.34);
+    joints.elbowR.rotation.z = -(isRun ? 0.95 : 0.38) - Math.max(0, sw) * 0.25;
+    joints.elbowL.rotation.z = (isRun ? 0.95 : 0.38) + Math.max(0, -sw) * 0.25;
+  } else if (pose === "jump" || pose === "crouch") {
+    const isJump = pose === "jump";
+    joints.hips.position.y = (isJump ? 1.02 : 0.68) * s;
+    joints.torso.rotation.z = isJump ? -0.06 : 0.08;
+    joints.legR.rotation.z = isJump ? -0.45 : -0.52;
+    joints.kneeR.rotation.z = isJump ? 0.95 : 0.92;
+    joints.legL.rotation.z = isJump ? 0.38 : 0.52;
+    joints.kneeL.rotation.z = isJump ? -0.82 : -0.92;
+    joints.armR.rotation.z = isJump ? -0.95 : -0.35;
+    joints.elbowR.rotation.z = -0.68;
+    joints.armL.rotation.z = isJump ? 0.95 : 0.35;
+    joints.elbowL.rotation.z = 0.68;
+  } else if (pose === "shock" || pose === "recoil") {
+    joints.hips.position.y = 0.85 * s;
     joints.torso.rotation.z = -0.05;
     joints.head.rotation.z = 0.06;
-    joints.armL.rotation.z = 0.58;
-    joints.armR.rotation.z = -0.58;
+    joints.armL.rotation.z = 0.62;
+    joints.elbowL.rotation.z = 0.72;
+    joints.armR.rotation.z = -0.62;
+    joints.elbowR.rotation.z = -0.72;
+    joints.legR.rotation.z = -0.14;
+    joints.kneeR.rotation.z = 0.24;
+    joints.legL.rotation.z = 0.14;
+    joints.kneeL.rotation.z = -0.24;
   } else if (pose === "wince" || pose === "burn") {
-    joints.hips.position.y = 0.81 * s;
+    joints.hips.position.y = 0.79 * s;
     joints.torso.rotation.z = 0.06;
     joints.head.rotation.z = -0.10;
-    joints.armR.rotation.z = -1.15;
+    joints.armR.rotation.z = -0.75;
+    joints.elbowR.rotation.z = -1.05;
     joints.armL.rotation.z = 0.35;
+    joints.elbowL.rotation.z = 0.55;
+    joints.legR.rotation.z = -0.16;
+    joints.kneeR.rotation.z = 0.28;
+    joints.legL.rotation.z = 0.16;
+    joints.kneeL.rotation.z = -0.28;
   } else if (pose === "punch" || pose === "strike") {
     const snap = Math.sin(Math.min(1, t) * Math.PI);
     joints.torso.rotation.z = -0.12 * snap;
-    joints.armR.rotation.z = -1.48 * snap;
+    joints.armR.rotation.z = -1.45 * snap;
+    joints.elbowR.rotation.z = -0.95 * (1 - snap);
     joints.armL.rotation.z = 0.45 * snap;
+    joints.elbowL.rotation.z = 0.85 * snap;
+    joints.legR.rotation.z = -0.26 * snap;
+    joints.kneeR.rotation.z = 0.38 * snap;
+    joints.legL.rotation.z = 0.22 * snap;
     joints.head.rotation.z = 0.06 * snap;
   } else if (pose === "power_point" || pose === "cast" || pose === "wake_orb") {
-    joints.torso.rotation.z = -0.04;
+    joints.hips.position.y = 0.81 * s;
+    joints.torso.rotation.z = -0.05;
     joints.head.rotation.z = 0.04;
-    joints.armR.rotation.z = -1.25 + Math.sin(t * 3.0) * 0.04;
-    joints.armL.rotation.z = 0.28;
+    joints.armR.rotation.z = -1.18 + Math.sin(t * 3.0) * 0.04;
+    joints.elbowR.rotation.z = -0.18 + Math.sin(t * 4.5) * 0.03;
+    joints.armL.rotation.z = 0.36;
+    joints.elbowL.rotation.z = 0.68 + Math.sin(t * 3.5) * 0.04;
+    joints.legR.rotation.z = -0.22;
+    joints.kneeR.rotation.z = 0.32;
+    joints.legL.rotation.z = 0.20;
+    joints.kneeL.rotation.z = -0.26;
   } else if (pose === "power_aura" || pose === "power_reveal" || pose === "transform") {
     const pulse = Math.sin(t * 6.0) * 0.03;
-    joints.hips.position.y = 0.86 * s + pulse * s;
-    joints.armL.rotation.z = 0.42 + pulse;
-    joints.armR.rotation.z = -0.42 - pulse;
+    joints.hips.position.y = 0.84 * s + pulse * s;
+    joints.armL.rotation.z = 0.48 + pulse;
+    joints.elbowL.rotation.z = 0.52;
+    joints.armR.rotation.z = -0.48 - pulse;
+    joints.elbowR.rotation.z = -0.52;
+    joints.legR.rotation.z = -0.18;
+    joints.kneeR.rotation.z = 0.24;
+    joints.legL.rotation.z = 0.18;
+    joints.kneeL.rotation.z = -0.24;
     joints.head.rotation.z = Math.sin(t * 3.5) * 0.05;
   } else if (pose === "sword_guard" || pose === "combat") {
-    joints.hips.position.y = 0.80 * s;
+    joints.hips.position.y = 0.78 * s;
     joints.torso.rotation.z = -0.07;
-    joints.armR.rotation.z = -0.95;
-    joints.armL.rotation.z = 0.55;
-    joints.legL.rotation.z = 0.10;
-    joints.legR.rotation.z = -0.12;
+    joints.armR.rotation.z = -0.78;
+    joints.elbowR.rotation.z = -0.58;
+    joints.armL.rotation.z = 0.46;
+    joints.elbowL.rotation.z = 0.68;
+    joints.legL.rotation.z = 0.22;
+    joints.kneeL.rotation.z = -0.34;
+    joints.legR.rotation.z = -0.24;
+    joints.kneeR.rotation.z = 0.36;
   } else if (pose === "slump" || pose === "tired") {
-    joints.hips.position.y = 0.80 * s;
+    joints.hips.position.y = 0.79 * s;
     joints.torso.rotation.z = 0.04;
     joints.head.rotation.z = -0.12;
     joints.armL.rotation.z = 0.14;
+    joints.elbowL.rotation.z = 0.22;
     joints.armR.rotation.z = -0.14;
+    joints.elbowR.rotation.z = -0.22;
+    joints.legR.rotation.z = -0.08;
+    joints.kneeR.rotation.z = 0.14;
+    joints.legL.rotation.z = 0.08;
+    joints.kneeL.rotation.z = -0.14;
   }
 }
 
 export const DEFAULT_SVG_LAYER_SPECS: SVGLayerSpec[] = [
   { id: "cloak_back", parent: "torso", zOrder: -4 },
   { id: "hair_back", parent: "head", zOrder: -3 },
+  // Articulated 2-segment legs (thigh behind shin for seamless borderless-front knee bend!)
+  { id: "thigh_R", parent: "legR", zOrder: -2 },
+  { id: "shin_R", parent: "kneeR", zOrder: -1.5 },
+  { id: "thigh_L", parent: "legL", zOrder: -2 },
+  { id: "shin_L", parent: "kneeL", zOrder: -1.5 },
+  // Legacy single-segment leg aliases
   { id: "leg_R", parent: "legR", zOrder: -2 },
   { id: "leg_L", parent: "legL", zOrder: -2 },
   { id: "legs", parent: "hips", zOrder: -2 },
+  // Articulated 2-segment arms (upper arm behind forearm for seamless elbow bend, both behind torso!)
+  { id: "upper_arm_R", parent: "armR", zOrder: -1.5 },
+  { id: "forearm_R", parent: "elbowR", zOrder: -1 },
+  { id: "upper_arm_L", parent: "armL", zOrder: -1.5 },
+  { id: "forearm_L", parent: "elbowL", zOrder: -1 },
+  // Legacy single-segment arm aliases
   { id: "arm_R", parent: "armR", zOrder: -1 },
   { id: "arm_L", parent: "armL", zOrder: -1 },
   { id: "torso", parent: "torso", zOrder: 0 },
-  { id: "hand_R", parent: "handR", zOrder: 2 },
-  { id: "hand_L", parent: "handL", zOrder: 2 },
+  { id: "hand_R", parent: "handR", zOrder: 1 },
+  { id: "hand_L", parent: "handL", zOrder: 1 },
   { id: "head", parent: "head", zOrder: 3 },
   { id: "face_neutral", parent: "head", zOrder: 4, expr: "neutral" },
   { id: "face_smirk", parent: "head", zOrder: 4, expr: "smirk" },
@@ -1030,29 +1154,61 @@ export async function loadLayeredSVGPuppet(
     joints.head.position.set(nx - hipX, ny - hipY - torsoY, 0.012);
     joints.backSocket.position.set(nx - hipX, ny - hipY - torsoY + 0.14 * (heightM / 1.74), -0.065);
   }
-  if (parsed.pivots.arm_R) {
-    const [sx, sy] = svgToRoot(parsed.pivots.arm_R);
+  const shRPiv = parsed.pivots.upper_arm_R ?? parsed.pivots.arm_R;
+  if (shRPiv) {
+    const [sx, sy] = svgToRoot(shRPiv);
     joints.shoulderR.position.set(sx - hipX, sy - hipY - torsoY, -0.008);
-    if (parsed.hands.arm_R) {
-      const [hx, hy] = svgToRoot(parsed.hands.arm_R);
-      joints.handR.root.position.set(hx - sx, hy - sy, 0.028);
+    const elRPiv = parsed.pivots.forearm_R;
+    const hRPiv = parsed.pivots.hand_R ?? parsed.hands.forearm_R ?? parsed.hands.arm_R;
+    if (elRPiv) {
+      const [ex, ey] = svgToRoot(elRPiv);
+      joints.elbowR.position.set(ex - sx, ey - sy, 0.002);
+      if (hRPiv) {
+        const [hx, hy] = svgToRoot(hRPiv);
+        joints.handR.root.position.set(hx - ex, hy - ey, 0.022);
+      }
+    } else if (hRPiv) {
+      joints.elbowR.position.set(0, 0, 0.002);
+      const [hx, hy] = svgToRoot(hRPiv);
+      joints.handR.root.position.set(hx - sx, hy - sy, 0.022);
     }
   }
-  if (parsed.pivots.arm_L) {
-    const [sx, sy] = svgToRoot(parsed.pivots.arm_L);
+  const shLPiv = parsed.pivots.upper_arm_L ?? parsed.pivots.arm_L;
+  if (shLPiv) {
+    const [sx, sy] = svgToRoot(shLPiv);
     joints.shoulderL.position.set(sx - hipX, sy - hipY - torsoY, -0.008);
-    if (parsed.hands.arm_L) {
-      const [hx, hy] = svgToRoot(parsed.hands.arm_L);
-      joints.handL.root.position.set(hx - sx, hy - sy, 0.028);
+    const elLPiv = parsed.pivots.forearm_L;
+    const hLPiv = parsed.pivots.hand_L ?? parsed.hands.forearm_L ?? parsed.hands.arm_L;
+    if (elLPiv) {
+      const [ex, ey] = svgToRoot(elLPiv);
+      joints.elbowL.position.set(ex - sx, ey - sy, 0.002);
+      if (hLPiv) {
+        const [hx, hy] = svgToRoot(hLPiv);
+        joints.handL.root.position.set(hx - ex, hy - ey, 0.022);
+      }
+    } else if (hLPiv) {
+      joints.elbowL.position.set(0, 0, 0.002);
+      const [hx, hy] = svgToRoot(hLPiv);
+      joints.handL.root.position.set(hx - sx, hy - sy, 0.022);
     }
   }
-  if (parsed.pivots.leg_R) {
-    const [lx, ly] = svgToRoot(parsed.pivots.leg_R);
-    joints.legR.position.set(lx - hipX, ly - hipY, -0.004);
+  const legRPiv = parsed.pivots.thigh_R ?? parsed.pivots.leg_R;
+  if (legRPiv) {
+    const [lx, ly] = svgToRoot(legRPiv);
+    joints.legR.position.set(lx - hipX, ly - hipY, -0.006);
+    if (parsed.pivots.shin_R) {
+      const [kx, ky] = svgToRoot(parsed.pivots.shin_R);
+      joints.kneeR.position.set(kx - lx, ky - ly, 0.002);
+    }
   }
-  if (parsed.pivots.leg_L) {
-    const [lx, ly] = svgToRoot(parsed.pivots.leg_L);
-    joints.legL.position.set(lx - hipX, ly - hipY, -0.004);
+  const legLPiv = parsed.pivots.thigh_L ?? parsed.pivots.leg_L;
+  if (legLPiv) {
+    const [lx, ly] = svgToRoot(legLPiv);
+    joints.legL.position.set(lx - hipX, ly - hipY, -0.006);
+    if (parsed.pivots.shin_L) {
+      const [kx, ky] = svgToRoot(parsed.pivots.shin_L);
+      joints.kneeL.position.set(kx - lx, ky - ly, 0.002);
+    }
   }
   const baseHipsY = joints.hips.position.y;
 

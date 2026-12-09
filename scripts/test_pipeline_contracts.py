@@ -1263,18 +1263,27 @@ class PipelineContracts(unittest.TestCase):
             self.assertTrue(dbg_png.is_file())
             rep = cli.release.read_json(rep_json)
             self.assertEqual(rep["status"], "ok")
-            for layer_id in ("leg_R", "leg_L", "torso", "arm_R", "arm_L", "hand_R", "hand_L", "head", "face_shock"):
+            for layer_id in (
+                "thigh_R", "shin_R", "thigh_L", "shin_L",
+                "upper_arm_R", "forearm_R", "upper_arm_L", "forearm_L",
+                "torso", "hand_R", "hand_L", "head", "face_shock",
+            ):
                 self.assertIn(layer_id, rep["layers"])
             svg_txt = out_svg.read_text(encoding="utf-8")
-            self.assertIn('id="arm_R"', svg_txt)
+            self.assertIn('id="upper_arm_R"', svg_txt)
+            self.assertIn('id="forearm_R"', svg_txt)
+            self.assertIn('id="thigh_R"', svg_txt)
+            self.assertIn('id="shin_R"', svg_txt)
             self.assertIn('id="hand_R"', svg_txt)
             self.assertIn('id="hand_L"', svg_txt)
             self.assertIn("data-pivot-x=", svg_txt)
             self.assertIn("data-hand-x=", svg_txt)
             self.assertIn('data-full-head="1"', svg_txt)
-            # Verify neck pivot stayed cleanly in stickman head/neck zone and arms stayed distinct from legs
-            self.assertLess(rep["pivots"]["head"][1], rep["pivots"]["arm_R"][1])
-            self.assertLess(rep["pivots"]["arm_R"][1], rep["pivots"]["hips"][1])
+            # Verify full skeleton vertical ordering: head < shoulder < elbow < hip < knee
+            self.assertLess(rep["pivots"]["head"][1], rep["pivots"]["upper_arm_R"][1])
+            self.assertLess(rep["pivots"]["upper_arm_R"][1], rep["pivots"]["forearm_R"][1])
+            self.assertLess(rep["pivots"]["forearm_R"][1], rep["pivots"]["hips"][1])
+            self.assertLess(rep["pivots"]["hips"][1], rep["pivots"]["shin_R"][1])
 
 
 if __name__ == "__main__":

@@ -329,9 +329,10 @@ def _segment_body_parts(
         torso_mask[y_neck : y_crotch + 8, torso_wall_r : torso_wall_l + 1] = (
             fg[y_neck : y_crotch + 8, torso_wall_r : torso_wall_l + 1] * 255
         )
-    # Trim any protruding arm-shoulder bumps outside the clean torso side walls so torso has crisp vertical walls!
+    # Trim torso cleanly at the jacket/waist hem (`y_hip + 4`) so rotating legs swing freely from under the hem
+    # with ZERO frozen pelvis rectangle sticking out below the jacket!
     torso_mask[: max(0, y_neck - 4), :] = 0
-    torso_mask[min(h, y_crotch + 6) :, :] = 0
+    torso_mask[min(h, y_hip + 4) :, :] = 0
     torso_mask[:, : max(0, torso_wall_r)] = 0
     torso_mask[:, min(w, torso_wall_l + 1) :] = 0
     torso_mask = cv2.bitwise_and(torso_mask, cv2.bitwise_not(arm_r_mask))
@@ -595,16 +596,151 @@ def _segment_body_parts(
     parts["arm_R"], parts["hand_R"], wrist_r_pt = _split_arm_and_hand(parts["arm_R"], (sh_r_x, sh_r_y), hand_r_pt)
     parts["arm_L"], parts["hand_L"], wrist_l_pt = _split_arm_and_hand(parts["arm_L"], (sh_l_x, sh_l_y), hand_l_pt)
 
+    # Split elbows (`arm_R/L` -> `upper_arm_R/L` + `forearm_R/L`) & knees (`leg_R/L` -> `thigh_R/L` + `shin_R/L`)
+    # using the seamless "Outlined-Back / Borderless-Front" ball-joint technique (zero gap or cross-line at 0..130 deg!)
+    def _sample_limb_fill(rgba_img: np.ndarray, mask_bool: np.ndarray, default_rgb: tuple[int, int, int]) -> tuple[int, int, int]:
+        pts = rgba_img[:, :, :3][mask_bool]
+        if len(pts) < 10:
+            return default_rgb
+        # Exclude pure near-black ink (< 28 max channel) so dark navy pants still sample accurately!
+        non_ink = pts[np.max(pts, axis=1) > 32]
+        if len(non_ink) < 8:
+            non_ink = pts
+        q = (non_ink // 16).astype(np.int32)
+        ks = q[:, 0] * 256 + q[:, 1] * 16 + q[:, 2]
+        uq, cnts = np.unique(ks, return_counts=True)
+        bk = int(uq[int(np.argmax(cnts))])
+        med = np.median(non_ink[ks == bk], axis=0).astype(int)
+        return (int(med[0]), int(med[1]), int(med[2]))
+
+    def _split_limb_joint(
+        limb_rgba: np.ndarray,
+        root_pt: tuple[int, int],
+        tip_pt: tuple[int, int],
+        frac: float,
+    ) -> tuple[np.ndarray, np.ndarray, tuple[int, int]]:
+        lm = limb_rgba[:, :, 3] > 127
+        lys, lxs = np.where(lm)
+        if len(lys) < 50:
+            mid = ((root_pt[0] + tip_pt[0]) // 2, (root_pt[1] + tip_pt[1]) // 2)
+            return limb_rgba, np.zeros_like(limb_rgba), mid
+
+        vx = float(tip_pt[0] - root_pt[0])
+        vy = float(tip_pt[1] - root_pt[1])
+        vlen = max(1.0, float(np.hypot(vx, vy)))
+        ux, uy = vx / vlen, vy / vlen
+        px_v, py_v = -uy, ux
+
+        proj_grid = (xx.astype(np.float32) - root_pt[0]) * ux + (yy.astype(np.float32) - root_pt[1]) * uy
+        projs = proj_grid[lm]
+        p_lo = max(0.0, float(projs.min()))
+        p_hi = float(projs.max())
+        t_joint = p_lo + (p_hi - p_lo) * frac
+
+        band = lm & (np.abs(proj_grid - t_joint) <= 5.0)
+        bys, bxs = np.where(band)
+        if len(bxs) < 6:
+            mid = (int(round(root_pt[0] + ux * t_joint)), int(round(root_pt[1] + uy * t_joint)))
+            return limb_rgba, np.zeros_like(limb_rgba), mid
+
+        jx = int(round(float(np.mean(bxs))))
+        jy = int(round(float(np.mean(bys))))
+        joint_pt = (jx, jy)
+
+        # Measure exact perpendicular tube radius right at the joint!
+        perp_vals = (bxs.astype(np.float32) - jx) * px_v + (bys.astype(np.float32) - jy) * py_v
+        joint_d = max(14.0, float(perp_vals.max() - perp_vals.min() + 1.0))
+        joint_r = max(8, int(round(joint_d * 0.50)))
+        ink_t = max(4, min(7, int(round(joint_d * 0.155))))
+
+        upper_band = lm & (proj_grid >= t_joint - 28.0) & (proj_grid <= t_joint - 4.0)
+        lower_band = lm & (proj_grid >= t_joint + 4.0) & (proj_grid <= t_joint + 28.0)
+        upper_rgb = _sample_limb_fill(limb_rgba, upper_band, (235, 240, 246))
+        lower_rgb = _sample_limb_fill(limb_rgba, lower_band, upper_rgb)
+
+        # 1) Upper segment (BACK): black-outlined circular ball cap centered at joint_pt!
+        upper_out = np.zeros_like(limb_rgba)
+        cv2.circle(upper_out, joint_pt, joint_r, (*ink_col, 255), -1, lineType=cv2.LINE_AA)
+        cv2.circle(upper_out, joint_pt, max(4, joint_r - ink_t), (*upper_rgb, 255), -1, lineType=cv2.LINE_AA)
+        up_m = lm & (proj_grid <= t_joint)
+        upper_out[up_m] = limb_rgba[up_m]
+
+        # 2) Lower segment (FRONT): borderless fill-colored rounded cap centered at joint_pt!
+        #    Blends invisibly at 0 deg straight and lets upper's crisp outlined ball round the outer bend at 45..130 deg!
+        lower_out = np.zeros_like(limb_rgba)
+        cv2.circle(lower_out, joint_pt, max(4, joint_r - ink_t + 1), (*lower_rgb, 255), -1, lineType=cv2.LINE_AA)
+        lo_m = lm & (proj_grid >= t_joint + 2.0)
+        lower_out[lo_m] = limb_rgba[lo_m]
+        # Re-fill inner crease circle over any stray dark corner pixel right inside the joint center!
+        cv2.circle(lower_out, joint_pt, max(3, joint_r - ink_t - 1), (*lower_rgb, 255), -1, lineType=cv2.LINE_AA)
+        return upper_out, lower_out, joint_pt
+
+    # Split arms at elbows (~48% along shoulder->wrist sleeve)
+    parts["upper_arm_R"], parts["forearm_R"], elbow_r_pt = _split_limb_joint(parts["arm_R"], (sh_r_x, sh_r_y), wrist_r_pt, 0.48)
+    parts["upper_arm_L"], parts["forearm_L"], elbow_l_pt = _split_limb_joint(parts["arm_L"], (sh_l_x, sh_l_y), wrist_l_pt, 0.48)
+
+    # Split legs at knees (~48% along hip->foot so boots stay intact on shin_R/L!)
+    def _leg_endpoints(leg_rgba: np.ndarray, default_x: int) -> tuple[tuple[int, int], tuple[int, int]]:
+        lys, lxs = np.where(leg_rgba[:, :, 3] > 127)
+        if len(lys) < 20:
+            return (default_x, y_hip), (default_x, y1)
+        top_y = int(lys.min())
+        bot_y = int(lys.max())
+        top_xs = lxs[lys <= top_y + 18]
+        mid_xs = lxs[(lys >= (top_y + bot_y) // 2 - 20) & (lys <= (top_y + bot_y) // 2 + 20)]
+        lx_top = int(round(float(np.mean(top_xs)))) if len(top_xs) else default_x
+        lx_bot = int(round(float(np.mean(mid_xs)))) if len(mid_xs) else lx_top
+        return (lx_top, max(y_hip, top_y)), (lx_bot, bot_y)
+
+    hip_r_pt, foot_r_pt = _leg_endpoints(parts["leg_R"], cx - max(22, int(ch * 0.036)))
+    hip_l_pt, foot_l_pt = _leg_endpoints(parts["leg_L"], cx + max(22, int(ch * 0.036)))
+    parts["thigh_R"], parts["shin_R"], knee_r_pt = _split_limb_joint(parts["leg_R"], hip_r_pt, foot_r_pt, 0.46)
+    parts["thigh_L"], parts["shin_L"], knee_l_pt = _split_limb_joint(parts["leg_L"], hip_l_pt, foot_l_pt, 0.46)
+
+    # Extend both thighs smoothly upward by ~18px behind the torso hem with rounded hip ball caps so wide
+    # running/jumping/kicking leg swings NEVER expose a gap under the jacket hem!
+    for tk, hpt in (("thigh_R", hip_r_pt), ("thigh_L", hip_l_pt)):
+        tr = parts[tk]
+        tm = tr[:, :, 3] > 127
+        ys_t, xs_t = np.where(tm)
+        if len(xs_t) >= 20:
+            row_mid = int(np.percentile(ys_t, 50))
+            xs_m = xs_t[np.abs(ys_t - row_mid) <= 4]
+            leg_rad = max(12, int(round((xs_m.max() - xs_m.min() + 1) * 0.50))) if len(xs_m) >= 4 else 18
+            pants_rgb = _sample_limb_fill(tr, tm, (32, 42, 68))
+            hip_cap = np.zeros_like(tr)
+            p_top = (hpt[0], max(0, y_hip - 14))
+            p_mid = (hpt[0], min(h - 1, y_hip + 22))
+            ink_lt = max(5, min(7, int(round(leg_rad * 0.28))))
+            cv2.line(hip_cap, p_top, p_mid, (*ink_col, 255), thickness=leg_rad * 2, lineType=cv2.LINE_AA)
+            cv2.line(hip_cap, p_top, p_mid, (*pants_rgb, 255), thickness=max(8, leg_rad * 2 - ink_lt * 2), lineType=cv2.LINE_AA)
+            # Composite original leg below y_crotch + 4 cleanly over hip cap (erasing horizontal crotch bar completely!)
+            hip_cap[tm & (yy >= y_crotch + 4)] = tr[tm & (yy >= y_crotch + 4)]
+            parts[tk] = hip_cap
+
+    # Remove unsplit legacy arm_R/L & leg_R/L from emitted parts so SVG stays light & crisp (12 articulated layers!)
+    for legacy_k in ("arm_R", "arm_L", "leg_R", "leg_L"):
+        parts.pop(legacy_k, None)
+
     pivots: dict[str, tuple[float, float]] = {
         "hips": (cx / w, y_hip / h),
         "torso": (cx / w, y_hip / h),
         "head": (cx / w, y_neck / h),
-        "arm_R": (sh_r_x / w, sh_r_y / h),
-        "arm_L": (sh_l_x / w, sh_l_y / h),
+        "upper_arm_R": (sh_r_x / w, sh_r_y / h),
+        "upper_arm_L": (sh_l_x / w, sh_l_y / h),
+        "forearm_R": (elbow_r_pt[0] / w, elbow_r_pt[1] / h),
+        "forearm_L": (elbow_l_pt[0] / w, elbow_l_pt[1] / h),
         "hand_R": (wrist_r_pt[0] / w, wrist_r_pt[1] / h),
         "hand_L": (wrist_l_pt[0] / w, wrist_l_pt[1] / h),
-        "leg_R": ((cx - max(22, int(ch * 0.036))) / w, y_hip / h),
-        "leg_L": ((cx + max(22, int(ch * 0.036))) / w, y_hip / h),
+        "thigh_R": (hip_r_pt[0] / w, y_hip / h),
+        "thigh_L": (hip_l_pt[0] / w, y_hip / h),
+        "shin_R": (knee_r_pt[0] / w, knee_r_pt[1] / h),
+        "shin_L": (knee_l_pt[0] / w, knee_l_pt[1] / h),
+        # Backward-compatible aliases in report JSON
+        "arm_R": (sh_r_x / w, sh_r_y / h),
+        "arm_L": (sh_l_x / w, sh_l_y / h),
+        "leg_R": (hip_r_pt[0] / w, y_hip / h),
+        "leg_L": (hip_l_pt[0] / w, y_hip / h),
     }
     return parts, pivots
 
@@ -845,12 +981,16 @@ def _write_debug_sheet(
         cv2.rectangle(vis, (fx0, fy0), (fx1, fy1), (35, 200, 90), 2)
         cv2.putText(vis, "CODE_FACE", (fx0, max(16, fy0 - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (20, 150, 60), 1, cv2.LINE_AA)
 
-    # Right panel: color-coded segmented parts (including separate articulated hand_R & hand_L!)
+    # Right panel: color-coded segmented parts (full 12-layer articulated skeleton with elbows, wrists, and knees!)
     palette = {
-        "leg_R": (80, 120, 220),
-        "leg_L": (110, 160, 240),
-        "arm_R": (235, 135, 65),
-        "arm_L": (240, 180, 55),
+        "thigh_R": (70, 105, 205),
+        "shin_R": (95, 145, 240),
+        "thigh_L": (90, 130, 225),
+        "shin_L": (125, 175, 250),
+        "upper_arm_R": (235, 125, 55),
+        "forearm_R": (250, 165, 90),
+        "upper_arm_L": (235, 175, 45),
+        "forearm_L": (250, 210, 95),
         "torso": (60, 185, 130),
         "hand_R": (230, 70, 95),
         "hand_L": (165, 95, 240),
@@ -863,13 +1003,16 @@ def _write_debug_sheet(
             right[m] = col
     vis[:, w:] = right
 
-    # Draw joint pivot markers on both panels
+    # Draw joint pivot markers on both panels (skip legacy aliases to keep labels crisp!)
+    skip_labels = {"arm_R", "arm_L", "leg_R", "leg_L", "torso"}
     for name, (px, py) in pivots.items():
+        if name in skip_labels:
+            continue
         ix, iy = int(round(px * w)), int(round(py * h))
         for offset_x in (0, w):
-            cv2.circle(vis, (offset_x + ix, iy), 7, (20, 20, 20), -1)
-            cv2.circle(vis, (offset_x + ix, iy), 4, (255, 255, 0), -1)
-        cv2.putText(vis, name, (w + ix + 8, iy + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (15, 15, 15), 1, cv2.LINE_AA)
+            cv2.circle(vis, (offset_x + ix, iy), 6, (20, 20, 20), -1)
+            cv2.circle(vis, (offset_x + ix, iy), 3, (255, 255, 0), -1)
+        cv2.putText(vis, name, (w + ix + 8, iy + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (15, 15, 15), 1, cv2.LINE_AA)
 
     out_png.parent.mkdir(parents=True, exist_ok=True)
     Image.fromarray(vis).save(out_png)
@@ -923,7 +1066,12 @@ def forge_puppet_svg(
 
     svg_groups: list[str] = []
     emitted_layers: list[str] = []
-    for layer_id in ("leg_R", "leg_L", "arm_R", "arm_L", "torso", "hand_R", "hand_L", "head"):
+    layer_order = (
+        "thigh_R", "shin_R", "thigh_L", "shin_L",
+        "upper_arm_R", "forearm_R", "upper_arm_L", "forearm_L",
+        "torso", "hand_R", "hand_L", "head",
+    )
+    for layer_id in layer_order:
         if layer_id not in parts:
             continue
         inner = _trace_rgba_to_svg_inner(parts[layer_id], filter_speckle=filter_speckle, color_precision=color_precision)
@@ -931,10 +1079,10 @@ def forge_puppet_svg(
             continue
         px, py = pivots[layer_id]
         extra = ""
-        if layer_id == "arm_R":
+        if layer_id == "forearm_R":
             hx, hy = pivots["hand_R"]
             extra = f' data-hand-x="{hx:.4f}" data-hand-y="{hy:.4f}"'
-        elif layer_id == "arm_L":
+        elif layer_id == "forearm_L":
             hx, hy = pivots["hand_L"]
             extra = f' data-hand-x="{hx:.4f}" data-hand-y="{hy:.4f}"'
         elif layer_id == "head" and face_meta.get("code_face"):
