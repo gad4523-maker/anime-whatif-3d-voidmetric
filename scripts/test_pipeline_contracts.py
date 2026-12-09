@@ -1187,6 +1187,72 @@ class PipelineContracts(unittest.TestCase):
                 self.assertFalse((src_dir / removed).exists(), f"Obsolete 3D character file still emitted: {removed}")
             self.assertTrue((ws / "public" / "assets" / "characters").is_dir())
 
+    def test_forge_puppet_svg_segments_and_traces_layered_svg(self):
+        from PIL import Image, ImageDraw
+
+        def draw_stickman(path: Path, shock: bool = False) -> None:
+            img = Image.new("RGB", (600, 900), (255, 255, 255))
+            d = ImageDraw.Draw(img)
+            ink = (18, 16, 26)
+            # Oversized cartoon head (y=60..280)
+            d.ellipse((205, 65, 395, 270), fill=(248, 212, 180), outline=ink, width=8)
+            d.ellipse((245, 130, 285, 170), fill=(255, 255, 255), outline=ink, width=5)
+            d.ellipse((315, 130, 355, 170), fill=(255, 255, 255), outline=ink, width=5)
+            if shock:
+                d.ellipse((280, 195, 320, 242), fill=(150, 30, 45), outline=ink, width=5)
+            else:
+                d.line((278, 218, 322, 218), fill=ink, width=6)
+            # Narrow neck (y=268..312)
+            d.rectangle((282, 268, 318, 315), fill=(248, 212, 180), outline=ink, width=6)
+            # Rounded boxy torso (y=310..570)
+            d.rounded_rectangle((222, 312, 378, 568), radius=18, fill=(85, 165, 225), outline=ink, width=8)
+            # A-pose angled tube arms with visible armpit gaps & round ball hands
+            d.line((224, 345, 135, 560), fill=(85, 165, 225), width=36)
+            d.line((224, 345, 135, 560), fill=ink, width=6)
+            d.ellipse((116, 546, 154, 584), fill=(248, 212, 180), outline=ink, width=6)
+            d.line((376, 345, 465, 560), fill=(85, 165, 225), width=36)
+            d.line((376, 345, 465, 560), fill=ink, width=6)
+            d.ellipse((446, 546, 484, 584), fill=(248, 212, 180), outline=ink, width=6)
+            # Straight stick legs with clear crotch gap (y=568..830)
+            d.rectangle((244, 565, 286, 825), fill=(32, 42, 68), outline=ink, width=7)
+            d.rectangle((314, 565, 356, 825), fill=(32, 42, 68), outline=ink, width=7)
+            img.save(path)
+
+        with tempfile.TemporaryDirectory() as td:
+            base_png = Path(td) / "base.png"
+            shock_png = Path(td) / "shock.png"
+            out_svg = Path(td) / "puppet.svg"
+            dbg_png = Path(td) / "debug.png"
+            rep_json = Path(td) / "report.json"
+            draw_stickman(base_png, shock=False)
+            draw_stickman(shock_png, shock=True)
+
+            cli.cmd_forge_puppet_svg(argparse.Namespace(
+                input=str(base_png),
+                out_svg=str(out_svg),
+                expr_shock=str(shock_png),
+                expr_intense=None,
+                expr_smirk=None,
+                expr_wince=None,
+                expr_shout=None,
+                debug_png=str(dbg_png),
+                output=str(rep_json),
+            ))
+            self.assertTrue(out_svg.is_file())
+            self.assertTrue(dbg_png.is_file())
+            rep = cli.release.read_json(rep_json)
+            self.assertEqual(rep["status"], "ok")
+            for layer_id in ("leg_R", "leg_L", "torso", "arm_R", "arm_L", "head", "face_shock"):
+                self.assertIn(layer_id, rep["layers"])
+            svg_txt = out_svg.read_text(encoding="utf-8")
+            self.assertIn('id="arm_R"', svg_txt)
+            self.assertIn("data-pivot-x=", svg_txt)
+            self.assertIn("data-hand-x=", svg_txt)
+            self.assertIn('data-full-head="1"', svg_txt)
+            # Verify neck pivot stayed cleanly in stickman head/neck zone and arms stayed distinct from legs
+            self.assertLess(rep["pivots"]["head"][1], rep["pivots"]["arm_R"][1])
+            self.assertLess(rep["pivots"]["arm_R"][1], rep["pivots"]["hips"][1])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -90,6 +90,12 @@ export type ParsedSVGLayers = {
   viewBox: { x: number; y: number; width: number; height: number };
   layers: Record<string, string>;
   layerIds: string[];
+  /** Optional normalized `[px, py]` pivot coordinates (`0..1`, `y=0` top -> `y=1` bottom) parsed from `data-pivot-x/y` */
+  pivots: Record<string, [number, number]>;
+  /** Optional normalized `[hx, hy]` hand socket coordinates parsed from `data-hand-x/y` on `arm_L` / `arm_R` */
+  hands: Record<string, [number, number]>;
+  /** Layer IDs tagged `data-full-head="1"` that replace the base `head` layer completely when active */
+  fullHeadLayers: string[];
 };
 
 const PUPPET_CARD_VERT = /* glsl */ `
@@ -217,6 +223,27 @@ export function parseLayeredSVG(svgText: string, filterIds?: string[]): ParsedSV
   const wanted = filterIds ? new Set(filterIds) : null;
   const layers: Record<string, string> = {};
   const layerIds: string[] = [];
+  const pivots: Record<string, [number, number]> = {};
+  const hands: Record<string, [number, number]> = {};
+  const fullHeadLayers: string[] = [];
+
+  const readAttrNum = (openTag: string, name: string): number | null => {
+    const m = openTag.match(new RegExp(`\\b${name}\\s*=\\s*["']([\\d.-]+)["']`, "i"));
+    if (!m) return null;
+    const v = Number(m[1]);
+    return Number.isFinite(v) ? v : null;
+  };
+  const recordMeta = (id: string, openTag: string) => {
+    const px = readAttrNum(openTag, "data-pivot-x");
+    const py = readAttrNum(openTag, "data-pivot-y");
+    if (px !== null && py !== null) pivots[id] = [px, py];
+    const hx = readAttrNum(openTag, "data-hand-x");
+    const hy = readAttrNum(openTag, "data-hand-y");
+    if (hx !== null && hy !== null) hands[id] = [hx, hy];
+    if (/\bdata-full-head\s*=\s*["'](?:1|true)["']/i.test(openTag)) {
+      fullHeadLayers.push(id);
+    }
+  };
 
   if (typeof DOMParser !== "undefined" && typeof XMLSerializer !== "undefined") {
     const parser = new DOMParser();
@@ -233,11 +260,24 @@ export function parseLayeredSVG(svgText: string, filterIds?: string[]): ParsedSV
       if (!id) continue;
       if (wanted && !wanted.has(id)) continue;
       if (layers[id]) continue;
+      const px = g.getAttribute("data-pivot-x");
+      const py = g.getAttribute("data-pivot-y");
+      if (px !== null && py !== null && Number.isFinite(Number(px)) && Number.isFinite(Number(py))) {
+        pivots[id] = [Number(px), Number(py)];
+      }
+      const hx = g.getAttribute("data-hand-x");
+      const hy = g.getAttribute("data-hand-y");
+      if (hx !== null && hy !== null && Number.isFinite(Number(hx)) && Number.isFinite(Number(hy))) {
+        hands[id] = [Number(hx), Number(hy)];
+      }
+      if (g.getAttribute("data-full-head") === "1" || g.getAttribute("data-full-head") === "true") {
+        fullHeadLayers.push(id);
+      }
       const gMarkup = serializer.serializeToString(g);
       layers[id] = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vbAttr}" width="${viewBox.width}" height="${viewBox.height}">${sharedHeader}${gMarkup}</svg>`;
       layerIds.push(id);
     }
-    if (layerIds.length > 0) return { viewBox, layers, layerIds };
+    if (layerIds.length > 0) return { viewBox, layers, layerIds, pivots, hands, fullHeadLayers };
   }
 
   // Headless Node fallback: balanced `<g ... id="...">...</g>` extraction + shared `<defs>`/`<style>`
@@ -253,6 +293,7 @@ export function parseLayeredSVG(svgText: string, filterIds?: string[]): ParsedSV
   while ((gm = openGRe.exec(svgText)) !== null) {
     const id = gm[1].trim();
     if (!id || (wanted && !wanted.has(id)) || layers[id]) continue;
+    recordMeta(id, gm[0]);
     const startIdx = gm.index;
     const selfClosed = gm[0].endsWith("/>");
     let endIdx = startIdx + gm[0].length;
@@ -279,7 +320,7 @@ export function parseLayeredSVG(svgText: string, filterIds?: string[]): ParsedSV
     layerIds.push(id);
   }
 
-  return { viewBox, layers, layerIds };
+  return { viewBox, layers, layerIds, pivots, hands, fullHeadLayers };
 }
 
 /** Rasterize any standalone SVG markup string into a crisp high-DPI `THREE.CanvasTexture`. */
@@ -295,15 +336,22 @@ export async function rasterizeSVGToTexture(
   ctx.clearRect(0, 0, pxWidth, pxHeight);
 
   if (typeof Image !== "undefined") {
-    const encoded = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgString)}`;
+    const canBlob = typeof Blob !== "undefined" && typeof URL !== "undefined" && typeof URL.createObjectURL === "function";
+    const srcUrl = canBlob
+      ? URL.createObjectURL(new Blob([svgString], { type: "image/svg+xml;charset=utf-8" }))
+      : `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgString)}`;
     await new Promise<void>((resolve, reject) => {
       const img = new Image();
       img.onload = () => {
         ctx.drawImage(img, 0, 0, pxWidth, pxHeight);
+        if (canBlob) URL.revokeObjectURL(srcUrl);
         resolve();
       };
-      img.onerror = (err) => reject(err);
-      img.src = encoded;
+      img.onerror = (err) => {
+        if (canBlob) URL.revokeObjectURL(srcUrl);
+        reject(err);
+      };
+      img.src = srcUrl;
     });
   }
 
@@ -515,6 +563,51 @@ export async function loadLayeredSVGPuppet(
   const pxW = opts.pxWidth ?? Math.max(256, Math.round(pxH * aspect));
 
   const { root, joints } = createPuppetJoints2D(heightM);
+
+  // Calibrate joint positions directly from exact pixel pivots (`data-pivot-x/y`, `data-hand-x/y`) when embedded by `forge-puppet-svg`!
+  const svgToRoot = (pt: [number, number]): [number, number] => [
+    (pt[0] - 0.5) * cardW,
+    (1.0 - pt[1]) * cardH,
+  ];
+  if (parsed.pivots.torso) {
+    const [hx, hy] = svgToRoot(parsed.pivots.torso);
+    joints.hips.position.set(hx, hy, 0);
+    joints.torso.position.set(0, 0, 0);
+  }
+  const hipX = joints.hips.position.x;
+  const hipY = joints.hips.position.y;
+  const torsoY = joints.torso.position.y;
+  if (parsed.pivots.head) {
+    const [nx, ny] = svgToRoot(parsed.pivots.head);
+    joints.head.position.set(nx - hipX, ny - hipY - torsoY, 0.012);
+    joints.backSocket.position.set(nx - hipX, ny - hipY - torsoY + 0.14 * (heightM / 1.74), -0.065);
+  }
+  if (parsed.pivots.arm_R) {
+    const [sx, sy] = svgToRoot(parsed.pivots.arm_R);
+    joints.shoulderR.position.set(sx - hipX, sy - hipY - torsoY, 0.008);
+    if (parsed.hands.arm_R) {
+      const [hx, hy] = svgToRoot(parsed.hands.arm_R);
+      joints.handR.root.position.set(hx - sx, hy - sy, 0.012);
+    }
+  }
+  if (parsed.pivots.arm_L) {
+    const [sx, sy] = svgToRoot(parsed.pivots.arm_L);
+    joints.shoulderL.position.set(sx - hipX, sy - hipY - torsoY, 0.008);
+    if (parsed.hands.arm_L) {
+      const [hx, hy] = svgToRoot(parsed.hands.arm_L);
+      joints.handL.root.position.set(hx - sx, hy - sy, 0.012);
+    }
+  }
+  if (parsed.pivots.leg_R) {
+    const [lx, ly] = svgToRoot(parsed.pivots.leg_R);
+    joints.legR.position.set(lx - hipX, ly - hipY, -0.004);
+  }
+  if (parsed.pivots.leg_L) {
+    const [lx, ly] = svgToRoot(parsed.pivots.leg_L);
+    joints.legL.position.set(lx - hipX, ly - hipY, -0.004);
+  }
+  const baseHipsY = joints.hips.position.y;
+
   const sharedState = {
     uSaturation: { value: 1.0 },
     uTint: { value: new THREE.Color("#ffffff") },
@@ -522,6 +615,8 @@ export async function loadLayeredSVGPuppet(
   };
   const disposables: Array<{ dispose: () => void }> = [];
   const exprMeshes = new Map<PuppetExpr, THREE.Mesh[]>();
+  const fullHeadSet = new Set(parsed.fullHeadLayers);
+  const baseHeadMeshes: THREE.Mesh[] = [];
   const formMeshes = new Map<string, THREE.Mesh[]>();
   const specMap = new Map(specs.map((sp) => [sp.id, sp]));
 
@@ -563,6 +658,7 @@ export async function loadLayeredSVGPuppet(
     parentObj.add(mesh);
 
     disposables.push(tex, mat, geo);
+    if (id === "head") baseHeadMeshes.push(mesh);
     if (spec.expr) {
       const list = exprMeshes.get(spec.expr) ?? [];
       list.push(mesh);
@@ -575,12 +671,22 @@ export async function loadLayeredSVGPuppet(
     }
   }
 
-  let curExpr: PuppetExpr = opts.defaultExpr ?? "smirk";
+  let curExpr: PuppetExpr = opts.defaultExpr ?? "neutral";
   let curForm = opts.defaultForm ?? "base";
 
   const syncVisibility = () => {
+    let activeFullHead = false;
     for (const [ex, list] of exprMeshes.entries()) {
-      for (const m of list) m.visible = ex === curExpr;
+      const show = ex === curExpr;
+      for (const m of list) {
+        m.visible = show;
+        if (show && fullHeadSet.has(m.name.replace(/^svg_layer_/, ""))) {
+          activeFullHead = true;
+        }
+      }
+    }
+    for (const hm of baseHeadMeshes) {
+      hm.visible = !activeFullHead;
     }
     if (formMeshes.size > 0) {
       for (const [fm, list] of formMeshes.entries()) {
@@ -600,10 +706,12 @@ export async function loadLayeredSVGPuppet(
     setPose(pose, t, poseOpts) {
       const effectiveT = poseOpts?.stepFps ? Math.floor(t * poseOpts.stepFps) / poseOpts.stepFps : t;
       applyPuppetPose2D(joints, heightM, pose, effectiveT);
+      // Preserve custom SVG pixel-calibrated hips height offset cleanly!
+      joints.hips.position.y += baseHipsY - 0.84 * (heightM / 1.74);
     },
     setExpr(expr) {
       const key = (expr === "pain" ? "wince" : expr === "snarl" ? "intense" : expr) as PuppetExpr;
-      curExpr = exprMeshes.has(key) ? key : curExpr;
+      curExpr = exprMeshes.has(key) ? key : "neutral";
       syncVisibility();
     },
     setForm(form) {

@@ -4570,6 +4570,38 @@ def cmd_batch_audio(args: argparse.Namespace) -> None:
     print(f"Batch episode audio complete ({len(items)} items processed) -> {ep_audio_dir}")
 
 
+def cmd_forge_puppet_svg(args: argparse.Namespace) -> None:
+    try:
+        import image_to_puppet_svg as ips
+    except ImportError:
+        from scripts import image_to_puppet_svg as ips
+
+    expr_map: dict[str, Path] = {}
+    for ename, attr in (
+        ("shock", "expr_shock"),
+        ("intense", "expr_intense"),
+        ("smirk", "expr_smirk"),
+        ("wince", "expr_wince"),
+        ("shout", "expr_shout"),
+    ):
+        val = str(getattr(args, attr, "") or "").strip()
+        if val:
+            expr_map[ename] = Path(val).resolve()
+
+    report = ips.forge_puppet_svg(
+        Path(args.input).resolve(),
+        Path(args.out_svg).resolve(),
+        expr_images=expr_map,
+        bg_thresh=int(getattr(args, "bg_thresh", 24)),
+        filter_speckle=int(getattr(args, "filter_speckle", 8)),
+        color_precision=int(getattr(args, "color_precision", 6)),
+        debug_png=Path(args.debug_png).resolve() if getattr(args, "debug_png", None) else None,
+    )
+    if args.output:
+        write_json(Path(args.output).resolve(), report)
+    print(f"Forged 2.5D layered SVG puppet ({len(report['layers'])} layers, {report['tracer']}, {report['svg_bytes']} bytes) -> {report['out_svg']}")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="whatif_cli.py", description="Voidmetric Anime What-If 3D Short CLI")
     sub = p.add_subparsers(dest="command", required=True)
@@ -4874,6 +4906,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_ba.add_argument("--remaster", action="store_true", default=True, help="Run audio_studio.mjs to master mix.wav afterward")
     p_ba.add_argument("--lab-dir", default="", help="Optional override for voidmetric-ai-lab root")
     p_ba.set_defaults(func=cmd_batch_audio)
+
+    p_ps = sub.add_parser("forge-puppet-svg", help="Convert 2D bold-ink A-pose character image(s) into a Voidmetric layered SVG puppet")
+    p_ps.add_argument("--input", required=True, help="Base A-pose character PNG/JPG on solid white/flat background")
+    p_ps.add_argument("--out-svg", required=True, help="Destination layered .svg path (e.g. public/assets/characters/<char>/guest_master.svg)")
+    p_ps.add_argument("--expr-shock", default="", help="Optional aligned shock expression PNG/JPG")
+    p_ps.add_argument("--expr-intense", default="", help="Optional aligned intense/awakened expression PNG/JPG")
+    p_ps.add_argument("--expr-smirk", default="", help="Optional aligned smirk expression PNG/JPG")
+    p_ps.add_argument("--expr-wince", default="", help="Optional aligned wince/pain expression PNG/JPG")
+    p_ps.add_argument("--expr-shout", default="", help="Optional aligned shout expression PNG/JPG")
+    p_ps.add_argument("--bg-thresh", type=int, default=24, help="Border flood-fill background tolerance (default 24)")
+    p_ps.add_argument("--filter-speckle", type=int, default=8, help="vtracer speckle filter size (default 8)")
+    p_ps.add_argument("--color-precision", type=int, default=6, help="vtracer color precision bits (default 6)")
+    p_ps.add_argument("--debug-png", default="", help="Optional segmentation & pivot debug PNG output")
+    p_ps.add_argument("--output", default="", help="Optional JSON report path")
+    p_ps.set_defaults(func=cmd_forge_puppet_svg)
 
     return p
 
