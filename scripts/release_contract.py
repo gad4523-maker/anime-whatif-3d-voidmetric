@@ -14,11 +14,11 @@ PROFILES = {
     "cloud-1080p": {"width": 1080, "height": 1920, "msaa": 2, "composition": "EpisodeShort1080"},
     "local-2k": {"width": 1440, "height": 2560, "msaa": 4, "composition": "EpisodeShort2K"},
 }
-ASSET_SUFFIXES = {".glb", ".gltf", ".vrm", ".vrma"}
+ASSET_SUFFIXES = {".svg", ".glb", ".gltf"}
 REVIEW_CATEGORIES = ("hook_and_payoff", "framing", "acting_and_contact", "lighting_and_color",
                      "effects_readability", "dialogue_clarity")
 ENGINE_EPISODE_SRC = (
-    "rig3d_core.ts", "rig3d_mc.ts", "anim3d_core.ts", "props3d_core.ts",
+    "anime_mat_core.ts", "puppet2d_core.ts", "puppet2d_mc.ts", "props3d_core.ts",
     "scene_framing.ts", "LookCheck3D.tsx", "CastSheet3D.tsx", "EpisodeShort.tsx",
 )
 ENGINE_BRIDGE_FILES = (

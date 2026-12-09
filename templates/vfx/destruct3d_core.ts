@@ -7,7 +7,7 @@ import { DestructibleMesh, FractureOptions, SliceOptions } from "@dgreenheck/thr
 import { ADDITION, Brush, Evaluator, INTERSECTION, SUBTRACTION } from "three-bvh-csg";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { NOINK } from "../bridge/ink";
-import { getHullMat } from "./rig3d_core";
+import { getHullMat } from "./anime_mat_core";
 
 function hashDet(seed: number, k: number): number {
   const s = Math.sin(seed * 127.1 + k * 311.7) * 43758.5453123;

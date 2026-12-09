@@ -8,12 +8,12 @@ Episode slug: `{{EPISODE_SLUG}}` · Fill every table below **BEFORE Stage 4 scul
 
 ## 1. Named Characters & Outfit / Form Variants (4 Angles Mandatory)
 
-List **every visible named character** and **every costume/form state** (e.g., blindfold on/off, jacket off, powered-up eyes/markings). Record `ref_pack/cast/<char_id>/landmarks.json` (`front`, `three_quarter`, `profile`, `back`) so facial landmarks (`faceLength`, `foreheadHeight`, `jawWidth`, `jawAngle`, `chinWidth`, `eyeSlant`, `irisScale`, collar/neck fit) match the exact character instead of generic defaults.
+List **every visible named character** and **every costume/form state** (e.g., blindfold on/off, Black Form, Mahoraga transformation). Provide either **Google Flow Nano Banana 3 SVG Editor** layered `.svg` exports (`cloak_back`, `hair_back`, `legs`, `torso`, `arm_L/R`, `hand_L/R`, `head`, `face_<expr>`, `hair_front`) OR clean 2D reference art to split into Nano Banana 3 SVG layers (`puppet2d_core.ts`). Record view/source provenance in `ref_pack/cast/<char_id>/landmarks.json`.
 
-| Character & Variant | Front Face / Bust | 3/4 Angle | 90° Side Profile (jaw/nose/neck) | Full-Body / Back Hair & Outfit | Status (`uploaded` / `link_only` / `canon_default`) |
+| Channel & Character | `[char_id]` | Nano Banana 3 layered `.svg` attached (`public/assets/characters/`) OR 2D concept art to convert | Front / 3/4 / Back / Expressions | `uploaded` / `canon_default` |
 |---|---|---|---|---|---|
-| Channel MC (`mc`) | Locked `rig3d_mc.ts` | Locked `rig3d_mc.ts` | Locked `rig3d_mc.ts` | Locked `rig3d_mc.ts` | `release_allowed` (locked) |
-| [Guest Character — Base Form] | [Eye shape/slant, iris, brow, chin, bangs] | [Cheek volume, nose bridge, hair depth] | [Nose tip, jaw sweep, nape/collar seam] | [Coat layers, boots, emblem, back locks] | [Needed / Attached / Canon default] |
+| Channel MC (`mc`) | Locked `puppet2d_mc.ts` (Mahoraga 700K style / `mc_master.svg`) | — | — | `release_allowed` (locked) |
+| [Guest Character — Base Form] | [Nano Banana 3 `.svg` or 2D concept image + palette] | [Base + eye/mouth expressions] | [Awakened/transformed layers if any] | [Needed / Attached / Canon vector fallback] |
 
 ---
 

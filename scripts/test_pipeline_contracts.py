@@ -453,7 +453,7 @@ class PipelineContracts(unittest.TestCase):
             nm_dst = rem / "node_modules"
             self._link_node_modules(nm_dst, nm_src)
             try:
-                (vid / "rig3d_core.ts").write_text((cli.TEMPLATES_DIR / "rigs3d" / "rig3d_core.ts").read_text(encoding="utf-8"), encoding="utf-8")
+                (vid / "puppet2d_core.ts").write_text((cli.TEMPLATES_DIR / "puppets2d" / "puppet2d_core.ts").read_text(encoding="utf-8"), encoding="utf-8")
                 (vid / "props3d_core.ts").write_text((cli.TEMPLATES_DIR / "rigs3d" / "props3d_core.ts").read_text(encoding="utf-8"), encoding="utf-8")
                 (vid / "scene_framing.ts").write_text((cli.TEMPLATES_DIR / "composition" / "scene_framing.ts").read_text(encoding="utf-8"), encoding="utf-8")
                 (vid / "caption_layout.ts").write_text("export const CAPTION_LAYOUT = {};\n", encoding="utf-8")
@@ -704,9 +704,9 @@ class PipelineContracts(unittest.TestCase):
             self.assertIn("./videos/slug-two/", root_tsx2)
 
             # Mutate one engine file and one protected authored file; dry-run then upgrade
-            rig_core = rem / "src" / "videos" / "slug-one" / "rig3d_core.ts"
-            guest = rem / "src" / "videos" / "slug-one" / "rig3d_guest.ts"
-            rig_core.write_text("// stale engine\n", encoding="utf-8")
+            puppet_core = rem / "src" / "videos" / "slug-one" / "puppet2d_core.ts"
+            guest = rem / "src" / "videos" / "slug-one" / "puppet2d_guest.ts"
+            puppet_core.write_text("// stale engine\n", encoding="utf-8")
             guest.write_text("// custom authored guest\n", encoding="utf-8")
 
             cli.cmd_upgrade_engine(argparse.Namespace(
@@ -714,12 +714,12 @@ class PipelineContracts(unittest.TestCase):
             ))
             dry_rep = cli.release.read_json(rem / "up_dry.json")
             self.assertGreaterEqual(len(dry_rep["diffs"]), 1)
-            self.assertEqual(rig_core.read_text(encoding="utf-8"), "// stale engine\n")
+            self.assertEqual(puppet_core.read_text(encoding="utf-8"), "// stale engine\n")
 
             cli.cmd_upgrade_engine(argparse.Namespace(
                 remotion_root=str(rem), slug="slug-one", dry_run=False, output=str(rem / "up_apply.json"),
             ))
-            self.assertNotEqual(rig_core.read_text(encoding="utf-8"), "// stale engine\n")
+            self.assertNotEqual(puppet_core.read_text(encoding="utf-8"), "// stale engine\n")
             self.assertEqual(guest.read_text(encoding="utf-8"), "// custom authored guest\n")
 
     def test_check_ref_pack_blocks_unlicensed_bakes(self):
@@ -827,7 +827,7 @@ class PipelineContracts(unittest.TestCase):
             (ws / "package.json").write_text(json.dumps({"name": "ws", "dependencies": {"remotion": "4.0.0"}}), encoding="utf-8")
             (ws / "src" / "index.ts").write_text("// index\n", encoding="utf-8")
             (ws / "src" / "Root.tsx").write_text("// root\n", encoding="utf-8")
-            for f in (src / "story.ts", src / "EpisodeShort.tsx", src / "subtitles_data.ts", src / "rig3d_core.ts",
+            for f in (src / "story.ts", src / "EpisodeShort.tsx", src / "subtitles_data.ts", src / "puppet2d_core.ts",
                       proj / "SCRIPT.md", proj / "LORE_FACT_SHEET.md", proj / "PLAN.md",
                       proj / "voice" / "voice.wav", proj / "voice" / "words.json",
                       proj / "audio" / "mix.wav", proj / "audio" / "audio_cues.json"):
@@ -839,7 +839,7 @@ class PipelineContracts(unittest.TestCase):
             (proj / "provenance.json").write_text(json.dumps({"models": [], "assets": []}), encoding="utf-8")
             built_before = cli.release.build_manifest(ws, "demo", "local-2k")
             self.assertEqual(built_before["seal_scope"], "input_sealed")
-            self.assertIn("src/videos/demo/rig3d_core.ts", built_before["engine_hashes"])
+            self.assertIn("src/videos/demo/puppet2d_core.ts", built_before["engine_hashes"])
             self.assertNotIn("reviewer_verdict", built_before["files"])
             cli.write_json(proj / "out" / "reviewer-verdict.json", {"schema_version": 1, "manifest_fingerprint": built_before["fingerprint"]})
             built_after = cli.release.build_manifest(ws, "demo", "local-2k")
@@ -1170,6 +1170,22 @@ class PipelineContracts(unittest.TestCase):
                 output=str(rp_ok),
             ))
             self.assertEqual(cli.release.read_json(rp_ok)["overall_status"], "PASS")
+
+    def test_init_episode_scaffolds_25d_svg_puppet_engine(self):
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td) / "ws"
+            cli.cmd_init_episode(argparse.Namespace(
+                slug="svg-cast", title="SVG Cast Test", remotion_root=str(ws),
+                profile="cloud-1080p", bootstrap_remotion=False, start_production=False,
+                words_json=None, output=str(ws / "init.json"), force=False,
+                upgrade_engine=False, dry_run=False,
+            ))
+            src_dir = ws / "src" / "videos" / "svg-cast"
+            for expected in ("anime_mat_core.ts", "puppet2d_core.ts", "puppet2d_mc.ts", "puppet2d_guest.ts"):
+                self.assertTrue((src_dir / expected).is_file(), f"Missing {expected}")
+            for removed in ("rig3d_core.ts", "rig3d_mc.ts", "rig3d_guest.ts", "vrm_core.ts", "anim3d_core.ts"):
+                self.assertFalse((src_dir / removed).exists(), f"Obsolete 3D character file still emitted: {removed}")
+            self.assertTrue((ws / "public" / "assets" / "characters").is_dir())
 
 
 if __name__ == "__main__":

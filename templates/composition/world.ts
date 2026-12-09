@@ -10,7 +10,7 @@ import { camAt, lightForShot } from "./story";
 import * as story from "./story";
 import type { LightBlend } from "./lights";
 import { EpisodeCast } from "./cast";
-import { ANIME_LIGHT } from "./rig3d_core";
+import { ANIME_LIGHT } from "./anime_mat_core";
 import { readPlaybackState, readSceneFraming, type ReadSceneAsset, type SceneFraming } from "./scene_framing";
 
 const rad = (d: number) => (d * Math.PI) / 180;

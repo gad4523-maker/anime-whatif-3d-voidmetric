@@ -10,17 +10,19 @@
 //   socket rotations (e.g. for a +Y blade shaft: positive `rot.x` around +0.55 tilts +Y forward/up over
 //   a bent arm shoulder rest, while +Math.PI*0.72..0.90 points +Y out forward past the thumb-index web)!
 import * as THREE from "three";
-import { Hand3D } from "./rig3d_core";
+import type { HandSocket2D } from "./puppet2d_core";
 
-/** Attach ANY custom 3D prop directly to a character's `Hand3D` palm/grip socket (`hand.root`). */
+export type HandLike = HandSocket2D | { root: THREE.Object3D };
+
+/** Attach ANY custom 3D prop directly to a character's hand/socket (`hand.root`). */
 export function attachToHand(
-  hand: Hand3D,
+  hand: HandLike,
   prop: THREE.Object3D,
   opts: { pos?: [number, number, number]; rot?: [number, number, number]; scale?: number; name?: string } = {}
 ): THREE.Group {
   const socket = new THREE.Group();
   socket.name = opts.name ?? "hand_prop_socket";
-  socket.position.set(...(opts.pos ?? [0, -0.062, 0.026]));
+  socket.position.set(...(opts.pos ?? [0, -0.02, 0.028]));
   socket.rotation.set(...(opts.rot ?? [Math.PI * 0.5, 0, 0]));
   if (opts.scale !== undefined) socket.scale.setScalar(opts.scale);
   socket.add(prop);
@@ -28,9 +30,9 @@ export function attachToHand(
   return socket;
 }
 
-/** Attach a gripped prop (handle/hilt/shaft) through the closed palm axis at `gripY` (clamped below `guardY` if provided). */
+/** Attach a gripped prop (handle/hilt/shaft) through the hand grip axis at `gripY` (clamped below `guardY` if provided). */
 export function attachThroughGrip(
-  hand: Hand3D,
+  hand: HandLike,
   prop: THREE.Object3D,
   opts: { gripY?: number; guardY?: number; pos?: [number, number, number]; rot?: [number, number, number]; scale?: number } = {}
 ): THREE.Group {

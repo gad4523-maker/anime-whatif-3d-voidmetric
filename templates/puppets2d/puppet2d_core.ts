@@ -1,0 +1,1136 @@
+// Voidmetric 2.5D — Layered SVG Anime Puppet Engine (Google Flow Nano Banana 3 SVG Editor Ready!)
+// Turns layered `.svg` exports (from Google Flow -> Nano Banana 3 SVG Editor: "Transform images into SVG layers")
+// OR crisp inline SVG / vector layers into articulated 2.5D puppets inside painted 3D Three.js worlds:
+//   - Zero 3D humanoid uncanny valley, zero broken necks, instant mobile readability (proven on 700K-view Mahoraga reel!)
+//   - Scene-lit card shader synced to `CHAR` (`shade.ts`) & `ANIME_LIGHT` (`anime_mat_core.ts`) + real-time GPU
+//     desaturation (`setSaturation(0..1)`) & tint (`setTint`) for emotional drain / transformation sequences!
+//   - Full articulated joints (`hips`, `torso`, `head`, `shoulderL/R`, `armL/R`, `handL/R`, `legL/R`, `backSocket`)
+//     compatible with 3D hero signature props (`props3d_core.ts`: Mahoraga Wheel, Demon-Slayer Sword, grimoires, domains!)
+//   - Built-in 2D Graphic VFX & HUD card primitives (`createComicImpactCard`, `createAnimeHUDCard`, `createSpeedLinesCard`).
+import * as THREE from "three";
+import { NOINK } from "../bridge/ink";
+import { CHAR } from "../bridge/shade";
+import { ANIME_LIGHT, makeCanvasTex } from "./anime_mat_core";
+
+export type PuppetExpr =
+  | "neutral"
+  | "smirk"
+  | "grin"
+  | "serious"
+  | "intense"
+  | "shout"
+  | "shock"
+  | "wince"
+  | "smug_closed";
+
+export type HandSocket2D = {
+  root: THREE.Group;
+  side: "L" | "R";
+};
+
+export type PuppetJointKey =
+  | "root"
+  | "hips"
+  | "torso"
+  | "head"
+  | "armL"
+  | "armR"
+  | "handL"
+  | "handR"
+  | "legL"
+  | "legR";
+
+export type SVGLayerSpec = {
+  /** Exact `<g id="...">` name inside the Nano Banana 3 SVG file */
+  id: string;
+  /** Which articulated puppet joint owns this SVG layer */
+  parent: PuppetJointKey;
+  /** Layer Z depth order (each integer step offsets by `0.004 m` to prevent Z-fighting cleanly!) */
+  zOrder: number;
+  /** Normalized `[px, py]` pivot inside SVG viewBox (`0..1`, `y=0` top -> `y=1` bottom; default joint center) */
+  pivot?: [number, number];
+  /** Optional expression binding: shown only when `expr` matches */
+  expr?: PuppetExpr;
+  /** Optional form/transformation binding: shown only when `form` matches (e.g. `"base"`, `"awakened"`, `"transformed"`) */
+  form?: string;
+};
+
+export type PuppetJoints2D = {
+  hips: THREE.Group;
+  torso: THREE.Group;
+  head: THREE.Group;
+  shoulderL: THREE.Group;
+  armL: THREE.Group;
+  handL: HandSocket2D;
+  shoulderR: THREE.Group;
+  armR: THREE.Group;
+  handR: HandSocket2D;
+  legL: THREE.Group;
+  legR: THREE.Group;
+  /** Attach 3D signature props behind the character's head/shoulders (e.g., Mahoraga's spinning 3D Wheel, wings, cape!) */
+  backSocket: THREE.Group;
+};
+
+export type AnimePuppet2D = {
+  root: THREE.Group;
+  joints: PuppetJoints2D;
+  heightM: number;
+  setPose: (pose: string, t: number, opts?: { stepFps?: number }) => void;
+  setExpr: (expr: PuppetExpr | string, t?: number, talk?: boolean, autoBlink?: boolean) => void;
+  setForm: (form: string) => void;
+  setSaturation: (sat: number) => void;
+  setTint: (hex: THREE.ColorRepresentation) => void;
+  setFlipX: (flipped: boolean) => void;
+  /** Orient the 2.5D puppet cleanly toward the camera (`"yaw"` keeps upright billboard; `"locked"` keeps fixed rotation). */
+  faceCamera: (cam: THREE.Camera, mode?: "yaw" | "locked") => void;
+  dispose: () => void;
+};
+
+export type ParsedSVGLayers = {
+  viewBox: { x: number; y: number; width: number; height: number };
+  layers: Record<string, string>;
+  layerIds: string[];
+};
+
+const PUPPET_CARD_VERT = /* glsl */ `
+varying vec2 vUv;
+varying vec3 vWorldPos;
+varying vec3 vWorldNormal;
+
+void main() {
+  vUv = uv;
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vWorldPos = wp.xyz;
+  vec3 vn = normalMatrix * normal;
+  vWorldNormal = normalize(vec3(
+    dot(viewMatrix[0].xyz, vn),
+    dot(viewMatrix[1].xyz, vn),
+    dot(viewMatrix[2].xyz, vn)
+  ));
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+const PUPPET_CARD_FRAG = /* glsl */ `
+uniform sampler2D uMap;
+uniform vec3 uCharTint;
+uniform float uCharShade;
+uniform vec3 uSideTint;
+uniform vec3 uKeyColor;
+uniform vec3 uRimTint;
+uniform float uRimBoost;
+uniform vec3 uLightDir;
+uniform float uSaturation;
+uniform vec3 uTint;
+uniform float uOpacity;
+
+varying vec2 vUv;
+varying vec3 vWorldPos;
+varying vec3 vWorldNormal;
+
+void main() {
+  vec4 tex = texture2D(uMap, vUv);
+  if (tex.a < 0.08) discard;
+
+  vec3 col = tex.rgb;
+  // Detect crisp black/dark ink strokes so outlines remain razor-sharp under lighting & desaturation
+  float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+  float inkKeep = smoothstep(0.10, 0.24, luma);
+
+  // Real-time saturation drain (0 = greyscale grief/horror look like Mahoraga 0:48-0:55; 1 = vivid anime!)
+  col = mix(vec3(luma), col, clamp(uSaturation, 0.0, 1.5));
+
+  // Harmonize 2D card softly with 3D world lighting (CHAR.uCharTint + directional key side lift)
+  vec3 tintMix = mix(vec3(1.0), uCharTint * uKeyColor, 0.42 * inkKeep);
+  float sideLit = clamp(dot(normalize(vWorldNormal), normalize(uLightDir)) * 0.5 + 0.5, 0.0, 1.0);
+  vec3 shadeFactor = mix(uSideTint * max(0.82, uCharShade), vec3(1.04), sideLit);
+  col = col * tintMix * mix(vec3(1.0), shadeFactor, 0.35 * inkKeep) * uTint;
+
+  // Subtle rim accent along top/outer lit edge during dramatic golden/crimson scenes
+  float rimLift = clamp((uRimBoost - 0.95) * 0.14, 0.0, 0.18) * inkKeep;
+  col += uRimTint * rimLift * smoothstep(0.45, 0.95, vUv.y);
+
+  gl_FragColor = vec4(col, tex.a * uOpacity);
+}
+`;
+
+/** Create a scene-lit 2.5D puppet card material (synced to `CHAR` + `ANIME_LIGHT` + GPU saturation/tint). */
+export function makePuppetCardMat(
+  map: THREE.Texture,
+  state?: { uSaturation: { value: number }; uTint: { value: THREE.Color }; uOpacity?: { value: number } }
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    vertexShader: PUPPET_CARD_VERT,
+    fragmentShader: PUPPET_CARD_FRAG,
+    transparent: true,
+    depthWrite: true,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uMap: { value: map },
+      uCharTint: CHAR.uCharTint,
+      uCharShade: CHAR.uCharShade,
+      uSideTint: CHAR.uSideTint,
+      uKeyColor: ANIME_LIGHT.uKeyColor,
+      uRimTint: ANIME_LIGHT.uRimTint,
+      uRimBoost: ANIME_LIGHT.uRimBoost,
+      uLightDir: ANIME_LIGHT.uLightDir,
+      uSaturation: state?.uSaturation ?? { value: 1.0 },
+      uTint: state?.uTint ?? { value: new THREE.Color("#ffffff") },
+      uOpacity: state?.uOpacity ?? { value: 1.0 },
+    },
+  });
+}
+
+/** Snap continuous frame time onto stepped anime twos/threes anchored cleanly to `shotStartFrame`. */
+export function stepPuppetFrame(frame: number, shotStartFrame = 0, step = 2): number {
+  const s = Math.max(1, Math.round(step));
+  const local = Math.max(0, frame - shotStartFrame);
+  return shotStartFrame + Math.floor(local / s) * s;
+}
+
+function parseViewBox(svgText: string): { x: number; y: number; width: number; height: number } {
+  const vbMatch = svgText.match(/viewBox\s*=\s*["']([^"']+)["']/i);
+  if (vbMatch) {
+    const nums = vbMatch[1].trim().split(/[\s,]+/).map(Number);
+    if (nums.length === 4 && nums.every(Number.isFinite) && nums[2] > 0 && nums[3] > 0) {
+      return { x: nums[0], y: nums[1], width: nums[2], height: nums[3] };
+    }
+  }
+  const wMatch = svgText.match(/\bwidth\s*=\s*["']([\d.]+)/i);
+  const hMatch = svgText.match(/\bheight\s*=\s*["']([\d.]+)/i);
+  return {
+    x: 0,
+    y: 0,
+    width: wMatch ? Math.max(1, Number(wMatch[1])) : 600,
+    height: hMatch ? Math.max(1, Number(hMatch[1])) : 1000,
+  };
+}
+
+/**
+ * Parse a layered `.svg` file (such as an export from **Google Flow — Nano Banana 3 SVG Editor**)
+ * into standalone per-layer `<svg>` documents keyed by `<g id="...">`, preserving `<defs>`, `<style>`, and `viewBox`.
+ * Uses native `DOMParser` in Chromium/Remotion and a clean balanced-tag parser in headless Node!
+ */
+export function parseLayeredSVG(svgText: string, filterIds?: string[]): ParsedSVGLayers {
+  const viewBox = parseViewBox(svgText);
+  const vbAttr = `${viewBox.x} ${viewBox.y} ${viewBox.width} ${viewBox.height}`;
+  const wanted = filterIds ? new Set(filterIds) : null;
+  const layers: Record<string, string> = {};
+  const layerIds: string[] = [];
+
+  if (typeof DOMParser !== "undefined" && typeof XMLSerializer !== "undefined") {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(svgText, "image/svg+xml");
+    const rootSvg = doc.documentElement;
+    const serializer = new XMLSerializer();
+    let sharedHeader = "";
+    rootSvg.querySelectorAll("defs, style").forEach((el) => {
+      sharedHeader += serializer.serializeToString(el);
+    });
+    const groups = Array.from(rootSvg.querySelectorAll("g[id]"));
+    for (const g of groups) {
+      const id = g.getAttribute("id")?.trim();
+      if (!id) continue;
+      if (wanted && !wanted.has(id)) continue;
+      if (layers[id]) continue;
+      const gMarkup = serializer.serializeToString(g);
+      layers[id] = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vbAttr}" width="${viewBox.width}" height="${viewBox.height}">${sharedHeader}${gMarkup}</svg>`;
+      layerIds.push(id);
+    }
+    if (layerIds.length > 0) return { viewBox, layers, layerIds };
+  }
+
+  // Headless Node fallback: balanced `<g ... id="...">...</g>` extraction + shared `<defs>`/`<style>`
+  let sharedHeader = "";
+  const headerRe = /<(defs|style)\b[^>]*>[\s\S]*?<\/\1>/gi;
+  let hm: RegExpExecArray | null;
+  while ((hm = headerRe.exec(svgText)) !== null) {
+    sharedHeader += hm[0];
+  }
+
+  const openGRe = /<g\b[^>]*\bid\s*=\s*["']([^"']+)["'][^>]*>/gi;
+  let gm: RegExpExecArray | null;
+  while ((gm = openGRe.exec(svgText)) !== null) {
+    const id = gm[1].trim();
+    if (!id || (wanted && !wanted.has(id)) || layers[id]) continue;
+    const startIdx = gm.index;
+    const selfClosed = gm[0].endsWith("/>");
+    let endIdx = startIdx + gm[0].length;
+    if (!selfClosed) {
+      const tagRe = /<\/?g\b[^>]*>/gi;
+      tagRe.lastIndex = endIdx;
+      let depth = 1;
+      let tm: RegExpExecArray | null;
+      while ((tm = tagRe.exec(svgText)) !== null) {
+        const tok = tm[0];
+        if (tok.startsWith("</")) {
+          depth -= 1;
+        } else if (!tok.endsWith("/>")) {
+          depth += 1;
+        }
+        if (depth === 0) {
+          endIdx = tm.index + tok.length;
+          break;
+        }
+      }
+    }
+    const gMarkup = svgText.slice(startIdx, endIdx);
+    layers[id] = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vbAttr}" width="${viewBox.width}" height="${viewBox.height}">${sharedHeader}${gMarkup}</svg>`;
+    layerIds.push(id);
+  }
+
+  return { viewBox, layers, layerIds };
+}
+
+/** Rasterize any standalone SVG markup string into a crisp high-DPI `THREE.CanvasTexture`. */
+export async function rasterizeSVGToTexture(
+  svgString: string,
+  pxWidth = 1024,
+  pxHeight = 1700
+): Promise<THREE.CanvasTexture> {
+  const cv = document.createElement("canvas");
+  cv.width = pxWidth;
+  cv.height = pxHeight;
+  const ctx = cv.getContext("2d")!;
+  ctx.clearRect(0, 0, pxWidth, pxHeight);
+
+  if (typeof Image !== "undefined") {
+    const encoded = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgString)}`;
+    await new Promise<void>((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        ctx.drawImage(img, 0, 0, pxWidth, pxHeight);
+        resolve();
+      };
+      img.onerror = (err) => reject(err);
+      img.src = encoded;
+    });
+  }
+
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Create the canonical 2.5D articulated joint skeleton scaled smoothly to `heightM` (feet planted at `y = 0`). */
+export function createPuppetJoints2D(heightM = 1.74): { root: THREE.Group; joints: PuppetJoints2D } {
+  const s = heightM / 1.74;
+  const root = new THREE.Group();
+  root.name = "AnimePuppet2D";
+
+  const hips = new THREE.Group();
+  hips.name = "hips";
+  hips.position.set(0, 0.84 * s, 0);
+  root.add(hips);
+
+  const torso = new THREE.Group();
+  torso.name = "torso";
+  torso.position.set(0, 0.08 * s, 0);
+  hips.add(torso);
+
+  const head = new THREE.Group();
+  head.name = "head";
+  head.position.set(0, 0.50 * s, 0.012);
+  torso.add(head);
+
+  const backSocket = new THREE.Group();
+  backSocket.name = "back_prop_socket";
+  backSocket.position.set(0, 0.64 * s, -0.065);
+  torso.add(backSocket);
+
+  const shoulderL = new THREE.Group();
+  shoulderL.name = "shoulderL";
+  shoulderL.position.set(0.19 * s, 0.42 * s, 0.008);
+  torso.add(shoulderL);
+
+  const armL = new THREE.Group();
+  armL.name = "armL";
+  shoulderL.add(armL);
+
+  const handLRoot = new THREE.Group();
+  handLRoot.name = "handL";
+  handLRoot.position.set(0.02 * s, -0.42 * s, 0.012);
+  armL.add(handLRoot);
+
+  const shoulderR = new THREE.Group();
+  shoulderR.name = "shoulderR";
+  shoulderR.position.set(-0.19 * s, 0.42 * s, 0.008);
+  torso.add(shoulderR);
+
+  const armR = new THREE.Group();
+  armR.name = "armR";
+  shoulderR.add(armR);
+
+  const handRRoot = new THREE.Group();
+  handRRoot.name = "handR";
+  handRRoot.position.set(-0.02 * s, -0.42 * s, 0.012);
+  armR.add(handRRoot);
+
+  const legL = new THREE.Group();
+  legL.name = "legL";
+  legL.position.set(0.085 * s, 0, -0.004);
+  hips.add(legL);
+
+  const legR = new THREE.Group();
+  legR.name = "legR";
+  legR.position.set(-0.085 * s, 0, -0.004);
+  hips.add(legR);
+
+  const joints: PuppetJoints2D = {
+    hips,
+    torso,
+    head,
+    shoulderL,
+    armL,
+    handL: { root: handLRoot, side: "L" },
+    shoulderR,
+    armR,
+    handR: { root: handRRoot, side: "R" },
+    legL,
+    legR,
+    backSocket,
+  };
+  return { root, joints };
+}
+
+/** Shared expressive 2.5D puppet posing helper (breathing, shock recoil, punch, cast, sword guard, slump, power reveal). */
+export function applyPuppetPose2D(
+  joints: PuppetJoints2D,
+  heightM: number,
+  pose: string,
+  t: number
+): void {
+  const s = heightM / 1.74;
+  const breath = Math.sin(t * 2.4) * 0.012 * s;
+
+  joints.hips.position.set(0, 0.84 * s + breath * 0.4, 0);
+  joints.hips.rotation.set(0, 0, 0);
+  joints.torso.rotation.set(0, 0, 0);
+  joints.head.rotation.set(0, 0, Math.sin(t * 1.4) * 0.025);
+  joints.armL.rotation.set(0, 0, 0.05 + Math.sin(t * 2.0) * 0.02);
+  joints.armR.rotation.set(0, 0, -0.05 - Math.sin(t * 2.0) * 0.02);
+  joints.legL.rotation.set(0, 0, 0);
+  joints.legR.rotation.set(0, 0, 0);
+
+  if (pose === "shock" || pose === "recoil") {
+    joints.hips.position.y = 0.87 * s;
+    joints.torso.rotation.z = -0.05;
+    joints.head.rotation.z = 0.06;
+    joints.armL.rotation.z = 0.58;
+    joints.armR.rotation.z = -0.58;
+  } else if (pose === "wince" || pose === "burn") {
+    joints.hips.position.y = 0.81 * s;
+    joints.torso.rotation.z = 0.06;
+    joints.head.rotation.z = -0.10;
+    joints.armR.rotation.z = -1.15;
+    joints.armL.rotation.z = 0.35;
+  } else if (pose === "punch" || pose === "strike") {
+    const snap = Math.sin(Math.min(1, t) * Math.PI);
+    joints.torso.rotation.z = -0.12 * snap;
+    joints.armR.rotation.z = -1.48 * snap;
+    joints.armL.rotation.z = 0.45 * snap;
+    joints.head.rotation.z = 0.06 * snap;
+  } else if (pose === "power_point" || pose === "cast" || pose === "wake_orb") {
+    joints.torso.rotation.z = -0.04;
+    joints.head.rotation.z = 0.04;
+    joints.armR.rotation.z = -1.25 + Math.sin(t * 3.0) * 0.04;
+    joints.armL.rotation.z = 0.28;
+  } else if (pose === "power_aura" || pose === "power_reveal" || pose === "transform") {
+    const pulse = Math.sin(t * 6.0) * 0.03;
+    joints.hips.position.y = 0.86 * s + pulse * s;
+    joints.armL.rotation.z = 0.42 + pulse;
+    joints.armR.rotation.z = -0.42 - pulse;
+    joints.head.rotation.z = Math.sin(t * 3.5) * 0.05;
+  } else if (pose === "sword_guard" || pose === "combat") {
+    joints.hips.position.y = 0.80 * s;
+    joints.torso.rotation.z = -0.07;
+    joints.armR.rotation.z = -0.95;
+    joints.armL.rotation.z = 0.55;
+    joints.legL.rotation.z = 0.10;
+    joints.legR.rotation.z = -0.12;
+  } else if (pose === "slump" || pose === "tired") {
+    joints.hips.position.y = 0.80 * s;
+    joints.torso.rotation.z = 0.04;
+    joints.head.rotation.z = -0.12;
+    joints.armL.rotation.z = 0.14;
+    joints.armR.rotation.z = -0.14;
+  }
+}
+
+export const DEFAULT_SVG_LAYER_SPECS: SVGLayerSpec[] = [
+  { id: "cloak_back", parent: "torso", zOrder: -4 },
+  { id: "hair_back", parent: "head", zOrder: -3 },
+  { id: "leg_R", parent: "legR", zOrder: -2 },
+  { id: "leg_L", parent: "legL", zOrder: -2 },
+  { id: "legs", parent: "hips", zOrder: -2 },
+  { id: "torso", parent: "torso", zOrder: 0 },
+  { id: "arm_R", parent: "armR", zOrder: 1 },
+  { id: "arm_L", parent: "armL", zOrder: 1 },
+  { id: "hand_R", parent: "handR", zOrder: 2 },
+  { id: "hand_L", parent: "handL", zOrder: 2 },
+  { id: "head", parent: "head", zOrder: 3 },
+  { id: "face_neutral", parent: "head", zOrder: 4, expr: "neutral" },
+  { id: "face_smirk", parent: "head", zOrder: 4, expr: "smirk" },
+  { id: "face_grin", parent: "head", zOrder: 4, expr: "grin" },
+  { id: "face_serious", parent: "head", zOrder: 4, expr: "serious" },
+  { id: "face_intense", parent: "head", zOrder: 4, expr: "intense" },
+  { id: "face_shout", parent: "head", zOrder: 4, expr: "shout" },
+  { id: "face_shock", parent: "head", zOrder: 4, expr: "shock" },
+  { id: "face_wince", parent: "head", zOrder: 4, expr: "wince" },
+  { id: "face_smug_closed", parent: "head", zOrder: 4, expr: "smug_closed" },
+  { id: "hair_front", parent: "head", zOrder: 5 },
+];
+
+export type LoadSVGPuppetOpts = {
+  heightM?: number;
+  layerSpecs?: SVGLayerSpec[];
+  pxWidth?: number;
+  pxHeight?: number;
+  defaultExpr?: PuppetExpr;
+  defaultForm?: string;
+};
+
+/**
+ * Load a **Google Flow — Nano Banana 3 SVG Editor** layered `.svg` file into an articulated 2.5D Three.js puppet.
+ * Call inside outer Remotion `delayRender()` BEFORE mounting `<ThreeCanvas>` so frame 0 renders crisply!
+ */
+export async function loadLayeredSVGPuppet(
+  svgUrlOrMarkup: string,
+  opts: LoadSVGPuppetOpts = {}
+): Promise<AnimePuppet2D> {
+  const heightM = opts.heightM ?? 1.74;
+  const svgText = svgUrlOrMarkup.trim().startsWith("<")
+    ? svgUrlOrMarkup
+    : await (await fetch(svgUrlOrMarkup)).text();
+
+  const specs = opts.layerSpecs ?? DEFAULT_SVG_LAYER_SPECS;
+  const parsed = parseLayeredSVG(svgText);
+  const aspect = parsed.viewBox.width / Math.max(1, parsed.viewBox.height);
+  const cardH = heightM;
+  const cardW = heightM * aspect;
+  const pxH = opts.pxHeight ?? 1600;
+  const pxW = opts.pxWidth ?? Math.max(256, Math.round(pxH * aspect));
+
+  const { root, joints } = createPuppetJoints2D(heightM);
+  const sharedState = {
+    uSaturation: { value: 1.0 },
+    uTint: { value: new THREE.Color("#ffffff") },
+    uOpacity: { value: 1.0 },
+  };
+  const disposables: Array<{ dispose: () => void }> = [];
+  const exprMeshes = new Map<PuppetExpr, THREE.Mesh[]>();
+  const formMeshes = new Map<string, THREE.Mesh[]>();
+  const specMap = new Map(specs.map((sp) => [sp.id, sp]));
+
+  const resolveParent = (key: PuppetJointKey): THREE.Object3D => {
+    if (key === "root") return root;
+    if (key === "handL") return joints.handL.root;
+    if (key === "handR") return joints.handR.root;
+    return joints[key];
+  };
+
+  const entries: Array<[string, string]> =
+    parsed.layerIds.length > 0
+      ? parsed.layerIds.map((id) => [id, parsed.layers[id]])
+      : [["torso", svgText]];
+
+  root.updateMatrixWorld(true);
+  for (const [id, markup] of entries) {
+    const spec: SVGLayerSpec = specMap.get(id) ?? {
+      id,
+      parent: id.startsWith("head") || id.startsWith("face") || id.startsWith("hair")
+        ? "head"
+        : id.startsWith("arm_L") ? "armL"
+        : id.startsWith("arm_R") ? "armR"
+        : id.startsWith("leg") ? "hips"
+        : "torso",
+      zOrder: 0,
+    };
+    const tex = await rasterizeSVGToTexture(markup, pxW, pxH);
+    const mat = makePuppetCardMat(tex, sharedState);
+    const geo = new THREE.PlaneGeometry(cardW, cardH);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.name = `svg_layer_${id}`;
+    mesh.layers.set(NOINK);
+
+    const parentObj = resolveParent(spec.parent);
+    const worldJointPos = new THREE.Vector3();
+    parentObj.getWorldPosition(worldJointPos);
+    mesh.position.set(-worldJointPos.x, cardH * 0.5 - worldJointPos.y, spec.zOrder * 0.004);
+    parentObj.add(mesh);
+
+    disposables.push(tex, mat, geo);
+    if (spec.expr) {
+      const list = exprMeshes.get(spec.expr) ?? [];
+      list.push(mesh);
+      exprMeshes.set(spec.expr, list);
+    }
+    if (spec.form) {
+      const list = formMeshes.get(spec.form) ?? [];
+      list.push(mesh);
+      formMeshes.set(spec.form, list);
+    }
+  }
+
+  let curExpr: PuppetExpr = opts.defaultExpr ?? "smirk";
+  let curForm = opts.defaultForm ?? "base";
+
+  const syncVisibility = () => {
+    for (const [ex, list] of exprMeshes.entries()) {
+      for (const m of list) m.visible = ex === curExpr;
+    }
+    if (formMeshes.size > 0) {
+      for (const [fm, list] of formMeshes.entries()) {
+        for (const m of list) m.visible = fm === curForm;
+      }
+    }
+  };
+  syncVisibility();
+
+  const tmpCamPos = new THREE.Vector3();
+  const tmpSelfPos = new THREE.Vector3();
+
+  return {
+    root,
+    joints,
+    heightM,
+    setPose(pose, t, poseOpts) {
+      const effectiveT = poseOpts?.stepFps ? Math.floor(t * poseOpts.stepFps) / poseOpts.stepFps : t;
+      applyPuppetPose2D(joints, heightM, pose, effectiveT);
+    },
+    setExpr(expr) {
+      const key = (expr === "pain" ? "wince" : expr === "snarl" ? "intense" : expr) as PuppetExpr;
+      curExpr = exprMeshes.has(key) ? key : curExpr;
+      syncVisibility();
+    },
+    setForm(form) {
+      curForm = form;
+      syncVisibility();
+    },
+    setSaturation(sat) {
+      sharedState.uSaturation.value = Math.max(0, Math.min(1.5, sat));
+    },
+    setTint(hex) {
+      sharedState.uTint.value.set(hex);
+    },
+    setFlipX(flipped) {
+      const ax = Math.abs(root.scale.x || 1);
+      root.scale.x = flipped ? -ax : ax;
+    },
+    faceCamera(cam, mode = "yaw") {
+      if (mode === "locked") return;
+      cam.getWorldPosition(tmpCamPos);
+      root.getWorldPosition(tmpSelfPos);
+      root.rotation.y = Math.atan2(tmpCamPos.x - tmpSelfPos.x, tmpCamPos.z - tmpSelfPos.z);
+    },
+    dispose() {
+      for (const d of disposables) d.dispose();
+    },
+  };
+}
+
+export type VectorPuppetStyle = {
+  heightM?: number;
+  skinColor: string;
+  hairColor: string;
+  hairAccent?: string;
+  eyeColor: string;
+  powerEyeColor?: string;
+  powerEyes?: boolean;
+  jacketColor: string;
+  shirtColor: string;
+  pantsColor: string;
+  shoeColor?: string;
+  inkColor?: string;
+  /** Optional character-specific overlay drawn cleanly on the head canvas (scars, headband, curse marks, wings!) */
+  drawHeadExtra?: (ctx: CanvasRenderingContext2D, w: number, h: number, expr: PuppetExpr, form: string) => void;
+};
+
+/**
+ * Synchronous crisp bold-ink 2.5D vector anime puppet builder (Mahoraga 700K viral style!).
+ * Renders separate articulated Canvas2D parts (head with live 9-expression swaps + blink + talk, torso/hoodie,
+ * articulated left/right arms + hands, and legs) lit via `makePuppetCardMat` on layer `NOINK`.
+ */
+export function buildVectorPuppet2D(style: VectorPuppetStyle): AnimePuppet2D {
+  const heightM = style.heightM ?? 1.74;
+  const s = heightM / 1.74;
+  const ink = style.inkColor ?? "#111018";
+  const { root, joints } = createPuppetJoints2D(heightM);
+  const sharedState = {
+    uSaturation: { value: 1.0 },
+    uTint: { value: new THREE.Color("#ffffff") },
+    uOpacity: { value: 1.0 },
+  };
+  const disposables: Array<{ dispose: () => void }> = [];
+
+  const mountCard = (
+    parent: THREE.Object3D,
+    wM: number,
+    hM: number,
+    pos: [number, number, number],
+    tex: THREE.Texture,
+    name: string
+  ) => {
+    const geo = new THREE.PlaneGeometry(wM, hM);
+    const mat = makePuppetCardMat(tex, sharedState);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.name = name;
+    mesh.position.set(...pos);
+    mesh.layers.set(NOINK);
+    parent.add(mesh);
+    disposables.push(geo, mat, tex);
+    return { mesh, mat };
+  };
+
+  // 1. Legs (crisp dark slim pants + sneakers planted cleanly at y = 0!)
+  const makeLegTex = () =>
+    makeCanvasTex(192, 512, (ctx, w, h) => {
+      ctx.clearRect(0, 0, w, h);
+      ctx.lineWidth = 14;
+      ctx.strokeStyle = ink;
+      ctx.fillStyle = style.pantsColor;
+      ctx.beginPath();
+      ctx.roundRect(w * 0.24, 10, w * 0.52, h * 0.84, 18);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = style.shoeColor ?? "#1e202a";
+      ctx.beginPath();
+      ctx.roundRect(w * 0.16, h * 0.84, w * 0.68, h * 0.13, 18);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#f2f4f8";
+      ctx.fillRect(w * 0.20, h * 0.93, w * 0.60, 14);
+    });
+  mountCard(joints.legL, 0.22 * s, 0.86 * s, [0, -0.42 * s, -0.008], makeLegTex(), "legL_card");
+  mountCard(joints.legR, 0.22 * s, 0.86 * s, [0, -0.42 * s, -0.008], makeLegTex(), "legR_card");
+
+  // 2. Torso (layered open jacket/hoodie over inner tee with bold white trim lines!)
+  const torsoTex = makeCanvasTex(440, 560, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    ctx.lineWidth = 14;
+    ctx.strokeStyle = ink;
+    ctx.lineJoin = "round";
+    ctx.fillStyle = style.jacketColor;
+    ctx.beginPath();
+    ctx.roundRect(42, 46, w - 84, h - 70, 52);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = style.shirtColor;
+    ctx.beginPath();
+    ctx.roundRect(w * 0.34, 48, w * 0.32, h - 76, 16);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = style.skinColor;
+    ctx.beginPath();
+    ctx.arc(w * 0.5, 48, 42, 0, Math.PI);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = "#e6ebf5";
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.34, 86);
+    ctx.lineTo(w * 0.34, h - 42);
+    ctx.moveTo(w * 0.66, 86);
+    ctx.lineTo(w * 0.66, h - 42);
+    ctx.stroke();
+  });
+  mountCard(joints.torso, 0.44 * s, 0.56 * s, [0, 0.24 * s, 0], torsoTex, "torso_card");
+
+  // 3. Articulated Arms + Hands
+  const makeArmTex = () =>
+    makeCanvasTex(192, 480, (ctx, w, h) => {
+      ctx.clearRect(0, 0, w, h);
+      ctx.lineWidth = 13;
+      ctx.strokeStyle = ink;
+      ctx.fillStyle = style.jacketColor;
+      ctx.beginPath();
+      ctx.roundRect(w * 0.24, 18, w * 0.52, h * 0.72, 34);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#3a4052";
+      ctx.fillRect(w * 0.26, h * 0.66, w * 0.48, 22);
+      ctx.fillStyle = style.skinColor;
+      ctx.beginPath();
+      ctx.arc(w * 0.5, h * 0.82, 36, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    });
+  mountCard(joints.armL, 0.19 * s, 0.48 * s, [0.02 * s, -0.20 * s, 0.010], makeArmTex(), "armL_card");
+  mountCard(joints.armR, 0.19 * s, 0.48 * s, [-0.02 * s, -0.20 * s, 0.010], makeArmTex(), "armR_card");
+
+  // 4. Expressive Head Card (live cached textures per expr/blink/mouth/form!)
+  const headCache = new Map<string, THREE.CanvasTexture>();
+  const paintHead = (expr: PuppetExpr, blink: boolean, talkOpen: boolean, form: string): THREE.CanvasTexture => {
+    const key = `${expr}|${blink ? 1 : 0}|${talkOpen ? 1 : 0}|${form}`;
+    const existing = headCache.get(key);
+    if (existing) return existing;
+
+    const tex = makeCanvasTex(640, 640, (ctx, w, h) => {
+      ctx.clearRect(0, 0, w, h);
+      const cx = w * 0.5;
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+
+      ctx.fillStyle = style.skinColor;
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 12;
+      ctx.beginPath();
+      ctx.roundRect(cx - 34, 488, 68, 96, 16);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = style.hairColor;
+      ctx.beginPath();
+      ctx.moveTo(cx - 172, 316);
+      ctx.lineTo(cx - 216, 206);
+      ctx.lineTo(cx - 146, 184);
+      ctx.lineTo(cx - 156, 86);
+      ctx.lineTo(cx - 64, 126);
+      ctx.lineTo(cx, 38);
+      ctx.lineTo(cx + 68, 124);
+      ctx.lineTo(cx + 160, 84);
+      ctx.lineTo(cx + 150, 184);
+      ctx.lineTo(cx + 216, 208);
+      ctx.lineTo(cx + 172, 316);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = style.skinColor;
+      ctx.beginPath();
+      ctx.moveTo(cx - 122, 232);
+      ctx.lineTo(cx + 122, 232);
+      ctx.lineTo(cx + 112, 388);
+      ctx.lineTo(cx, 514);
+      ctx.lineTo(cx - 112, 388);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = style.hairColor;
+      ctx.beginPath();
+      ctx.moveTo(cx - 146, 224);
+      ctx.lineTo(cx - 102, 294);
+      ctx.lineTo(cx - 58, 240);
+      ctx.lineTo(cx - 12, 304);
+      ctx.lineTo(cx + 34, 240);
+      ctx.lineTo(cx + 96, 296);
+      ctx.lineTo(cx + 146, 224);
+      ctx.lineTo(cx + 132, 162);
+      ctx.lineTo(cx - 132, 162);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      const eyeY = 352;
+      const eyeDx = 54;
+      const irisCol = style.powerEyes || form === "awakened" ? (style.powerEyeColor ?? "#f5c438") : style.eyeColor;
+
+      for (const side of [-1, 1]) {
+        const ex = cx + side * eyeDx;
+        ctx.save();
+        ctx.translate(ex, eyeY);
+        if (expr === "wince") {
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = 11;
+          ctx.beginPath();
+          ctx.moveTo(-side * 28, -22);
+          ctx.lineTo(side * 20, 0);
+          ctx.lineTo(-side * 28, 22);
+          ctx.stroke();
+        } else if (blink || expr === "smug_closed") {
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = 11;
+          ctx.beginPath();
+          ctx.moveTo(-30, expr === "smug_closed" ? 8 : 0);
+          ctx.quadraticCurveTo(0, expr === "smug_closed" ? -24 : 18, 30, expr === "smug_closed" ? 8 : 0);
+          ctx.stroke();
+        } else {
+          const isShock = expr === "shock";
+          const isSharp = expr === "intense" || expr === "serious" || expr === "shout";
+          const ew = isShock ? 34 : 33;
+          const eh = isShock ? 38 : isSharp ? 22 : 27;
+          ctx.fillStyle = "#ffffff";
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = 8;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, ew, eh, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = irisCol;
+          ctx.beginPath();
+          ctx.ellipse(0, 2, isShock ? 17 : 18, isShock ? 19 : 18, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = ink;
+          ctx.beginPath();
+          ctx.arc(0, 2, isShock ? 7 : 8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#ffffff";
+          ctx.beginPath();
+          ctx.arc(-6, -6, 5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        const browTilt = expr === "intense" || expr === "shout" ? 14 : expr === "shock" ? -14 : expr === "serious" ? 8 : 4;
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 10;
+        ctx.beginPath();
+        ctx.moveTo(-side * 32, -38 - browTilt);
+        ctx.lineTo(side * 32, -38 + browTilt);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(cx, 392);
+      ctx.lineTo(cx - 6, 408);
+      ctx.lineTo(cx + 5, 410);
+      ctx.stroke();
+
+      const my = 448;
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 8;
+      if (expr === "shock") {
+        ctx.fillStyle = "#7e1d2e";
+        ctx.beginPath();
+        ctx.ellipse(cx, my + 8, 22, 30, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else if (expr === "shout" || talkOpen) {
+        ctx.fillStyle = "#7e1d2e";
+        ctx.beginPath();
+        ctx.roundRect(cx - 34, my - 12, 68, expr === "shout" ? 44 : 26, 14);
+        ctx.fill();
+        ctx.stroke();
+      } else if (expr === "grin") {
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.moveTo(cx - 38, my);
+        ctx.quadraticCurveTo(cx, my + 32, cx + 40, my - 6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else if (expr === "smirk" || expr === "smug_closed") {
+        ctx.beginPath();
+        ctx.moveTo(cx - 26, my + 4);
+        ctx.quadraticCurveTo(cx + 4, my + 14, cx + 34, my - 8);
+        ctx.stroke();
+      } else if (expr === "wince" || expr === "intense") {
+        ctx.beginPath();
+        ctx.moveTo(cx - 28, my + 10);
+        ctx.quadraticCurveTo(cx, my - 8, cx + 28, my + 10);
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(cx - 24, my + 4);
+        ctx.lineTo(cx + 24, my + 4);
+        ctx.stroke();
+      }
+
+      style.drawHeadExtra?.(ctx, w, h, expr, form);
+    });
+    headCache.set(key, tex);
+    disposables.push(tex);
+    return tex;
+  };
+
+  let curExpr: PuppetExpr = "smirk";
+  let curForm = "base";
+  const initialHeadTex = paintHead(curExpr, false, false, curForm);
+  const headCard = mountCard(joints.head, 0.56 * s, 0.56 * s, [0, 0.14 * s, 0.018], initialHeadTex, "head_card");
+
+  const tmpCamPos = new THREE.Vector3();
+  const tmpSelfPos = new THREE.Vector3();
+
+  return {
+    root,
+    joints,
+    heightM,
+    setPose(pose, t, poseOpts) {
+      const effectiveT = poseOpts?.stepFps ? Math.floor(t * poseOpts.stepFps) / poseOpts.stepFps : t;
+      applyPuppetPose2D(joints, heightM, pose, effectiveT);
+    },
+    setExpr(expr, t = 0, talk = false, autoBlink = true) {
+      const mapped = (expr === "pain" ? "wince" : expr === "snarl" ? "intense" : expr) as PuppetExpr;
+      curExpr = mapped;
+      const blink = autoBlink && t >= 0 && ((t * 1.0) % 4.3) > 4.16;
+      const talkOpen = talk && Math.sin(t * 22.0) > 0.25;
+      headCard.mat.uniforms.uMap.value = paintHead(curExpr, blink, talkOpen, curForm);
+    },
+    setForm(form) {
+      curForm = form;
+      headCard.mat.uniforms.uMap.value = paintHead(curExpr, false, false, curForm);
+    },
+    setSaturation(sat) {
+      sharedState.uSaturation.value = Math.max(0, Math.min(1.5, sat));
+    },
+    setTint(hex) {
+      sharedState.uTint.value.set(hex);
+    },
+    setFlipX(flipped) {
+      const ax = Math.abs(root.scale.x || 1);
+      root.scale.x = flipped ? -ax : ax;
+    },
+    faceCamera(cam, mode = "yaw") {
+      if (mode === "locked") return;
+      cam.getWorldPosition(tmpCamPos);
+      root.getWorldPosition(tmpSelfPos);
+      root.rotation.y = Math.atan2(tmpCamPos.x - tmpSelfPos.x, tmpCamPos.z - tmpSelfPos.z);
+    },
+    dispose() {
+      for (const d of disposables) d.dispose();
+    },
+  };
+}
+
+// =========================================================================
+// 2.5D GRAPHIC VFX & ANIME HUD CARD PRIMITIVES (MAHORAGA 700K SIGNATURE!)
+// =========================================================================
+
+/** Bold comic starburst impact flash card placed cleanly in 3D space on layer `NOINK`. */
+export function createComicImpactCard(opts: {
+  size?: number;
+  coreColor?: string;
+  outerColor?: string;
+  spikes?: number;
+} = {}): THREE.Mesh {
+  const size = opts.size ?? 0.9;
+  const spikes = opts.spikes ?? 12;
+  const tex = makeCanvasTex(512, 512, (ctx, w, h) => {
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    ctx.clearRect(0, 0, w, h);
+    ctx.beginPath();
+    for (let i = 0; i < spikes * 2; i++) {
+      const r = i % 2 === 0 ? w * 0.46 : w * 0.20;
+      const a = (i / (spikes * 2)) * Math.PI * 2;
+      const x = cx + Math.cos(a) * r;
+      const y = cy + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fillStyle = opts.outerColor ?? "#ffd94a";
+    ctx.fill();
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = "#111018";
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, w * 0.18, 0, Math.PI * 2);
+    ctx.fillStyle = opts.coreColor ?? "#ffffff";
+    ctx.fill();
+  });
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(size, size),
+    new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, side: THREE.DoubleSide })
+  );
+  mesh.layers.set(NOINK);
+  mesh.name = "comic_impact_card";
+  return mesh;
+}
+
+export type AnimeHUDRow = { label: string; status: string; deleted?: boolean; dotColor?: string };
+
+/** Crisp anime status/HUD log card in 3D space (inspired by Mahoraga's "NEURAL ADAPTATION LOG"!). */
+export function createAnimeHUDCard(
+  title: string,
+  rows: AnimeHUDRow[],
+  opts: { widthM?: number; heightM?: number; accentColor?: string } = {}
+): THREE.Mesh {
+  const wM = opts.widthM ?? 0.92;
+  const hM = opts.heightM ?? 1.15;
+  const accent = opts.accentColor ?? "#38c8ff";
+  const tex = makeCanvasTex(640, 800, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = "rgba(12, 18, 30, 0.88)";
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.roundRect(16, 16, w - 32, h - 32, 34);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = accent;
+    ctx.font = "900 34px sans-serif";
+    ctx.fillText(title.toUpperCase(), 48, 84);
+
+    rows.forEach((row, idx) => {
+      const y = 160 + idx * 145;
+      ctx.fillStyle = "rgba(255,255,255,0.06)";
+      ctx.beginPath();
+      ctx.roundRect(42, y - 42, w - 84, 112, 20);
+      ctx.fill();
+
+      ctx.fillStyle = row.deleted ? "#555c6e" : (row.dotColor ?? accent);
+      ctx.beginPath();
+      ctx.arc(82, y + 14, 16, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = row.deleted ? "#666e80" : "#f4f7ff";
+      ctx.font = "800 38px sans-serif";
+      ctx.fillText(row.label.toUpperCase(), 116, y + 26);
+
+      ctx.fillStyle = row.deleted ? "#ff4c4c" : "#ffd84d";
+      ctx.font = "900 30px sans-serif";
+      ctx.fillText(row.status.toUpperCase(), w - 210, y + 24);
+
+      if (row.deleted) {
+        ctx.strokeStyle = "#ffd84d";
+        ctx.lineWidth = 8;
+        ctx.beginPath();
+        ctx.moveTo(54, y + 14);
+        ctx.lineTo(w - 54, y + 14);
+        ctx.stroke();
+      }
+    });
+  });
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(wM, hM),
+    new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, side: THREE.DoubleSide })
+  );
+  mesh.layers.set(NOINK);
+  mesh.name = "anime_hud_card";
+  return mesh;
+}
+
+/** Dramatic radial anime action speed lines placed on layer `NOINK`. */
+export function createSpeedLinesCard(opts: {
+  widthM?: number;
+  heightM?: number;
+  colorA?: string;
+  colorB?: string;
+  count?: number;
+} = {}): THREE.Mesh {
+  const wM = opts.widthM ?? 2.6;
+  const hM = opts.heightM ?? 3.6;
+  const count = opts.count ?? 28;
+  const tex = makeCanvasTex(768, 1024, (ctx, w, h) => {
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    ctx.clearRect(0, 0, w, h);
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2;
+      const r0 = 170 + ((i * 37) % 110);
+      const r1 = 680;
+      ctx.strokeStyle = i % 2 === 0 ? (opts.colorA ?? "#ffd84d") : (opts.colorB ?? "#ff3a2d");
+      ctx.lineWidth = i % 3 === 0 ? 10 : 5;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+      ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+      ctx.stroke();
+    }
+  });
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(wM, hM),
+    new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, side: THREE.DoubleSide })
+  );
+  mesh.layers.set(NOINK);
+  mesh.name = "anime_speed_lines";
+  return mesh;
+}

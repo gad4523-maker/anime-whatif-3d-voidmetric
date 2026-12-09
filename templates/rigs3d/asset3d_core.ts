@@ -9,7 +9,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { readGLTF, type GltfSource } from "./gltf_source";
 import CustomShaderMaterial from "three-custom-shader-material/vanilla";
 import { NOINK } from "../bridge/ink";
-import { ANIME_LIGHT, getHullMat, makeAnimeMat } from "./rig3d_core";
+import { ANIME_LIGHT, getHullMat, makeAnimeMat } from "./anime_mat_core";
 
 export type AnimeGLBOpts = {
   /** Normalize uniform scale so model bounding box height equals `targetHeight` (meters). Omit to preserve native scale. */

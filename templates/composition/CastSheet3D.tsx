@@ -1,11 +1,11 @@
-// Stage 4 Mandatory 3D Character Rig Studio Showcase (1600x1000, 7 plates: frames 0..6)
-//   f0: Guest Character 4-Panel Turnaround + Action Pose + X-Ray Skeleton
-//   f1: Guest Character Dual Extreme Face & 3/4 Profile Close-Ups
-//   f2: Locked Channel MC 4-Panel Turnaround + X-Ray Skeleton
-//   f3: Full Cast Canon Scale Lineup (Guest + Locked Channel MC side-by-side!)
+// Stage 4 Mandatory 2.5D Layered SVG Character Showcase (1600x1000, 7 plates: frames 0..6)
+//   f0: Guest 2.5D Character Showcase (Front Idle | Action Pose | Flipped View | Desaturated Horror State)
+//   f1: Guest Extreme Face Close-Ups (Crisp Base Portrait | Intense Awakened State)
+//   f2: Locked Channel MC Showcase (Mahoraga 700K Style: Normal | Power Eyes | Shock | Wince)
+//   f3: Full Cast Canon Height Lineup (Guest + Locked Channel MC side-by-side!)
 //   f4: Guest Live Facial Expressions Sheet A (SMIRK | GRIN | SHOUT | SHOCK)
-//   f5: Guest Live Facial Expressions Sheet B (INTENSE | SNARL | PAIN | SMUG CLOSED)
-//   f6: Close-Up Hand Grips, Wrists & Held Prop Socket Clearance
+//   f5: Guest Live Facial Expressions Sheet B (INTENSE | SERIOUS | WINCE | SMUG CLOSED)
+//   f6: Hand-Grip & Back-Prop Socket Alignment (3D Signature Weapons / Wheels on 2.5D Puppets!)
 import React, { useMemo } from "react";
 import * as THREE from "three";
 import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "remotion";
@@ -14,16 +14,16 @@ import { useThree } from "@react-three/fiber";
 import { EffectComposer } from "@react-three/postprocessing";
 import { BlendFunction, BloomEffect, ToneMappingEffect, ToneMappingMode } from "postprocessing";
 import { NOINK } from "../bridge/ink";
-import { ANIME_LIGHT } from "./rig3d_core";
-import { buildGuestRig3D } from "./rig3d_guest";
-import { buildMCRig3D } from "./rig3d_mc";
+import { ANIME_LIGHT } from "./anime_mat_core";
+import { buildGuestPuppet2D } from "./puppet2d_guest";
+import { buildMCPuppet2D } from "./puppet2d_mc";
 
 const STUDIO_MSAA = {{MSAA_SAMPLES}};
 
 const makeStudioBloom = () =>
   new BloomEffect({
     blendFunction: BlendFunction.ADD,
-    intensity: 0.52,
+    intensity: 0.48,
     luminanceThreshold: 1.0,
     luminanceSmoothing: 0.2,
     mipmapBlur: true,
@@ -88,7 +88,7 @@ const StudioScene: React.FC = () => {
       stages.push(sg);
     }
 
-    // Stage 0: Guest Character 4-Panel Turnaround
+    // Stage 0: Guest 2.5D Puppet 4-Panel Showcase
     {
       const s = stages[0];
       const xs = [-1.95, -0.65, 0.65, 1.95];
@@ -97,49 +97,45 @@ const StudioScene: React.FC = () => {
         p.position.x = x;
         s.add(p);
       });
-      const g1 = buildGuestRig3D({ intense: false });
+      const g1 = buildGuestPuppet2D({ intense: false });
       g1.setPose("idle", 0);
       g1.root.position.set(xs[0], 0, 0);
-      g1.root.rotation.y = 0.08;
       s.add(g1.root);
 
-      const g2 = buildGuestRig3D({ intense: true });
+      const g2 = buildGuestPuppet2D({ intense: true });
       g2.setPose("power_point", 0.2);
       g2.root.position.set(xs[1], 0, 0);
-      g2.root.rotation.y = -0.32;
       s.add(g2.root);
 
-      const g3 = buildGuestRig3D({ intense: false });
-      g3.setPose("idle", 0);
+      const g3 = buildGuestPuppet2D({ intense: false });
+      g3.setPose("punch", 0.45);
+      g3.setFlipX(true);
       g3.root.position.set(xs[2], 0, 0);
-      g3.root.rotation.y = Math.PI * 0.78;
       s.add(g3.root);
 
-      const g4 = buildGuestRig3D({ intense: false });
-      g4.setPose("a_pose", 0);
-      g4.setXRayRig(true);
+      const g4 = buildGuestPuppet2D({ intense: true });
+      g4.setPose("slump", 0);
+      g4.setExpr("serious", 0, false, false);
+      g4.setSaturation(0.08);
       g4.root.position.set(xs[3], 0, 0);
-      g4.root.rotation.y = -0.22;
       s.add(g4.root);
     }
 
-    // Stage 1: Guest Dual Extreme Face Close-Ups (Front-3/4 Expression + Crisp Side-3/4 Profile verifying V-Jaw, 3D Nose & Ears!)
+    // Stage 1: Guest Dual Extreme Face Close-Ups
     {
       const s = stages[1];
-      const gL = buildGuestRig3D({ intense: false });
+      const gL = buildGuestPuppet2D({ intense: false, expr: "smirk" });
       gL.setPose("idle", 0);
       gL.root.position.set(-0.42, 0, 0);
-      gL.root.rotation.y = 0.18;
       s.add(gL.root);
 
-      const gR = buildGuestRig3D({ intense: true });
+      const gR = buildGuestPuppet2D({ intense: true, expr: "intense", form: "awakened" });
       gR.setPose("idle", 0.1);
       gR.root.position.set(0.42, 0, 0);
-      gR.root.rotation.y = -0.78; // 3/4 profile to showcase sharp upswept jawline, 3D nose & sculpted ear!
       s.add(gR.root);
     }
 
-    // Stage 2: Locked Channel MC 4-Panel Turnaround
+    // Stage 2: Locked Channel MC (Mahoraga 700K Style) 4-Panel Showcase
     {
       const s = stages[2];
       const xs = [-1.95, -0.65, 0.65, 1.95];
@@ -148,80 +144,74 @@ const StudioScene: React.FC = () => {
         p.position.x = x;
         s.add(p);
       });
-      const m1 = buildMCRig3D({ powerEyes: true });
-      m1.setPose("wake_orb", 0);
+      const m1 = buildMCPuppet2D({ powerEyes: false });
+      m1.setPose("idle", 0);
+      m1.setExpr("smirk", 0, false, false);
       m1.root.position.set(xs[0], 0, 0);
-      m1.root.rotation.y = 0.08;
       s.add(m1.root);
 
-      const m2 = buildMCRig3D({ powerEyes: true });
+      const m2 = buildMCPuppet2D({ powerEyes: true });
       m2.setPose("power_aura", 0);
+      m2.setExpr("grin", 0, false, false);
       m2.root.position.set(xs[1], 0, 0);
-      m2.root.rotation.y = -0.32;
       s.add(m2.root);
 
-      const m3 = buildMCRig3D({ powerEyes: false });
-      m3.setPose("a_pose", 0);
+      const m3 = buildMCPuppet2D({ powerEyes: true });
+      m3.setPose("shock", 0);
+      m3.setExpr("shock", 0, false, false);
       m3.root.position.set(xs[2], 0, 0);
-      m3.root.rotation.y = Math.PI * 0.78;
       s.add(m3.root);
 
-      const m4 = buildMCRig3D({ powerEyes: false });
-      m4.setPose("a_pose", 0);
-      m4.setXRayRig(true);
+      const m4 = buildMCPuppet2D({ powerEyes: false });
+      m4.setPose("wince", 0);
+      m4.setExpr("wince", 0, false, false);
       m4.root.position.set(xs[3], 0, 0);
-      m4.root.rotation.y = -0.24;
       s.add(m4.root);
     }
 
-    // Stage 3: Full Cast Canon Height Lineup (Guest + Locked Channel MC)
+    // Stage 3: Full Cast Canon Height Lineup
     {
       const s = stages[3];
       s.add(makePedestal(1.75, "#b438ff"));
-      const guest = buildGuestRig3D({ intense: false });
+      const guest = buildGuestPuppet2D({ intense: false });
       guest.setPose("power_point", 0.2);
       guest.root.position.set(-0.62, 0, 0.05);
-      guest.root.rotation.y = 0.18;
       s.add(guest.root);
 
-      const mc = buildMCRig3D({ powerEyes: true });
+      const mc = buildMCPuppet2D({ powerEyes: true });
       mc.setPose("wake_orb", 0.1);
       mc.root.position.set(0.68, 0, 0.05);
-      mc.root.rotation.y = -0.22;
       s.add(mc.root);
     }
 
-    // Stage 4 & Stage 5: Guest Live 8-Expression Facial Showcase Sheets (verifying live `setExpr` swaps!)
+    // Stage 4 & Stage 5: Guest Live 8-Expression Facial Showcase Sheets
     const exprGroups: [string[], number][] = [
       [["smirk", "grin", "shout", "shock"], 4],
-      [["intense", "snarl", "pain", "smug_closed"], 5],
+      [["intense", "serious", "wince", "smug_closed"], 5],
     ];
     for (const [exprs, stIdx] of exprGroups) {
       const s = stages[stIdx];
       const xs = [-0.90, -0.30, 0.30, 0.90];
       exprs.forEach((ex, i) => {
-        const g = buildGuestRig3D({ intense: false });
+        const g = buildGuestPuppet2D({ intense: false });
         g.setPose("idle", 0);
-        g.setExpr?.(ex, -1, false);
+        g.setExpr(ex, 0, false, false);
         g.root.position.set(xs[i], 0, 0);
-        g.root.rotation.y = i < 2 ? 0.10 : -0.10;
         s.add(g.root);
       });
     }
 
-    // Stage 6: Close-Up Hand-Grip, Wrist, Finger Wrap & Held Prop Check (Catches inverted blades / floating chest props!)
+    // Stage 6: Hand-Grip & Back-Prop Socket Alignment Showcase
     {
       const s = stages[6];
-      const gCombat = buildGuestRig3D({ intense: true });
-      gCombat.setPose("power_point", 0.2);
+      const gCombat = buildGuestPuppet2D({ intense: true });
+      gCombat.setPose("sword_guard", 0.2);
       gCombat.root.position.set(-0.48, 0, 0);
-      gCombat.root.rotation.y = -0.36;
       s.add(gCombat.root);
 
-      const mAction = buildMCRig3D({ powerEyes: true });
+      const mAction = buildMCPuppet2D({ powerEyes: true });
       mAction.setPose("wake_orb", 0.15);
       mAction.root.position.set(0.48, 0, 0);
-      mAction.root.rotation.y = 0.28;
       s.add(mAction.root);
     }
 
@@ -243,15 +233,15 @@ const StudioScene: React.FC = () => {
     cam.fov = 34;
     cam.lookAt(0, 1.04, 0);
   } else if (idx === 1) {
-    cam.position.set(0, 1.72, 1.55);
+    cam.position.set(0, 1.56, 1.65);
     cam.fov = 30;
-    cam.lookAt(0, 1.69, 0.04);
+    cam.lookAt(0, 1.52, 0.04);
   } else if (idx === 4 || idx === 5) {
-    cam.position.set(0, 1.70, 2.58);
+    cam.position.set(0, 1.56, 2.75);
     cam.fov = 30;
-    cam.lookAt(0, 1.66, 0.04);
+    cam.lookAt(0, 1.52, 0.04);
   } else if (idx === 6) {
-    cam.position.set(0, 1.16, 1.82);
+    cam.position.set(0, 1.16, 1.95);
     cam.fov = 28;
     cam.lookAt(0, 1.12, 0.08);
   } else {
@@ -285,20 +275,20 @@ const StudioScene: React.FC = () => {
 
 const LABELS: { title: string; cols: string[] }[] = [
   {
-    title: "GUEST CHARACTER — 3D ANIME RIG TURNAROUND & X-RAY SKELETON",
-    cols: ["FRONT POSE", "3/4 ACTION POSE", "BACK 3/4 TURNAROUND", "3D SKELETON RIG"],
+    title: "GUEST CHARACTER — 2.5D LAYERED SVG PUPPET TURNAROUND",
+    cols: ["FRONT IDLE", "POWER ACTION", "FLIPPED PUNCH", "DESATURATED STATE"],
   },
   {
-    title: "GUEST CHARACTER — EXTREME FACE, 3D NOSE, EARS & PROFILE JAWLINE CLOSE-UPS",
-    cols: ["FRONT 3/4 PORTRAIT (EYES & V-CHIN)", "SIDE 3/4 PROFILE (3D NOSE, EAR & UPSWEPT JAW)"],
+    title: "GUEST CHARACTER — EXTREME FACE & LAYERED INK CLOSE-UPS",
+    cols: ["BASE EXPRESSION (SMIRK)", "AWAKENED STATE (INTENSE)"],
   },
   {
-    title: "LOCKED CHANNEL MC — 3D ANIME RIG (SHARP V-JAWLINE + 24 BONES)",
-    cols: ["FRONT HERO", "3/4 AURA STANCE", "BACK 3/4 TURNAROUND", "3D SKELETON RIG"],
+    title: "LOCKED CHANNEL MC — MAHORAGA 700K STYLE 2.5D PUPPET",
+    cols: ["IDLE SMIRK", "AWAKENED POWER EYES", "SHOCK RECOIL", "PAIN WINCE"],
   },
   {
     title: "FULL CAST CANON HEIGHT & STYLE LINEUP",
-    cols: ["GUEST ANIME CHARACTER", "LOCKED CHANNEL MC (~1.74m)"],
+    cols: ["GUEST SVG CHARACTER", "LOCKED CHANNEL MC (~1.74m)"],
   },
   {
     title: "GUEST CHARACTER — LIVE FACIAL EXPRESSIONS (SET A)",
@@ -306,11 +296,11 @@ const LABELS: { title: string; cols: string[] }[] = [
   },
   {
     title: "GUEST CHARACTER — LIVE FACIAL EXPRESSIONS (SET B)",
-    cols: ["INTENSE", "SNARL", "PAIN (WINCE)", "SMUG CLOSED (^ ^)"],
+    cols: ["INTENSE", "SERIOUS", "WINCE (> <)", "SMUG CLOSED (^ ^)"],
   },
   {
-    title: "CAST HAND GRIPS, WRISTS & HELD PROP SOCKET CLEARANCE",
-    cols: ["GUEST HAND / WEAPON GRIP STANCE", "LOCKED CHANNEL MC HAND STANCE"],
+    title: "CAST HAND SOCKETS & 3D SIGNATURE PROP ALIGNMENT",
+    cols: ["GUEST HAND / PROP SOCKET", "LOCKED CHANNEL MC HAND STANCE"],
   },
 ];
 
@@ -358,18 +348,19 @@ export const CastSheet3D: React.FC = () => {
           pointerEvents: "none",
         }}
       >
-        {meta.cols.map((c, i) => (
+        {meta.cols.map((c, idx) => (
           <div
-            key={i}
+            key={idx}
             style={{
               textAlign: "center",
+              fontFamily: "sans-serif",
               fontSize: 15,
               fontWeight: 700,
-              color: "#e2d4ff",
-              background: "rgba(14, 9, 26, 0.72)",
-              border: "1px solid rgba(190, 130, 255, 0.35)",
-              borderRadius: 8,
+              color: "#e9dcff",
+              background: "rgba(18, 12, 34, 0.72)",
               padding: "6px 10px",
+              borderRadius: 8,
+              border: "1px solid rgba(180, 120, 255, 0.35)",
             }}
           >
             {c}

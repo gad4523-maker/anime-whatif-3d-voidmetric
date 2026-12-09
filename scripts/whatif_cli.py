@@ -227,12 +227,11 @@ MANAGED_BRIDGE_ENGINE_FILES = (
     ("engine/cardshade.ts", "cardshade.ts"),
 )
 MANAGED_EPISODE_SRC_ENGINE_FILES = (
-    ("rigs3d/rig3d_core.ts", "rig3d_core.ts"),
-    ("rigs3d/rig3d_mc.ts", "rig3d_mc.ts"),
+    ("puppets2d/anime_mat_core.ts", "anime_mat_core.ts"),
+    ("puppets2d/puppet2d_core.ts", "puppet2d_core.ts"),
+    ("puppets2d/puppet2d_mc.ts", "puppet2d_mc.ts"),
     ("rigs3d/gltf_source.ts", "gltf_source.ts"),
-    ("rigs3d/anim3d_core.ts", "anim3d_core.ts"),
     ("rigs3d/props3d_core.ts", "props3d_core.ts"),
-    ("rigs3d/vrm_core.ts", "vrm_core.ts"),
     ("rigs3d/asset3d_core.ts", "asset3d.ts"),
     ("vfx/vfx3d_core.ts", "vfx3d.ts"),
     ("vfx/destruct3d_core.ts", "destruct3d.ts"),
@@ -256,7 +255,7 @@ MANAGED_EPISODE_AUDIO_ENGINE_FILES = (
     ("audio/dsp.py", "dsp.py"),
 )
 PROTECTED_AUTHORED_FILES = (
-    "story.ts", "cast.ts", "world.ts", "rig3d_guest.ts", "subtitles_data.ts",
+    "story.ts", "cast.ts", "world.ts", "puppet2d_guest.ts", "subtitles_data.ts",
     "directing_data.ts", "EpisodeShort.tsx", "CastSheet3D.tsx",
     "SCRIPT.md", "LORE_FACT_SHEET.md", "PLAN.md", "audio_cues.json",
 )
@@ -357,7 +356,7 @@ def cmd_init_episode(args: argparse.Namespace) -> None:
     msaa = "2" if profile == "cloud-1080p" else "4"
 
     created_dirs: list[str] = []
-    for sub in ["voice", "audio", "refs", "rigs3d", "stills_3d", "out"]:
+    for sub in ["voice", "audio", "refs", "stills_3d", "out"]:
         d = proj_dir / sub
         d.mkdir(parents=True, exist_ok=True)
         created_dirs.append(str(d))
@@ -411,19 +410,24 @@ def cmd_init_episode(args: argparse.Namespace) -> None:
         remotion_root / "public" / "fonts" / "Montserrat-Black.ttf",
     )
     (remotion_root / "public" / "assets").mkdir(parents=True, exist_ok=True)
+    (remotion_root / "public" / "assets" / "characters").mkdir(parents=True, exist_ok=True)
 
-    # Voidmetric v5.0 3D Anime Rig core, IK/Spring Motion, Weapons/Props, Optional VRM & Cel-GLB Loaders, Channel MC & Guest starter
-    for rig_file, dst_name in [
-        ("rig3d_core.ts", "rig3d_core.ts"),
-        ("rig3d_mc.ts", "rig3d_mc.ts"),
-        ("rig3d_guest_template.ts", "rig3d_guest.ts"),
+    # Voidmetric 2.5D Layered SVG Puppet Engine (Google Flow Nano Banana 3 SVG Editor) + Channel MC + Guest starter
+    for puppet_file, dst_name in [
+        ("anime_mat_core.ts", "anime_mat_core.ts"),
+        ("puppet2d_core.ts", "puppet2d_core.ts"),
+        ("puppet2d_mc.ts", "puppet2d_mc.ts"),
+        ("puppet2d_guest_template.ts", "puppet2d_guest.ts"),
+    ]:
+        copy_if_missing(TEMPLATES_DIR / "puppets2d" / puppet_file, src_dir / dst_name)
+
+    # 3D Prop Sockets, Weapons & Cel-Shaded 3D Prop GLB Loaders (ZERO 3D humanoid characters)
+    for prop_file, dst_name in [
         ("gltf_source.ts", "gltf_source.ts"),
-        ("anim3d_core.ts", "anim3d_core.ts"),
         ("props3d_core.ts", "props3d_core.ts"),
-        ("vrm_core.ts", "vrm_core.ts"),
         ("asset3d_core.ts", "asset3d.ts"),
     ]:
-        copy_if_missing(TEMPLATES_DIR / "rigs3d" / rig_file, src_dir / dst_name)
+        copy_if_missing(TEMPLATES_DIR / "rigs3d" / prop_file, src_dir / dst_name)
 
     # Custom 3D GLSL VFX + Destruction/Voronoi/Rapier/CSG + Deterministic Quarks + Sakuga FX + Ghibli/Shinkai World Primitives
     copy_if_missing(TEMPLATES_DIR / "vfx" / "vfx3d_core.ts", src_dir / "vfx3d.ts")
@@ -526,7 +530,7 @@ def cmd_init_episode(args: argparse.Namespace) -> None:
             "1. If on a fresh cloud sandbox, run `npm install` in remotion_root and `pip install numpy scipy pillow`.",
             "2. Complete Canon Fact-Check & fill LORE_FACT_SHEET.md (flagging any manga spoilers).",
             "3. Draft SCRIPT.md (150-175 words, 52-62 s), fill ref_pack/REFERENCE_REQUEST.md + ref_pack/manifest.json + landmarks.json, ask the user for needed 2D character (front/3-4/profile/back), power/VFX, prop & 3+ environment refs (unless skipped), and pass check-script --strict + check-ref-pack.",
-            "4. Build guest 3D anime rig(s) tailored to ref_pack/ landmarks in rig3d_guest.ts (using buildAnimeNeck3D + custom buildAnimeHead3D/createAnimeFaceController proportions), export .glb, and get CastSheet3D turnaround approval.",
+            "4. Export layered character `.svg` files via Google Flow Nano Banana 3 SVG Editor into `public/assets/characters/`, wire `puppet2d_guest.ts`, attach any 3D signature props (`backSocket` / `handR` / `handL`), and get `CastSheet3D` turnaround approval.",
             "5. Lock PLAN.md after voice alignment and run check-blueprint, then rerun init-episode with --start-production.",
             "6. Author the locked shots and run check-framing --story-ts --plan, check-camera, and EpisodeLookCheck3D.",
             "7. Render via `render-cloud` (cloud-1080p) or native EpisodeShort2K (local-2k), then run `qa-audit`.",

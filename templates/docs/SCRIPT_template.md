@@ -29,8 +29,8 @@ Lock the exact on-screen names and their asset sources before building. Add ever
 
 | Character | Role | Named canon? | 3D model source | Asset status | CastSheet3D frames |
 |---|---|---|---|---|---|
-| Channel MC | Recurring host | No | `rig3d_mc.ts` or supplied `channel_mc.vrm` | Locked | `f2`, `f3`, `f6` |
-| [Canon character, if shown] | [Role] | Yes | [Verified visual refs + procedural rig, or user-supplied VRM/GLB] | [Locked once source is agreed] | [Turnaround, face, lineup, hand grips `f6`] |
+| Channel MC | Recurring host | No | `puppet2d_mc.ts` (or Nano Banana 3 `mc_master.svg`) | Locked | `f2`, `f3`, `f6` |
+| [Canon character, if shown] | [Role] | Yes | [Nano Banana 3 layered `.svg` + `puppet2d_guest.ts` vector fallback] | [Locked once source is agreed] | `f0`, `f1`, `f4..f6` |
 
 ## On-Screen Signature Powers, Props & Visual Mechanics
 
@@ -52,7 +52,7 @@ Lock the canon visual mechanics of EVERY signature power, barrier/domain, transf
 *(Populate `projects/{{EPISODE_SLUG}}/ref_pack/REFERENCE_REQUEST.md` + paste this itemized ask into chat BEFORE starting Stage 4 sculpting! In `MODE: INTERACTIVE`, ALWAYS wait for the user's reply; in `OVERNIGHT_AUTOPILOT`, pause once at Stage 3 unless user already supplied refs or opted to `"skip refs / use canon defaults"`.)*
 - [ ] **Stage 3 `ref_pack/manifest.json` & `landmarks.json` (`check-ref-pack`):** Populate `projects/{{EPISODE_SLUG}}/ref_pack/REFERENCE_REQUEST.md`, `manifest.json`, and `cast/<char_id>/landmarks.json` (`references/REF_PACK_SPEC.md`) separating `link_only`/`private_study` lookdev refs (`approved_media/`) from `bake_allowed`/`release_allowed` files, and mark unshown angles honestly as `inferred` or `unavailable`.
 - [ ] **Spoilers & Script Approval:** Confirm which flagged unadapted manga/novel spoilers to keep vs. omit, and approve `SCRIPT.md`. In unattended runs without human sign-off, record unresolved gates as explicit `DRAFT` blockers (`never infer approval`).
-- [ ] **Named Characters & Outfit/Form Variants — 4 Angles (Front, 3/4, 90° Side Profile, Back):** List every named character + outfit/form state from `On-Screen Named Cast Roster` — ask user to attach Front, 3/4, 90° Side Profile (nose/jaw/neck/collar), and Back hair/costume screenshots (or confirm canon sculpting via `rig3d_core.ts`, or attach a cleared `.vrm`/`.glb`).
+- [ ] **Named Characters & Outfit/Form Variants (Nano Banana 3 Layered `.svg` or 2D Ref Art):** List every named character + form state from `On-Screen Named Cast Roster` — ask user to attach Google Flow **Nano Banana 3 SVG Editor** layered `.svg` exports (`public/assets/characters/<char_id>/`) OR clean 2D reference images to convert into SVG layers (`puppet2d_core.ts`).
 - [ ] **Signature Powers, VFX, Hand-Signs, Weapons & Hero Props:** List EVERY supernatural power/domain/hand-sign (`0` supernatural FX in grounded episodes!) AND every held weapon/prop (`props/<prop_id>/socket.json`) and ask the user to attach 2D reference screenshots/clips OR confirm the canon mechanics locked in `On-Screen Signature Powers, Props & Visual Mechanics`.
 - [ ] **World Locations, `3+` Set Zones & Lighting Mood:** List all `3+` Act 1 / Act 2 / Climax environments and ask the user to attach 2D location/color-mood screenshots OR confirm bespoke canon world staging!
 - [ ] **Narration Audio:** User attaches rights-cleared `.wav`/`.mp3` narration OR confirms `Kokoro-82M` / PC Tab 4 batch replacement later (record chosen take in `voice/vo_takes.json`; stock noncommercial `F5-TTS` weights are blocked for commercial releases).
