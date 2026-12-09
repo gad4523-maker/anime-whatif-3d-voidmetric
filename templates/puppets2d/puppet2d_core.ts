@@ -162,13 +162,28 @@ void main() {
   vUv = uv;
   vec3 pos = position;
   if (uBendEnabled > 0.5 && abs(uBendAngle) > 0.0001) {
+    float ang = clamp(uBendAngle, -2.15, 2.15);
     vec2 rel = pos.xy - uBendOrigin;
-    float d = dot(rel, uBendAxis);
-    float w = smoothstep(-uBendRadius, uBendRadius, d);
-    float ang = uBendAngle * w;
+    vec2 axis = normalize(uBendAxis);
+    vec2 perp = vec2(-axis.y, axis.x);
+    float along = dot(rel, axis);
+    float across = dot(rel, perp);
     float c = cos(ang);
     float s = sin(ang);
-    pos.xy = uBendOrigin + vec2(rel.x * c - rel.y * s, rel.x * s + rel.y * c);
+    if (along >= uBendRadius) {
+      // Distal limb (forearm/cuff or lower shin/boot): 100% rigid rotation locked to hand/foot joint
+      pos.xy = uBendOrigin + vec2(rel.x * c - rel.y * s, rel.x * s + rel.y * c);
+    } else if (along > -uBendRadius) {
+      // Smooth C1 Quadratic Bezier constant-width bend arc (zero S-wiggle, zero pinch, zero cut!)
+      float t = (along + uBendRadius) / (2.0 * uBendRadius);
+      float omt = 1.0 - t;
+      vec2 rotAxis = vec2(axis.x * c - axis.y * s, axis.x * s + axis.y * c);
+      vec2 center = (-uBendRadius * (omt * omt)) * axis + (uBendRadius * (t * t)) * rotAxis;
+      vec2 tang = normalize(omt * axis + t * rotAxis);
+      vec2 norm = vec2(-tang.y, tang.x);
+      pos.xy = uBendOrigin + center + across * norm;
+    }
+    // Proximal limb (along <= -uBendRadius): 100% rigid upper arm / thigh
   }
   vec4 wp = modelMatrix * vec4(pos, 1.0);
   vWorldPos = wp.xyz;
@@ -1341,10 +1356,11 @@ export async function loadLayeredSVGPuppet(
 
   const bendSpecs: Record<
     string,
-    { origin: [number, number]; tip: [number, number]; joint: THREE.Group }
+    { prox: [number, number]; origin: [number, number]; tip: [number, number]; joint: THREE.Group }
   > = {};
   if (parsed.elbows.arm_R) {
     bendSpecs.arm_R = {
+      prox: parsed.pivots.arm_R ?? [parsed.elbows.arm_R[0] + 0.12, parsed.elbows.arm_R[1] - 0.12],
       origin: parsed.elbows.arm_R,
       tip: parsed.pivots.hand_R ?? parsed.hands.arm_R ?? [parsed.elbows.arm_R[0] - 0.06, parsed.elbows.arm_R[1] + 0.14],
       joint: joints.elbowR,
@@ -1352,6 +1368,7 @@ export async function loadLayeredSVGPuppet(
   }
   if (parsed.elbows.arm_L) {
     bendSpecs.arm_L = {
+      prox: parsed.pivots.arm_L ?? [parsed.elbows.arm_L[0] - 0.12, parsed.elbows.arm_L[1] - 0.12],
       origin: parsed.elbows.arm_L,
       tip: parsed.pivots.hand_L ?? parsed.hands.arm_L ?? [parsed.elbows.arm_L[0] + 0.06, parsed.elbows.arm_L[1] + 0.14],
       joint: joints.elbowL,
@@ -1359,6 +1376,7 @@ export async function loadLayeredSVGPuppet(
   }
   if (parsed.knees.leg_R) {
     bendSpecs.leg_R = {
+      prox: parsed.pivots.leg_R ?? [parsed.knees.leg_R[0], Math.max(0.45, parsed.knees.leg_R[1] - 0.17)],
       origin: parsed.knees.leg_R,
       tip: parsed.feet.leg_R ?? [parsed.knees.leg_R[0], Math.min(0.99, parsed.knees.leg_R[1] + 0.19)],
       joint: joints.kneeR,
@@ -1366,6 +1384,7 @@ export async function loadLayeredSVGPuppet(
   }
   if (parsed.knees.leg_L) {
     bendSpecs.leg_L = {
+      prox: parsed.pivots.leg_L ?? [parsed.knees.leg_L[0], Math.max(0.45, parsed.knees.leg_L[1] - 0.17)],
       origin: parsed.knees.leg_L,
       tip: parsed.feet.leg_L ?? [parsed.knees.leg_L[0], Math.min(0.99, parsed.knees.leg_L[1] + 0.19)],
       joint: joints.kneeL,
@@ -1395,15 +1414,20 @@ export async function loadLayeredSVGPuppet(
     mesh.layers.set(NOINK);
 
     if (bend) {
+      const proxV = svgToMeshLocal(bend.prox);
       const originV = svgToMeshLocal(bend.origin);
       const tipV = svgToMeshLocal(bend.tip);
-      const delta = tipV.clone().sub(originV);
-      const segLen = Math.max(0.08, delta.length());
-      const axisV = delta.normalize();
+      const proxVec = originV.clone().sub(proxV);
+      const distVec = tipV.clone().sub(originV);
+      const segLen = Math.max(0.08, Math.min(proxVec.length(), distVec.length()));
+      // Exact bisector axis right at the joint so the bend cross-section stays orthogonal to the sleeve ink borders!
+      const axisV = proxVec.clone().normalize().add(distVec.clone().normalize());
+      if (axisV.lengthSq() < 1e-4) axisV.copy(distVec);
+      axisV.normalize();
       mat.uniforms.uBendEnabled.value = 1.0;
       (mat.uniforms.uBendOrigin.value as THREE.Vector2).copy(originV);
       (mat.uniforms.uBendAxis.value as THREE.Vector2).copy(axisV);
-      mat.uniforms.uBendRadius.value = Math.min(0.115 * (heightM / 1.74), segLen * 0.36);
+      mat.uniforms.uBendRadius.value = Math.min(0.082 * (heightM / 1.74), segLen * 0.30);
       mesh.frustumCulled = false;
       const bendJoint = bend.joint;
       mesh.onBeforeRender = () => {
