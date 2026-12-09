@@ -661,7 +661,66 @@ export function createPuppetJoints2D(heightM = 1.74): { root: THREE.Group; joint
   return { root, joints };
 }
 
-/** Shared expressive 2.5D puppet posing helper with full elbow & knee articulation (idle, walk, run, shock, punch, cast, jump, combat). */
+/**
+ * Deterministic 4-frame shaped eyelid blink (`0 = open`, `0.5 = half-lid`, `1 = shut`) matching viral reference timing:
+ * frequent natural blinks every 0.5–2.3 s (`half / shut / shut / half`), plus a blink hiding every expression swap!
+ */
+const BLINK_SHAPE = [0.5, 1, 1, 0.5] as const;
+const blinkHash = (n: number, salt: number) => {
+  const v = Math.sin(n * 127.1 + salt * 311.7) * 43758.5453;
+  return v - Math.floor(v);
+};
+export function lidAt(t: number, seed = 1, swapTimes: number[] = [], fps = 30): number {
+  const f = Math.round(t * fps);
+  const lead = 2; // swaps land 2f before word onset
+  for (const ts of swapTimes) {
+    const k = f - (Math.round(ts * fps) - lead) + 1;
+    if (k >= 0 && k < 4) return BLINK_SHAPE[k];
+  }
+  let s = Math.round(-60 * blinkHash(seed, 9));
+  for (let n = 0; s <= f && n < 400; n++) {
+    const k = f - s;
+    if (k >= 0 && k < 4) return BLINK_SHAPE[k];
+    s += Math.round(15 + 54 * blinkHash(seed * 31 + n, 13)); // 0.5–2.3 s gaps
+  }
+  return 0;
+}
+
+/**
+ * Viral action strike envelope (4f wind-up -> 6f held coiled anticipation -> 1-FRAME SNAP STRIKE at `hitFrame`)!
+ * Returns `{ wind: 0..1, struck: boolean, post: frames since hit }` so impacts hit with maximum crispness.
+ */
+export function strikeEnvelope(
+  f: number,
+  hitFrame: number,
+  windupFrames = 4,
+  holdFrames = 6
+): { wind: number; struck: boolean; post: number } {
+  const n = f - hitFrame;
+  if (n >= 0) return { wind: 0, struck: true, post: n };
+  const holdStart = -holdFrames;
+  const windStart = -(holdFrames + windupFrames);
+  if (n >= holdStart) return { wind: 1, struck: false, post: n };
+  if (n >= windStart) {
+    const u = Math.max(0, Math.min(1, (n - windStart) / Math.max(1, windupFrames)));
+    return { wind: u * u * (3 - 2 * u), struck: false, post: n };
+  }
+  return { wind: 0, struck: false, post: n };
+}
+
+/** Subtle slow acting head droop (`9f` droop -> `20f` hold -> `9f` recovery, radians) for melancholy/dazed beats. */
+export function headLoll(f: number, startFrame: number, ampDeg = 12): number {
+  const n = f - startFrame;
+  if (n < 0 || n > 38) return 0;
+  const sm = (u: number) => {
+    const x = Math.max(0, Math.min(1, u));
+    return x * x * (3 - 2 * x);
+  };
+  const k = n < 9 ? sm(n / 9) : n < 29 ? 1 : 1 - sm((n - 29) / 9);
+  return ((ampDeg * Math.PI) / 180) * k;
+}
+
+/** Shared expressive 2.5D puppet posing helper on ONES (30fps) with authentic bob, forward lean, and natural asymmetry. */
 export function applyPuppetPose2D(
   joints: PuppetJoints2D,
   heightM: number,
@@ -669,45 +728,50 @@ export function applyPuppetPose2D(
   t: number
 ): void {
   const s = heightM / 1.74;
-  const breath = Math.sin(t * 2.4) * 0.012 * s;
 
-  joints.hips.position.set(0, 0.84 * s + breath * 0.4, 0);
+  // Crisp grounded stillness with subtle natural asymmetry (NO robotic sine-wave bob or paper-doll mirror symmetry!)
+  joints.hips.position.set(0, 0.84 * s, 0);
   joints.hips.rotation.set(0, 0, 0);
-  joints.torso.rotation.set(0, 0, 0);
-  joints.head.rotation.set(0, 0, Math.sin(t * 1.4) * 0.025);
-  joints.armL.rotation.set(0, 0, 0.05 + Math.sin(t * 2.0) * 0.02);
-  joints.armR.rotation.set(0, 0, -0.05 - Math.sin(t * 2.0) * 0.02);
-  joints.elbowL.rotation.set(0, 0, 0.04 + Math.sin(t * 2.0) * 0.02);
-  joints.elbowR.rotation.set(0, 0, -0.04 - Math.sin(t * 2.0) * 0.02);
+  joints.torso.rotation.set(0, 0, -0.025);
+  joints.head.rotation.set(0, 0, 0.045);
+  joints.armL.rotation.set(0, 0, 0.05);
+  joints.armR.rotation.set(0, 0, -0.09);
+  joints.elbowL.rotation.set(0, 0, 0.08);
+  joints.elbowR.rotation.set(0, 0, -0.18);
   joints.handL.root.rotation.set(0, 0, 0);
   joints.handR.root.rotation.set(0, 0, 0);
-  joints.legL.rotation.set(0, 0, 0);
-  joints.legR.rotation.set(0, 0, 0);
+  joints.legL.rotation.set(0, 0, 0.03);
+  joints.legR.rotation.set(0, 0, -0.03);
   joints.kneeL.rotation.set(0, 0, 0);
   joints.kneeR.rotation.set(0, 0, 0);
-  joints.cloakBack.rotation.set(0, 0, Math.sin(t * 2.2) * 0.025);
-  joints.cloakBack.scale.set(1.0 + Math.sin(t * 2.6) * 0.015, 1, 1);
+  joints.cloakBack.rotation.set(0, 0, 0.02 + Math.sin(t * 2.6) * 0.018);
+  joints.cloakBack.scale.set(1.0 + Math.sin(t * 2.6) * 0.012, 1, 1);
 
   if (pose === "walk" || pose === "run") {
     const isRun = pose === "run";
-    const freq = isRun ? 10.5 : 6.2;
-    const stride = isRun ? 0.56 : 0.34;
-    const ph = t * freq;
+    // Snappy viral step cadence ON ONES: run = 3.0 steps/s (10f/step), walk = 2.4 steps/s (12.5f/step)
+    const hz = isRun ? 1.5 : 1.2;
+    const ph = t * hz * Math.PI * 2;
     const sw = Math.sin(ph);
-    const bounce = Math.abs(Math.cos(ph)) * (isRun ? 0.075 : 0.032) * s;
-    joints.hips.position.y = (isRun ? 0.81 : 0.83) * s + bounce;
-    joints.torso.rotation.z = isRun ? -0.10 : -0.04;
-    joints.head.rotation.z = isRun ? 0.08 : 0.03;
-    joints.cloakBack.rotation.z = (isRun ? 0.14 : 0.06) + Math.sin(ph - 0.8) * (isRun ? 0.08 : 0.035);
-    joints.cloakBack.scale.set(1.0 + (isRun ? 0.09 : 0.03), 1, 1);
+    // 5% height bob on run / 3.5% on walk, lowest at foot contact (cos(2*ph) = +1)
+    const bobAmp = (isRun ? 0.044 : 0.028) * heightM;
+    const bounce = -Math.cos(2 * ph) * bobAmp;
+    // Dynamic forward lean cycling 1 deg at passing -> 7 deg at contact!
+    const leanDeg = isRun ? 6.5 + 3.5 * Math.cos(2 * ph) : 3.5 + 2.5 * Math.cos(2 * ph);
+    const stride = isRun ? 0.62 : 0.38;
+    joints.hips.position.y = (isRun ? 0.805 : 0.825) * s + bounce;
+    joints.torso.rotation.z = -(leanDeg * Math.PI) / 180;
+    joints.head.rotation.z = ((leanDeg * 0.65) * Math.PI) / 180;
+    joints.cloakBack.rotation.z = (isRun ? 0.18 : 0.07) + Math.sin(ph - 0.7) * (isRun ? 0.10 : 0.04);
+    joints.cloakBack.scale.set(1.0 + (isRun ? 0.12 : 0.04), 1, 1);
     joints.legR.rotation.z = sw * stride;
     joints.legL.rotation.z = -sw * stride;
-    joints.kneeR.rotation.z = Math.max(0, -sw) * (isRun ? 0.92 : 0.48);
-    joints.kneeL.rotation.z = Math.max(0, sw) * (isRun ? 0.92 : 0.48);
-    joints.armR.rotation.z = -sw * (isRun ? 0.65 : 0.34);
-    joints.armL.rotation.z = sw * (isRun ? 0.65 : 0.34);
-    joints.elbowR.rotation.z = -(isRun ? 0.95 : 0.38) - Math.max(0, sw) * 0.25;
-    joints.elbowL.rotation.z = (isRun ? 0.95 : 0.38) + Math.max(0, -sw) * 0.25;
+    joints.kneeR.rotation.z = Math.max(0, -sw) * (isRun ? 0.98 : 0.56);
+    joints.kneeL.rotation.z = Math.max(0, sw) * (isRun ? 0.98 : 0.56);
+    joints.armR.rotation.z = -sw * (isRun ? 0.72 : 0.38);
+    joints.armL.rotation.z = sw * (isRun ? 0.72 : 0.38);
+    joints.elbowR.rotation.z = -(isRun ? 1.05 : 0.44) - Math.max(0, sw) * 0.28;
+    joints.elbowL.rotation.z = (isRun ? 1.05 : 0.44) + Math.max(0, -sw) * 0.28;
   } else if (pose === "jump" || pose === "crouch") {
     const isJump = pose === "jump";
     joints.hips.position.y = (isJump ? 1.02 : 0.68) * s;
@@ -871,7 +935,8 @@ export function drawProceduralFaceCanvas(
     inkColor: string;
     powerEffect: CodeFacePowerEffect;
     t: number;
-    blink: boolean;
+    blink: boolean | number;
+    skinColor?: string;
     talkOpen: number; // 0 = closed, 0.5 = mid, 1.0 = wide open
     padScale: number;
     gazeX?: number; // -1 (viewer-left) .. +1 (viewer-right)
@@ -958,28 +1023,15 @@ export function drawProceduralFaceCanvas(
     ctx.restore();
   }
 
-  // 1. EYES (thick uniform black ink matching Mahoraga stickman style!)
+  // 1. EYES (thick uniform black ink matching Mahoraga stickman style + 4-frame shaped eyelids!)
+  const lid = blink === true ? 1 : blink === false ? 0 : Math.max(0, Math.min(1, Number(blink) || 0));
+  const skinFill = opts.skinColor ?? "#f8cca4";
   for (const side of [-1, 1] as const) {
     const ex = cx + side * eyeOff;
     ctx.save();
     ctx.translate(ex, eyeY);
 
-    if (isDeadpan) {
-      // Iconic Saitama "OK." deadpan minimalist wide ovals + live-gaze blank dot pupils!
-      const rx = fw * 0.105;
-      const ry = fh * 0.068;
-      ctx.fillStyle = "#ffffff";
-      ctx.strokeStyle = ink;
-      ctx.lineWidth = inkW * 0.78;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = ink;
-      ctx.beginPath();
-      ctx.arc(userGazeX * rx * 0.45, -userGazeY * ry * 0.38, Math.max(3.5, fw * 0.024), 0, Math.PI * 2);
-      ctx.fill();
-    } else if (isWince) {
+    if (isWince) {
       // Squeezed > < anime wince eyes
       ctx.strokeStyle = ink;
       ctx.lineWidth = inkW * 1.15;
@@ -995,14 +1047,39 @@ export function drawProceduralFaceCanvas(
       ctx.beginPath();
       ctx.arc(0, fh * 0.03, fw * 0.11, Math.PI * 1.12, Math.PI * 1.88);
       ctx.stroke();
-    } else if (blink && !isShock) {
-      // Natural crisp anime blink line
+    } else if (lid >= 0.95 && !isShock) {
+      // Shut frames (frames 2-3 of 4-frame blink)
       ctx.strokeStyle = ink;
-      ctx.lineWidth = inkW * 1.15;
+      ctx.lineWidth = inkW * 1.12;
       ctx.beginPath();
-      ctx.moveTo(-fw * 0.125, fh * 0.01);
-      ctx.quadraticCurveTo(0, fh * 0.05, fw * 0.125, fh * 0.01);
+      ctx.moveTo(-fw * 0.115, fh * 0.01);
+      ctx.quadraticCurveTo(0, fh * 0.042, fw * 0.115, fh * 0.01);
       ctx.stroke();
+    } else if (isDeadpan) {
+      // Iconic Saitama "OK." deadpan minimalist wide ovals + live-gaze blank dot pupils + half-lid in-between!
+      const rx = fw * 0.105;
+      const ry = lid > 0.15 ? fh * 0.036 : fh * 0.068;
+      ctx.fillStyle = "#ffffff";
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = inkW * 0.78;
+      ctx.beginPath();
+      ctx.ellipse(0, lid > 0.15 ? fh * 0.01 : 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = ink;
+      ctx.beginPath();
+      ctx.arc(userGazeX * rx * 0.45, (lid > 0.15 ? fh * 0.01 : 0) - userGazeY * ry * 0.38, Math.max(3.5, fw * 0.024), 0, Math.PI * 2);
+      ctx.fill();
+      if (lid > 0.15) {
+        ctx.fillStyle = skinFill;
+        ctx.fillRect(-rx * 1.15, -fh * 0.08, rx * 2.3, fh * 0.085);
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = inkW * 0.92;
+        ctx.beginPath();
+        ctx.moveTo(-rx * 1.08, fh * 0.004);
+        ctx.lineTo(rx * 1.08, fh * 0.004);
+        ctx.stroke();
+      }
     } else if (isShock) {
       // Huge wide cartoon circular shock eyes with tiny pinned pupils + live gaze!
       const r = fw * 0.138;
@@ -1756,7 +1833,8 @@ export async function loadLayeredSVGPuppet(
     lastExprT = t;
     lastExprTalk = talk;
     lastExprBlink = autoBlink;
-    const blink = autoBlink && t >= 0 && ((t * 1.0) % 4.1) > 3.96;
+    const lid = autoBlink && t >= 0 ? lidAt(t, 7) : 0;
+    const lidBucket = Math.round(lid * 2);
     const talkWave = talk ? Math.max(0, Math.sin(t * 24.0) * 0.65 + Math.cos(t * 15.0) * 0.35) : 0;
     const talkBucket = talk ? Math.round(talkWave * 4) : 0;
     const animBucket =
@@ -1767,7 +1845,7 @@ export async function loadLayeredSVGPuppet(
         : Math.floor(t * 4);
     const gxQ = Math.round(curGazeX * 10);
     const gyQ = Math.round(curGazeY * 10);
-    const key = `${expr}|${blink ? 1 : 0}|${talkBucket}|${animBucket}|${gxQ}|${gyQ}`;
+    const key = `${expr}|${lidBucket}|${talkBucket}|${animBucket}|${gxQ}|${gyQ}`;
     if (key === codeFaceLastKey) return;
     codeFaceLastKey = key;
 
@@ -1777,7 +1855,8 @@ export async function loadLayeredSVGPuppet(
       inkColor: codeFaceInkColor,
       powerEffect: codeFacePowerFx,
       t,
-      blink,
+      blink: lid,
+      skinColor: parsed.faceMeta?.skinColor ?? "#f8cca4",
       talkOpen: talkBucket / 4,
       padScale: codeFacePad,
       gazeX: curGazeX,

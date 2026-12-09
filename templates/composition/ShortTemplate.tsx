@@ -163,7 +163,7 @@ const Inner: React.FC<{ id: number; frame: number; msaa: number; preEffects: boo
         halationTint: "#ffdfc2",
         cornerCA: 0.85,
         blackLift: 0.012,
-        grainAmount: 0.014,
+        grainAmount: 0.0,
         grainCellPx: 1.5,
       }),
     }),
