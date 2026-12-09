@@ -250,22 +250,24 @@ def _segment_body_parts(
     y_sh_top_l = _find_shoulder_top(armpit_l[0], armpit_l[1])
     y_sh_top = min(y_sh_top_r, y_sh_top_l)
 
-    # Shoulder pivot sits squarely inside the shoulder cap between y_sh_top and armpit_y
-    sh_r_x = int(armpit_r[0] - max(2, int(ch * 0.008)))  # viewer-left shoulder pivot (character's right)
-    sh_l_x = int(armpit_l[0] + max(2, int(ch * 0.008)))  # viewer-right shoulder pivot (character's left)
-    sh_y = int(y_sh_top + (min(armpit_r[1], armpit_l[1]) - y_sh_top) * 0.50)
+    # Exact outer vertical torso walls just below each armpit (eliminates frozen sleeve nubs on torso!)
+    def _find_torso_wall(ax: int, ay: int, step_inward: int) -> int:
+        ry = min(y_hip - 4, ay + 12)
+        rx = ax
+        while 0 <= rx < w and fg[ry, rx] == 0:
+            rx += step_inward
+        return rx
+
+    torso_wall_r = _find_torso_wall(armpit_r[0], armpit_r[1], +1)
+    torso_wall_l = _find_torso_wall(armpit_l[0], armpit_l[1], -1)
 
     # 5. Barrier-Cut Connected-Component Segmentation!
-    #    Drawing thin cut barriers at the neck and shoulder seams cleanly isolates the ENTIRE arm_R and arm_L
-    #    (even when hands hang below the hips/waist!) from torso and legs!
+    #    Drawing airtight 5px vertical barriers along torso walls cleanly isolates the ENTIRE arm_R and arm_L
+    #    (even when hands hang below hips!) without ever leaking into torso/legs!
     fg_cut = (fg * 255).copy()
-    # Neck barrier across full width
-    cv2.line(fg_cut, (0, y_neck), (w - 1, y_neck), 0, thickness=3)
-    # Shoulder seam barriers from top of shoulder (just inward of armpit_x) down through armpit gap!
-    sh_in_r = min(cx - 10, armpit_r[0] + max(4, int(ch * 0.006)))
-    sh_in_l = max(cx + 10, armpit_l[0] - max(4, int(ch * 0.006)))
-    cv2.line(fg_cut, (sh_in_r, max(0, y_sh_top_r - 3)), (armpit_r[0], armpit_r[1] + 2), 0, thickness=3)
-    cv2.line(fg_cut, (sh_in_l, max(0, y_sh_top_l - 3)), (armpit_l[0], armpit_l[1] + 2), 0, thickness=3)
+    cv2.line(fg_cut, (0, y_neck), (w - 1, y_neck), 0, thickness=5)
+    cv2.line(fg_cut, (torso_wall_r, max(0, y_neck)), (torso_wall_r, min(h - 1, y_hip)), 0, thickness=5)
+    cv2.line(fg_cut, (torso_wall_l, max(0, y_neck)), (torso_wall_l, min(h - 1, y_hip)), 0, thickness=5)
 
     n_cc, cc_labels, cc_stats, _ = cv2.connectedComponentsWithStats(fg_cut, connectivity=4)
 
@@ -288,6 +290,35 @@ def _segment_body_parts(
     arm_r_mask = _pick_arm_component(armpit_r, -1)
     arm_l_mask = _pick_arm_component(armpit_l, +1)
 
+    # Measure true perpendicular upper-arm radius & upper-arm center for seamless ball-joint shoulder capsules!
+    def _measure_upper_arm(mask: np.ndarray, armpit_pt: tuple[int, int], default_cx: int) -> tuple[int, tuple[int, int]]:
+        ay = armpit_pt[1]
+        ry = min(h - 1, ay + 20)
+        xs_row = np.where(mask[ry, :] > 0)[0]
+        if len(xs_row) < 6:
+            return max(14, int(ch * 0.020)), (default_cx, ry)
+        raw_w = int(xs_row.max() - xs_row.min() + 1)
+        # Estimate arm slant to convert horizontal slice width -> perpendicular tube radius
+        ry2 = min(h - 1, ay + 55)
+        xs_row2 = np.where(mask[ry2, :] > 0)[0]
+        cos_a = 0.88
+        if len(xs_row2) >= 6:
+            dx = float(xs_row2.mean() - xs_row.mean())
+            dy = float(ry2 - ry)
+            cos_a = max(0.55, min(1.0, dy / max(1.0, float(np.hypot(dx, dy)))))
+        arm_rad = max(12, min(int(ch * 0.036), int(round(raw_w * cos_a * 0.50))))
+        return arm_rad, (int(round(float(xs_row.mean()))), ry)
+
+    arm_rad_r, upper_r = _measure_upper_arm(arm_r_mask, armpit_r, armpit_r[0] - 24)
+    arm_rad_l, upper_l = _measure_upper_arm(arm_l_mask, armpit_l, armpit_l[0] + 24)
+    arm_rad = int(round((arm_rad_r + arm_rad_l) * 0.5))
+
+    # Shoulder ball-joint pivot sits tucked slightly INSIDE the torso wall so rotating arms (0..180 deg)
+    # stay 100% seamlessly connected behind the crisp torso border with ZERO gaps or flat slices!
+    sh_r_x = int(torso_wall_r + max(6, int(arm_rad * 0.55)))
+    sh_l_x = int(torso_wall_l - max(6, int(arm_rad * 0.55)))
+    sh_y = int(y_sh_top + max(14, int(arm_rad * 1.15)))
+
     # Central torso component seeded at chest center (cx, midpoint between neck and hip)
     torso_mask = np.zeros((h, w), dtype=np.uint8)
     chest_y = max(y_neck + 6, min(y_hip - 6, (y_neck + y_hip) // 2))
@@ -295,27 +326,17 @@ def _segment_body_parts(
     if torso_lbl > 0:
         torso_mask[cc_labels == torso_lbl] = 255
     else:
-        torso_mask[y_neck : y_crotch + 8, armpit_r[0] : armpit_l[0] + 1] = (
-            fg[y_neck : y_crotch + 8, armpit_r[0] : armpit_l[0] + 1] * 255
+        torso_mask[y_neck : y_crotch + 8, torso_wall_r : torso_wall_l + 1] = (
+            fg[y_neck : y_crotch + 8, torso_wall_r : torso_wall_l + 1] * 255
         )
-    # Clip torso cleanly to above crotch + small overlap (and remove arms if connected)
+    # Trim any protruding arm-shoulder bumps outside the clean torso side walls so torso has crisp vertical walls!
     torso_mask[: max(0, y_neck - 4), :] = 0
     torso_mask[min(h, y_crotch + 6) :, :] = 0
+    torso_mask[:, : max(0, torso_wall_r)] = 0
+    torso_mask[:, min(w, torso_wall_l + 1) :] = 0
     torso_mask = cv2.bitwise_and(torso_mask, cv2.bitwise_not(arm_r_mask))
     torso_mask = cv2.bitwise_and(torso_mask, cv2.bitwise_not(arm_l_mask))
-    # Restore any 3px seam pixels along shoulder cut onto torso so torso has solid backing behind rotating arms
-    seam_fill = np.zeros((h, w), dtype=np.uint8)
-    cv2.line(seam_fill, (sh_in_r, max(0, y_sh_top_r - 2)), (armpit_r[0], armpit_r[1] + 2), 255, thickness=5)
-    cv2.line(seam_fill, (sh_in_l, max(0, y_sh_top_l - 2)), (armpit_l[0], armpit_l[1] + 2), 255, thickness=5)
-    torso_mask = cv2.bitwise_or(torso_mask, cv2.bitwise_and(seam_fill, fg * 255))
     torso_mask = cv2.bitwise_and(torso_mask, fg * 255)
-
-    # Add rounded shoulder overlap caps on arms (clipped to fg) so rotating arms never cracks open a gap!
-    cap_rad = max(12, int(ch * 0.020))
-    cv2.circle(arm_r_mask, (sh_r_x, sh_y), cap_rad, 255, -1)
-    cv2.circle(arm_l_mask, (sh_l_x, sh_y), cap_rad, 255, -1)
-    arm_r_mask = cv2.bitwise_and(arm_r_mask, fg * 255)
-    arm_l_mask = cv2.bitwise_and(arm_l_mask, fg * 255)
 
     # Head mask: everything above y_neck + gentle collar overlap down by ~18 px inside neck span!
     head_mask = np.zeros((h, w), dtype=np.uint8)
@@ -373,14 +394,215 @@ def _segment_body_parts(
         part_rgba[:, :, 3] = np.where(m > 127, canvas[:, :, 3], 0).astype(np.uint8)
         parts[pid] = part_rgba
 
+    # Seal torso upper-side corners & erase any leftover curved sleeve-cap D-arc inside the upper corners!
+    ink_col = (18, 16, 26)
+    t_rgba = parts["torso"]
+    t_luma = (
+        0.299 * t_rgba[:, :, 0].astype(np.float32)
+        + 0.587 * t_rgba[:, :, 1].astype(np.float32)
+        + 0.114 * t_rgba[:, :, 2].astype(np.float32)
+    )
+    t_chroma = (
+        np.max(t_rgba[:, :, :3].astype(np.int16), axis=2)
+        - np.min(t_rgba[:, :, :3].astype(np.int16), axis=2)
+    )
+    # Sample upper-jacket bright fill color around the shoulder-corner zone
+    upper_t_m = (torso_mask[y_sh_top : armpit_r[1] + 12, torso_wall_r : torso_wall_l + 1] > 127) & (
+        t_luma[y_sh_top : armpit_r[1] + 12, torso_wall_r : torso_wall_l + 1] > 160
+    )
+    upper_t_rgb = t_rgba[y_sh_top : armpit_r[1] + 12, torso_wall_r : torso_wall_l + 1, :3][upper_t_m]
+    jacket_rgb = np.median(upper_t_rgb, axis=0).astype(np.uint8) if len(upper_t_rgb) >= 12 else np.array([242, 244, 248], dtype=np.uint8)
+
+    for wx, ay_lim, is_left_wall in ((torso_wall_r, armpit_r[1], True), (torso_wall_l, armpit_l[1], False)):
+        # 1) Erase curved sleeve-cap black D-arc strictly inside the outer shoulder-corner pocket!
+        #    Check BOTH low luma (<95) AND low chroma (<30) so colored jacket stars/stripes are 100% preserved!
+        pocket_w = max(14, int(arm_rad * 1.45))
+        px0 = max(0, wx + 4) if is_left_wall else max(0, wx - pocket_w)
+        px1 = min(w, wx + pocket_w) if is_left_wall else min(w, wx - 4)
+        arc_mask = np.zeros((h, w), dtype=np.uint8)
+        for rx in range(px0, px1):
+            col_ys = np.where(torso_mask[y_neck : ay_lim + 12, rx] > 127)[0]
+            if len(col_ys) < 10:
+                continue
+            top_ty = y_neck + int(col_ys.min())
+            y_erase_lo = top_ty + 7
+            y_erase_hi = min(h, ay_lim + 6)
+            if y_erase_hi <= y_erase_lo:
+                continue
+            # Protect vertical inner suspender/strap lines extending continuously downward
+            if int(((t_luma[ay_lim + 4 : min(h, ay_lim + 24), rx] < 95) & (t_chroma[ay_lim + 4 : min(h, ay_lim + 24), rx] < 30)).sum()) > 12:
+                continue
+            dark_arc = (
+                (torso_mask[y_erase_lo:y_erase_hi, rx] > 127)
+                & (t_luma[y_erase_lo:y_erase_hi, rx] < 105)
+                & (t_chroma[y_erase_lo:y_erase_hi, rx] < 32)
+            )
+            if int(dark_arc.sum()) > 0:
+                arc_mask[y_erase_lo:y_erase_hi, rx] = np.where(dark_arc, 255, 0).astype(np.uint8)
+        if int(arc_mask.sum()) > 0:
+            # Dilate by 2px cleanly to kill anti-aliased gray halo while strictly protecting colored stars!
+            k5 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+            arc_dil = cv2.dilate(arc_mask, k5, iterations=1)
+            safe_erase = (arc_dil > 0) & (torso_mask > 127) & (t_chroma < 38)
+            t_rgba[safe_erase, :3] = jacket_rgb
+
+        # 2) Stroke a clean, unbroken vertical black border along the torso wall from top corner down past armpit!
+        x_probe = max(0, min(w - 1, wx + 4 if is_left_wall else wx - 4))
+        ys_wall = np.where(torso_mask[y_neck : ay_lim + 16, x_probe] > 127)[0]
+        if len(ys_wall) >= 4:
+            wy0 = y_neck + int(ys_wall.min()) + 2
+            wy1 = y_neck + int(ys_wall.max())
+            x_in = wx + 2 if is_left_wall else wx - 2
+            cv2.line(t_rgba, (x_in, wy0), (x_in, wy1), (*ink_col, 255), thickness=6)
+    t_rgba[:, :, 3] = np.where(torso_mask > 127, t_rgba[:, :, 3], 0).astype(np.uint8)
+
+    # Complete both arms with a seamless co-linear rounded ball-joint shoulder capsule tucked behind the torso!
+    def _build_seamless_arm_capsule(
+        arm_rgba: np.ndarray,
+        arm_mask: np.ndarray,
+        sh_pt_est: tuple[int, int],
+        upper_pt: tuple[int, int],
+        wall_x: int,
+        is_viewer_left: bool,
+    ) -> tuple[np.ndarray, tuple[int, int]]:
+        # Sample dominant sleeve fill color strictly from the upper shoulder band (never bleeding into mid-arm cuff!)
+        u_y0 = max(0, min(sh_pt_est[1], upper_pt[1]) - 6)
+        u_y1 = min(h, upper_pt[1] + 4)
+        u_x0 = max(0, min(sh_pt_est[0], upper_pt[0]) - arm_rad - 6)
+        u_x1 = min(w, max(sh_pt_est[0], upper_pt[0]) + arm_rad + 6)
+        sub_m = arm_mask[u_y0:u_y1, u_x0:u_x1] > 127
+        sub_rgb = arm_rgba[u_y0:u_y1, u_x0:u_x1, :3][sub_m]
+        sleeve_rgb = np.array([242, 244, 248], dtype=np.uint8)
+        if len(sub_rgb) >= 12:
+            sluma = 0.299 * sub_rgb[:, 0] + 0.587 * sub_rgb[:, 1] + 0.114 * sub_rgb[:, 2]
+            bright = sub_rgb[sluma > 75]
+            if len(bright) >= 8:
+                q = (bright // 16).astype(np.int32)
+                ks = q[:, 0] * 256 + q[:, 1] * 16 + q[:, 2]
+                uq, cnts = np.unique(ks, return_counts=True)
+                bk = int(uq[int(np.argmax(cnts))])
+                sleeve_rgb = np.median(bright[ks == bk], axis=0).astype(np.uint8)
+
+        # Measure real upper-arm axis from two clean cross-sections below armpit so capsule is 100% co-linear!
+        ry1 = min(h - 1, upper_pt[1] + 4)
+        ry2 = min(h - 1, upper_pt[1] + 46)
+        xs1 = np.where(arm_mask[ry1, :] > 0)[0]
+        xs2 = np.where(arm_mask[ry2, :] > 0)[0]
+        p1 = (int(round(float(xs1.mean()))), ry1) if len(xs1) >= 6 else upper_pt
+        p2 = (int(round(float(xs2.mean()))), ry2) if len(xs2) >= 6 else (upper_pt[0] + (-14 if is_viewer_left else 14), ry2)
+
+        # Place shoulder pivot cleanly tucked INSIDE the torso shoulder corner so the rounded ball cap stays
+        # 100% hidden behind the crisp torso wall at EVERY rotation angle (0..180 deg)!
+        sh_colinear = (
+            int(wall_x + max(10, int(arm_rad * 0.75))) if is_viewer_left else int(wall_x - max(10, int(arm_rad * 0.75))),
+            int(y_sh_top + max(14, int(arm_rad * 1.15))),
+        )
+        # Measure exact perpendicular diameter at p1 so capsule ink edges join arm edges with ZERO step!
+        dx_a = float(p1[0] - p2[0])
+        dy_a = float(p1[1] - p2[1])
+        len_a = max(1.0, float(np.hypot(dx_a, dy_a)))
+        ux_a, uy_a = dx_a / len_a, dy_a / len_a
+        raw_w1 = int(xs1.max() - xs1.min() + 1) if len(xs1) >= 6 else arm_rad * 2
+        perp_d = max(16, int(round(raw_w1 * max(0.72, abs(uy_a)))))
+        ink_thick = max(5, min(7, int(round(perp_d * 0.145))))
+        inner_d = max(8, perp_d - ink_thick * 2)
+
+        cap_layer = np.zeros_like(arm_rgba)
+        cv2.line(cap_layer, sh_colinear, p1, (*ink_col, 255), thickness=perp_d, lineType=cv2.LINE_AA)
+        cv2.line(
+            cap_layer,
+            sh_colinear,
+            p1,
+            (int(sleeve_rgb[0]), int(sleeve_rgb[1]), int(sleeve_rgb[2]), 255),
+            thickness=inner_d,
+            lineType=cv2.LINE_AA,
+        )
+
+        # Cleanly replace everything above the perpendicular cut plane at p1 with the smooth rounded capsule
+        # so ZERO original shoulder-cut spike or diagonal step can ever poke out!
+        clean_arm = arm_rgba.copy()
+        proj_up = (xx.astype(np.float32) - p1[0]) * ux_a + (yy.astype(np.float32) - p1[1]) * uy_a
+        clean_arm[proj_up > 2.0, 3] = 0
+
+        # Composite untouched outer arm ON TOP of smooth capsule, then erase any dark seam inside the inner core!
+        out = cap_layer.copy()
+        a_mask = clean_arm[:, :, 3] > 127
+        out[a_mask] = clean_arm[a_mask]
+        core_mask = np.zeros((h, w), dtype=np.uint8)
+        cv2.line(core_mask, sh_colinear, p1, 255, thickness=max(6, inner_d - 2))
+        out_luma = 0.299 * out[:, :, 0] + 0.587 * out[:, :, 1] + 0.114 * out[:, :, 2]
+        out_chroma = np.max(out[:, :, :3].astype(np.int16), axis=2) - np.min(out[:, :, :3].astype(np.int16), axis=2)
+        stray_seam = (core_mask > 0) & (out_luma < 90) & (out_chroma < 32)
+        out[stray_seam, :3] = sleeve_rgb
+        return out, sh_colinear
+
+    parts["arm_R"], sh_r_final = _build_seamless_arm_capsule(parts["arm_R"], arm_r_mask, (sh_r_x, sh_y), upper_r, torso_wall_r, True)
+    parts["arm_L"], sh_l_final = _build_seamless_arm_capsule(parts["arm_L"], arm_l_mask, (sh_l_x, sh_y), upper_l, torso_wall_l, False)
+    sh_r_x, sh_r_y = sh_r_final
+    sh_l_x, sh_l_y = sh_l_final
+
+    # Split each arm into separate articulated `arm_R`/`arm_L` (shoulder-to-wrist) + `hand_R`/`hand_L` (separate hand!)
+    def _split_arm_and_hand(
+        arm_rgba: np.ndarray,
+        sh_pt: tuple[int, int],
+        hand_tip: tuple[int, int],
+    ) -> tuple[np.ndarray, np.ndarray, tuple[int, int]]:
+        am = arm_rgba[:, :, 3] > 127
+        ays, axs = np.where(am)
+        if len(ays) < 40:
+            return arm_rgba, np.zeros_like(arm_rgba), hand_tip
+
+        # Project arm pixels along unit axis from shoulder -> hand tip
+        vx = float(hand_tip[0] - sh_pt[0])
+        vy = float(hand_tip[1] - sh_pt[1])
+        vlen = max(1.0, float(np.hypot(vx, vy)))
+        ux, uy = vx / vlen, vy / vlen
+        projs = (axs.astype(np.float32) - sh_pt[0]) * ux + (ays.astype(np.float32) - sh_pt[1]) * uy
+        p_min, p_max = float(projs.min()), float(projs.max())
+        arm_len = max(1.0, p_max - p_min)
+
+        # Detect exact wrist cut: look for warm skin/hand pixels in the final 17% of arm length, fallback to 12.5% tip
+        tip_zone = projs >= (p_max - arm_len * 0.17)
+        tip_rgb = arm_rgba[ays[tip_zone], axs[tip_zone], :3].astype(np.float32)
+        tip_projs = projs[tip_zone]
+        # Warm skin/peach hand detector (R > B + 18 and luma in 110..240)
+        is_skin_tip = (tip_rgb[:, 0] > tip_rgb[:, 2] + 18) & (tip_rgb[:, 0] > 135) & (tip_rgb[:, 1] > 100)
+        if int(is_skin_tip.sum()) >= 25:
+            t_wrist = float(np.percentile(tip_projs[is_skin_tip], 3)) - 5.0
+        else:
+            t_wrist = p_max - arm_len * 0.125
+
+        # Build full-canvas projection field for clean slicing
+        proj_grid = (xx.astype(np.float32) - sh_pt[0]) * ux + (yy.astype(np.float32) - sh_pt[1]) * uy
+        hand_m = am & (proj_grid >= t_wrist)
+        # Keep slight 4px sleeve overlap behind wrist so rotating hand never cracks open!
+        sleeve_m = am & (proj_grid <= (t_wrist + 4.0))
+
+        hand_rgba = np.zeros_like(arm_rgba)
+        hand_rgba[hand_m] = arm_rgba[hand_m]
+        sleeve_rgba = np.zeros_like(arm_rgba)
+        sleeve_rgba[sleeve_m] = arm_rgba[sleeve_m]
+
+        # Compute exact wrist pivot center right along the cut line
+        band = am & (np.abs(proj_grid - t_wrist) <= 4.0)
+        bys, bxs = np.where(band)
+        if len(bxs) >= 4:
+            wrist_pt = (int(round(float(np.mean(bxs)))), int(round(float(np.mean(bys)))))
+        else:
+            wrist_pt = hand_tip
+        return sleeve_rgba, hand_rgba, wrist_pt
+
+    parts["arm_R"], parts["hand_R"], wrist_r_pt = _split_arm_and_hand(parts["arm_R"], (sh_r_x, sh_r_y), hand_r_pt)
+    parts["arm_L"], parts["hand_L"], wrist_l_pt = _split_arm_and_hand(parts["arm_L"], (sh_l_x, sh_l_y), hand_l_pt)
+
     pivots: dict[str, tuple[float, float]] = {
         "hips": (cx / w, y_hip / h),
         "torso": (cx / w, y_hip / h),
         "head": (cx / w, y_neck / h),
-        "arm_R": (sh_r_x / w, sh_y / h),
-        "arm_L": (sh_l_x / w, sh_y / h),
-        "hand_R": (hand_r_pt[0] / w, hand_r_pt[1] / h),
-        "hand_L": (hand_l_pt[0] / w, hand_l_pt[1] / h),
+        "arm_R": (sh_r_x / w, sh_r_y / h),
+        "arm_L": (sh_l_x / w, sh_l_y / h),
+        "hand_R": (wrist_r_pt[0] / w, wrist_r_pt[1] / h),
+        "hand_L": (wrist_l_pt[0] / w, wrist_l_pt[1] / h),
         "leg_R": ((cx - max(22, int(ch * 0.036))) / w, y_hip / h),
         "leg_L": ((cx + max(22, int(ch * 0.036))) / w, y_hip / h),
     }
@@ -623,13 +845,15 @@ def _write_debug_sheet(
         cv2.rectangle(vis, (fx0, fy0), (fx1, fy1), (35, 200, 90), 2)
         cv2.putText(vis, "CODE_FACE", (fx0, max(16, fy0 - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (20, 150, 60), 1, cv2.LINE_AA)
 
-    # Right panel: color-coded segmented parts
+    # Right panel: color-coded segmented parts (including separate articulated hand_R & hand_L!)
     palette = {
         "leg_R": (80, 120, 220),
         "leg_L": (110, 160, 240),
-        "torso": (60, 185, 130),
         "arm_R": (235, 135, 65),
         "arm_L": (240, 180, 55),
+        "torso": (60, 185, 130),
+        "hand_R": (230, 70, 95),
+        "hand_L": (165, 95, 240),
         "head": (215, 75, 155),
     }
     right = np.full((h, w, 3), 240, dtype=np.uint8)
@@ -699,8 +923,12 @@ def forge_puppet_svg(
 
     svg_groups: list[str] = []
     emitted_layers: list[str] = []
-    for layer_id in ("leg_R", "leg_L", "torso", "arm_R", "arm_L", "head"):
+    for layer_id in ("leg_R", "leg_L", "arm_R", "arm_L", "torso", "hand_R", "hand_L", "head"):
+        if layer_id not in parts:
+            continue
         inner = _trace_rgba_to_svg_inner(parts[layer_id], filter_speckle=filter_speckle, color_precision=color_precision)
+        if not inner.strip():
+            continue
         px, py = pivots[layer_id]
         extra = ""
         if layer_id == "arm_R":

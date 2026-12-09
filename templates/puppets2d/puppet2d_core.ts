@@ -583,9 +583,9 @@ export const DEFAULT_SVG_LAYER_SPECS: SVGLayerSpec[] = [
   { id: "leg_R", parent: "legR", zOrder: -2 },
   { id: "leg_L", parent: "legL", zOrder: -2 },
   { id: "legs", parent: "hips", zOrder: -2 },
+  { id: "arm_R", parent: "armR", zOrder: -1 },
+  { id: "arm_L", parent: "armL", zOrder: -1 },
   { id: "torso", parent: "torso", zOrder: 0 },
-  { id: "arm_R", parent: "armR", zOrder: 1 },
-  { id: "arm_L", parent: "armL", zOrder: 1 },
   { id: "hand_R", parent: "handR", zOrder: 2 },
   { id: "hand_L", parent: "handL", zOrder: 2 },
   { id: "head", parent: "head", zOrder: 3 },
@@ -1032,18 +1032,18 @@ export async function loadLayeredSVGPuppet(
   }
   if (parsed.pivots.arm_R) {
     const [sx, sy] = svgToRoot(parsed.pivots.arm_R);
-    joints.shoulderR.position.set(sx - hipX, sy - hipY - torsoY, 0.008);
+    joints.shoulderR.position.set(sx - hipX, sy - hipY - torsoY, -0.008);
     if (parsed.hands.arm_R) {
       const [hx, hy] = svgToRoot(parsed.hands.arm_R);
-      joints.handR.root.position.set(hx - sx, hy - sy, 0.012);
+      joints.handR.root.position.set(hx - sx, hy - sy, 0.028);
     }
   }
   if (parsed.pivots.arm_L) {
     const [sx, sy] = svgToRoot(parsed.pivots.arm_L);
-    joints.shoulderL.position.set(sx - hipX, sy - hipY - torsoY, 0.008);
+    joints.shoulderL.position.set(sx - hipX, sy - hipY - torsoY, -0.008);
     if (parsed.hands.arm_L) {
       const [hx, hy] = svgToRoot(parsed.hands.arm_L);
-      joints.handL.root.position.set(hx - sx, hy - sy, 0.012);
+      joints.handL.root.position.set(hx - sx, hy - sy, 0.028);
     }
   }
   if (parsed.pivots.leg_R) {

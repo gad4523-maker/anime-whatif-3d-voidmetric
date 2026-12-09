@@ -1263,10 +1263,12 @@ class PipelineContracts(unittest.TestCase):
             self.assertTrue(dbg_png.is_file())
             rep = cli.release.read_json(rep_json)
             self.assertEqual(rep["status"], "ok")
-            for layer_id in ("leg_R", "leg_L", "torso", "arm_R", "arm_L", "head", "face_shock"):
+            for layer_id in ("leg_R", "leg_L", "torso", "arm_R", "arm_L", "hand_R", "hand_L", "head", "face_shock"):
                 self.assertIn(layer_id, rep["layers"])
             svg_txt = out_svg.read_text(encoding="utf-8")
             self.assertIn('id="arm_R"', svg_txt)
+            self.assertIn('id="hand_R"', svg_txt)
+            self.assertIn('id="hand_L"', svg_txt)
             self.assertIn("data-pivot-x=", svg_txt)
             self.assertIn("data-hand-x=", svg_txt)
             self.assertIn('data-full-head="1"', svg_txt)
