@@ -1138,7 +1138,7 @@ class PipelineContracts(unittest.TestCase):
             self.assertTrue(req_md.is_file())
             self.assertTrue((proj / "ref_pack" / "approved_media").is_dir())
             req_text = req_md.read_text(encoding="utf-8")
-            self.assertIn("90° Side Profile", req_text)
+            self.assertIn("Nano Banana 3", req_text)
             self.assertIn("Signature Powers, VFX, Domains, Auras & Hand-Signs", req_text)
             self.assertIn("Held Weapons, Relics & Hero Props", req_text)
             self.assertIn("Environments, Set Zones & Lighting Mood", req_text)
