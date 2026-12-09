@@ -387,6 +387,161 @@ def _segment_body_parts(
     return parts, pivots
 
 
+def _rgb_to_hex(rgb: np.ndarray | tuple[int, int, int]) -> str:
+    return f"#{int(rgb[0]):02x}{int(rgb[1]):02x}{int(rgb[2]):02x}"
+
+
+def _detect_and_blank_face(
+    head_rgba: np.ndarray,
+    head_pivot_px: tuple[int, int],
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """
+    Detect the character's flat-shaded skin faceplate inside `head_rgba`, auto-sample `skin_color` and
+    `eye_color`, and cleanly blank the interior baked eyes/brows/nose/mouth so `puppet2d_core.ts` can
+    render live code-driven Canvas2D expressions (all 9 expressions + auto-blink + lip-sync + eye flames!).
+    Preserves hat, hair, ears, and crisp outer jawline ink outline 100% untouched.
+    """
+    h, w = head_rgba.shape[:2]
+    fg = (head_rgba[:, :, 3] > 127).astype(np.uint8)
+    ys, xs = np.where(fg > 0)
+    if len(xs) < 64:
+        return head_rgba, {}
+
+    hx0, hx1 = int(xs.min()), int(xs.max()) + 1
+    hy0, hy1 = int(ys.min()), int(ys.max()) + 1
+    hw = max(1, hx1 - hx0)
+    hh = max(1, hy1 - hy0)
+    cx = int(head_pivot_px[0])
+    neck_y = int(head_pivot_px[1])
+
+    # 1. Sample flat skin color from central cheek/chin zone (excluding black ink & pure white sclera)
+    sy0 = max(hy0, hy0 + int(hh * 0.45))
+    sy1 = min(neck_y - 2, hy0 + int(hh * 0.88))
+    sx0 = max(hx0, cx - int(hw * 0.28))
+    sx1 = min(hx1, cx + int(hw * 0.28))
+    patch_fg = fg[sy0:sy1, sx0:sx1] > 0
+    patch_rgb = head_rgba[sy0:sy1, sx0:sx1, :3][patch_fg]
+    if len(patch_rgb) < 40:
+        return head_rgba, {}
+
+    luma = 0.299 * patch_rgb[:, 0] + 0.587 * patch_rgb[:, 1] + 0.114 * patch_rgb[:, 2]
+    skin_cands = patch_rgb[(luma > 85) & (luma < 244)]
+    if len(skin_cands) < 25:
+        skin_cands = patch_rgb
+
+    # Find dominant flat color bin via quantized 16-step RGB histogram
+    q = (skin_cands // 16).astype(np.int32)
+    keys = q[:, 0] * 256 + q[:, 1] * 16 + q[:, 2]
+    uniq, counts = np.unique(keys, return_counts=True)
+    best_key = int(uniq[int(np.argmax(counts))])
+    skin_rgb = np.median(skin_cands[keys == best_key], axis=0).astype(np.uint8)
+
+    # 2. Extract connected face skin region above the chin/neck border
+    rgb_f = head_rgba[:, :, :3].astype(np.float32)
+    dist = np.linalg.norm(rgb_f - skin_rgb.astype(np.float32)[None, None, :], axis=2)
+    skin_mask = ((fg > 0) & (dist <= 34.0)).astype(np.uint8)
+    # Keep neck below chin separated so face box tracks the face plate cleanly
+    skin_mask[max(0, neck_y - 4) :, :] = 0
+
+    n_sc, sc_lbls, sc_stats, sc_cent = cv2.connectedComponentsWithStats(skin_mask, connectivity=8)
+    if n_sc <= 1:
+        return head_rgba, {}
+
+    # Pick the largest skin component whose centroid is near head center cx
+    best_lbl = 1
+    best_score = -1.0
+    for lbl in range(1, n_sc):
+        area = float(sc_stats[lbl, cv2.CC_STAT_AREA])
+        dist_cx = abs(float(sc_cent[lbl][0]) - cx)
+        score = area / (1.0 + (dist_cx / max(1.0, hw * 0.25)) ** 2)
+        if score > best_score:
+            best_score = score
+            best_lbl = lbl
+    face_skin = (sc_lbls == best_lbl).astype(np.uint8) * 255
+
+    # 3. Fill interior holes (eyes, pupils, eyebrows, nose, mouth) without touching outer jaw/hat/hair ink!
+    #    Pad by 2px so border flood-fill cleanly finds the exterior around face_skin.
+    pad = np.zeros((h + 2, w + 2), dtype=np.uint8)
+    pad[1 : h + 1, 1 : w + 1] = face_skin
+    flood = pad.copy()
+    cv2.floodFill(flood, np.zeros((h + 4, w + 4), dtype=np.uint8), (0, 0), 128)
+    face_filled = np.where(flood[1 : h + 1, 1 : w + 1] == 128, 0, 255).astype(np.uint8)
+    holes = cv2.bitwise_and(face_filled, cv2.bitwise_not(face_skin))
+
+    # Also catch any thin eyebrow/eye ink sitting right under bangs inside the inner 74% face span
+    fys, fxs = np.where(face_filled > 0)
+    if len(fxs) < 64:
+        return head_rgba, {}
+    fx0, fx1 = int(fxs.min()), int(fxs.max()) + 1
+    fy0, fy1 = int(fys.min()), int(fys.max()) + 1
+    fw = max(1, fx1 - fx0)
+    fh = max(1, fy1 - fy0)
+
+    # Auto-sample iris/eye color from saturated pixels inside the upper 65% of the interior eye holes
+    eye_hex = "#2d86d6"
+    hole_upper = holes.copy()
+    hole_upper[fy0 + int(fh * 0.65) :, :] = 0
+    eye_pts = head_rgba[:, :, :3][hole_upper > 0]
+    if len(eye_pts) >= 12:
+        hsv = cv2.cvtColor(eye_pts.reshape(-1, 1, 3), cv2.COLOR_RGB2HSV).reshape(-1, 3)
+        sat_pts = eye_pts[(hsv[:, 1] > 55) & (hsv[:, 2] > 55) & (hsv[:, 2] < 245)]
+        if len(sat_pts) >= 8:
+            eye_rgb = np.median(sat_pts, axis=0).astype(np.uint8)
+            eye_hex = _rgb_to_hex(eye_rgb)
+
+    # Dilate holes by 1px (strictly clamped inside eroded face_filled so jaw outline is NEVER touched!)
+    k3 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    safe_inner = cv2.erode(face_filled, k3, iterations=1)
+    blank_mask = cv2.bitwise_and(cv2.dilate(holes, k3, iterations=1), safe_inner)
+
+    # Also catch temple-touching eyebrows in the upper 38% of the face: any dark/brow pixel strictly
+    # bracketed by skin_mask BOTH above (forehead below hat/bangs) and below (above eyes) inside the cheek inset!
+    head_luma = (
+        0.299 * head_rgba[:, :, 0].astype(np.float32)
+        + 0.587 * head_rgba[:, :, 1].astype(np.float32)
+        + 0.114 * head_rgba[:, :, 2].astype(np.float32)
+    )
+    brow_y1 = min(fy1, fy0 + int(fh * 0.40))
+    brow_x0 = fx0 + max(5, int(fw * 0.05))
+    brow_x1 = fx1 - max(5, int(fw * 0.05))
+    brow_mask = np.zeros((h, w), dtype=np.uint8)
+    for rx in range(brow_x0, max(brow_x0, brow_x1)):
+        col_skin = np.where(skin_mask[fy0:brow_y1, rx] > 0)[0]
+        if len(col_skin) < 4:
+            continue
+        top_s = fy0 + int(col_skin.min())
+        bot_s = fy0 + int(col_skin.max())
+        if bot_s - top_s < 6:
+            continue
+        # Any dark ink/brow stroke strictly between top_s and bot_s in this column is an eyebrow!
+        span_dark = (skin_mask[top_s:bot_s, rx] == 0) & (head_luma[top_s:bot_s, rx] < 155)
+        brow_mask[top_s:bot_s, rx] = np.where(span_dark, 255, 0).astype(np.uint8)
+    if int(brow_mask.sum()) > 0:
+        brow_mask = cv2.dilate(brow_mask, k3, iterations=1)
+        # Keep cheek outer ink border untouched (inset cleanly from left/right cheek silhouette)
+        brow_mask[:, :brow_x0] = 0
+        brow_mask[:, brow_x1:] = 0
+        blank_mask = cv2.bitwise_or(blank_mask, brow_mask)
+
+    blanked_head = head_rgba.copy()
+    blanked_head[blank_mask > 0, 0] = skin_rgb[0]
+    blanked_head[blank_mask > 0, 1] = skin_rgb[1]
+    blanked_head[blank_mask > 0, 2] = skin_rgb[2]
+
+    face_meta = {
+        "face_x": round(((fx0 + fx1) * 0.5) / w, 4),
+        "face_y": round(((fy0 + fy1) * 0.5) / h, 4),
+        "face_w": round(fw / w, 4),
+        "face_h": round(fh / h, 4),
+        "skin_color": _rgb_to_hex(skin_rgb),
+        "eye_color": eye_hex,
+        "ink_color": "#111018",
+        "code_face": True,
+        "blanked_px": int((blank_mask > 0).sum()),
+    }
+    return blanked_head, face_meta
+
+
 def _trace_rgba_to_svg_inner(part_rgba: np.ndarray, filter_speckle: int = 8, color_precision: int = 6) -> str:
     """Trace an RGBA layer into crisp multi-color SVG `<path>` elements (vtracer primary, cv2 contour fallback)."""
     h, w = part_rgba.shape[:2]
@@ -445,14 +600,28 @@ def _write_debug_sheet(
     canvas: np.ndarray,
     parts: dict[str, np.ndarray],
     pivots: dict[str, tuple[float, float]],
+    face_meta: dict[str, Any] | None = None,
 ) -> None:
-    """Save a visual segmentation & pivot verification strip (base + colored part masks + joint dots)."""
+    """Save a visual segmentation & pivot verification strip (base/blanked head + colored part masks + joint dots)."""
     h, w = canvas.shape[:2]
     vis = np.full((h, w * 2, 3), 245, dtype=np.uint8)
-    # Left panel: base normalized character + pivot markers
-    alpha = (canvas[:, :, 3:4].astype(np.float32) / 255.0)
-    left = (canvas[:, :, :3].astype(np.float32) * alpha + 245.0 * (1.0 - alpha)).astype(np.uint8)
+    # Left panel: composed character using blanked head when code-face is active + pivot markers
+    comp = canvas.copy()
+    if face_meta and face_meta.get("code_face") and "head" in parts:
+        hm = parts["head"][:, :, 3] > 127
+        comp[hm, :3] = parts["head"][hm, :3]
+    alpha = (comp[:, :, 3:4].astype(np.float32) / 255.0)
+    left = (comp[:, :, :3].astype(np.float32) * alpha + 245.0 * (1.0 - alpha)).astype(np.uint8)
     vis[:, :w] = left
+
+    # Draw green code-face calibration box if detected
+    if face_meta and face_meta.get("code_face"):
+        fx0 = int(round((face_meta["face_x"] - face_meta["face_w"] * 0.5) * w))
+        fy0 = int(round((face_meta["face_y"] - face_meta["face_h"] * 0.5) * h))
+        fx1 = int(round((face_meta["face_x"] + face_meta["face_w"] * 0.5) * w))
+        fy1 = int(round((face_meta["face_y"] + face_meta["face_h"] * 0.5) * h))
+        cv2.rectangle(vis, (fx0, fy0), (fx1, fy1), (35, 200, 90), 2)
+        cv2.putText(vis, "CODE_FACE", (fx0, max(16, fy0 - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (20, 150, 60), 1, cv2.LINE_AA)
 
     # Right panel: color-coded segmented parts
     palette = {
@@ -487,6 +656,7 @@ def forge_puppet_svg(
     out_svg: Path,
     *,
     expr_images: dict[str, Path] | None = None,
+    code_face: bool | None = None,
     bg_thresh: int = 24,
     filter_speckle: int = 8,
     color_precision: int = 6,
@@ -496,6 +666,15 @@ def forge_puppet_svg(
     canvas, bbox = _normalize_to_canvas(base_rgba, CANVAS_W, CANVAS_H)
     parts, pivots = _segment_body_parts(canvas, bbox)
     head_mask = (parts["head"][:, :, 3] > 127).astype(np.uint8) * 255
+
+    # Default to code-driven procedural face when no external expression images are provided!
+    use_code_face = (not expr_images) if code_face is None else bool(code_face)
+    face_meta: dict[str, Any] = {}
+    if use_code_face:
+        head_px = (int(round(pivots["head"][0] * CANVAS_W)), int(round(pivots["head"][1] * CANVAS_H)))
+        blanked_head, face_meta = _detect_and_blank_face(parts["head"], head_px)
+        if face_meta.get("code_face"):
+            parts["head"] = blanked_head
 
     # Extract optional expression head layers aligned cleanly to the exact same normalized bbox!
     expr_parts: dict[str, np.ndarray] = {}
@@ -516,7 +695,7 @@ def forge_puppet_svg(
             expr_parts[f"face_{expr_name}"] = e_head
 
     if debug_png is not None:
-        _write_debug_sheet(debug_png, canvas, parts, pivots)
+        _write_debug_sheet(debug_png, canvas, parts, pivots, face_meta=face_meta)
 
     svg_groups: list[str] = []
     emitted_layers: list[str] = []
@@ -530,6 +709,17 @@ def forge_puppet_svg(
         elif layer_id == "arm_L":
             hx, hy = pivots["hand_L"]
             extra = f' data-hand-x="{hx:.4f}" data-hand-y="{hy:.4f}"'
+        elif layer_id == "head" and face_meta.get("code_face"):
+            extra = (
+                f' data-code-face="1"'
+                f' data-face-x="{face_meta["face_x"]:.4f}"'
+                f' data-face-y="{face_meta["face_y"]:.4f}"'
+                f' data-face-w="{face_meta["face_w"]:.4f}"'
+                f' data-face-h="{face_meta["face_h"]:.4f}"'
+                f' data-skin-color="{face_meta["skin_color"]}"'
+                f' data-eye-color="{face_meta["eye_color"]}"'
+                f' data-ink-color="{face_meta["ink_color"]}"'
+            )
         svg_groups.append(
             f'  <g id="{layer_id}" data-pivot-x="{px:.4f}" data-pivot-y="{py:.4f}"{extra}>\n{inner}\n  </g>'
         )
@@ -560,6 +750,7 @@ def forge_puppet_svg(
         "viewBox": [0, 0, CANVAS_W, CANVAS_H],
         "layers": emitted_layers,
         "pivots": {k: [round(v[0], 4), round(v[1], 4)] for k, v in pivots.items()},
+        "face_meta": face_meta,
         "svg_bytes": out_svg.stat().st_size,
         "debug_png": str(debug_png) if debug_png else None,
     }
@@ -574,6 +765,7 @@ def main() -> None:
     p.add_argument("--expr-smirk", default="", help="Optional aligned smirk expression PNG/JPG")
     p.add_argument("--expr-wince", default="", help="Optional aligned wince/pain expression PNG/JPG")
     p.add_argument("--expr-shout", default="", help="Optional aligned shout expression PNG/JPG")
+    p.add_argument("--keep-baked-face", action="store_true", help="Keep static drawn eyes/mouth on head instead of auto-blanking for live code-driven Canvas2D expressions")
     p.add_argument("--bg-thresh", type=int, default=24, help="Border flood-fill background tolerance (default 24)")
     p.add_argument("--filter-speckle", type=int, default=8, help="vtracer speckle filter size (default 8)")
     p.add_argument("--color-precision", type=int, default=6, help="vtracer color precision bits (default 6)")
@@ -597,6 +789,7 @@ def main() -> None:
         Path(args.input).resolve(),
         Path(args.out_svg).resolve(),
         expr_images=expr_map,
+        code_face=False if args.keep_baked_face else (True if not expr_map else False),
         bg_thresh=args.bg_thresh,
         filter_speckle=args.filter_speckle,
         color_precision=args.color_precision,

@@ -6,26 +6,24 @@ Voidmetric uses **2.5D Layered SVG Puppets inside Painted 3D Worlds + 3D Signatu
 
 ## Part 1 — Creating Layered Character SVGs (`forge-puppet-svg` OR Google Flow `Nano Banana 3`)
 
-### Option A — Automated AI Image → Layered SVG Puppet (`whatif_cli.py forge-puppet-svg`) *(Recommended Fast Path)*
+### Option A — Single-Image AI Puppet + 100% Code-Driven Live Facial Expressions (`whatif_cli.py forge-puppet-svg`) *(Recommended Default)*
 
-When generating a new episode character (e.g., Johnny Joestar, Asta, Gojo, Sukuna) directly from an AI image generator:
+When creating a new episode character (e.g., Johnny Joestar, Asta, Gojo, Sukuna) — **generate ONLY ONE base image** (no extra expression images needed!):
 
 1. **Generate Base A-Pose Character Image (Mahoraga 700K Stickman-Cartoon Anime Style):**
    - **Style Recipe:** Bold thick uniform black ink outlines (`#111018`), flat cel colors with zero soft gradients, oversized expressive geometric anime head (V-chin jawline + iconic hair/hat/eyewear), rounded-rectangle torso outfit, thin tube arms angled slightly outward in a clean **A-pose** (`~25°–35°` away from body with visible white armpit gap!) with rounded shoulder caps & simple cartoon ball hands, skinny straight stick legs with a clear gap between knees/boots, facing straight forward on a **pure solid `#FFFFFF` white background** with zero floor shadow or props.
-2. **Generate Pixel-Aligned Expression Edits (Same Framing & Body):**
-   - Edit ONLY the face/head of the base image (keeping body, silhouette, and framing 100% identical!) for key narrative beats: e.g., `shock` (giant wide eyes + open O-mouth), `intense` (awakened glowing power eyes / Dark Determination flames + gritted teeth), `smirk`, `shout`, `wince`.
-3. **Run `whatif_cli.py forge-puppet-svg`:**
+2. **Run `whatif_cli.py forge-puppet-svg` (auto-blanks baked face for live code-driven expressions by default!):**
    ```bash
    python scripts/whatif_cli.py forge-puppet-svg \
      --input projects/<slug>/ref_pack/cast/<char_id>/base.png \
-     --expr-shock projects/<slug>/ref_pack/cast/<char_id>/shock.png \
-     --expr-intense projects/<slug>/ref_pack/cast/<char_id>/intense.png \
      --out-svg workspace-remotion/public/assets/characters/<char_id>/guest_master.svg \
      --debug-png projects/<slug>/ref_pack/cast/<char_id>/puppet_debug.png \
      --output projects/<slug>/ref_pack/cast/<char_id>/puppet_forge_report.json
    ```
-   - Automatically keys out exterior background (preserving interior whites), detects exact anatomical neck/shoulder/armpit/crotch/hand pivots (supporting both oversized stickman-cartoon heads and standard anime proportions!), slices `leg_R`, `leg_L`, `torso`, `arm_R`, `arm_L`, `head`, and `face_<expr>` (`data-full-head="1"`), adds rounded shoulder overlap caps so rotating arms never crack open, traces every layer to multi-color vector paths via `vtracer`, and embeds `data-pivot-x`, `data-pivot-y`, `data-hand-x`, `data-hand-y` consumed directly by `loadLayeredSVGPuppet()`!
-   - **Mandatory Visual Check:** Inspect `--debug-png` before rendering to confirm clean neck, shoulder, hip, and hand pivot markers!
+   - Automatically keys out exterior background (preserving interior whites), detects exact anatomical neck/shoulder/armpit/crotch/hand pivots (supporting both oversized stickman-cartoon heads and standard anime proportions!), slices `leg_R`, `leg_L`, `torso`, `arm_R`, `arm_L`, `head`, adds rounded shoulder overlap caps so rotating arms never crack open, **automatically samples `skin_color` + `eye_color` and blanks the baked static eyes/brows/nose/mouth into a spotless faceplate** while keeping the hat/hair/V-chin outline untouched, traces every layer to multi-color vector paths via `vtracer`, and embeds `data-pivot-x/y`, `data-hand-x/y`, `data-code-face="1"`, and `data-face-x/y/w/h`!
+   - **`puppet2d_core.ts` Code-Driven Live Face Engine (`drawProceduralFaceCanvas`):** Automatically renders all **9 expressions** (`neutral`, `smirk`, `grin`, `serious`, `intense`, `shout`, `shock`, `wince`, `smug_closed`), natural `autoBlink`, live `talk` lip-sync, comic sweat drops on `shock`, and live animated power-eye effects (`codeFace: { powerEffect: "dark_determination" | "glow" }`) purely in Canvas2D code at 30 fps — zero extra AI image calls!
+   - *(Pass `--keep-baked-face` or `--expr-*` only if you explicitly want static baked/image-swapped expressions instead.)*
+   - **Mandatory Visual Check:** Inspect `--debug-png` before rendering to confirm clean neck/shoulder/hip/hand pivots AND the spotless green `CODE_FACE` faceplate box!
 
 ### Option B — Google Flow (`Nano Banana 3 SVG Editor`)
 

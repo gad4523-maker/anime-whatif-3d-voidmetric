@@ -86,6 +86,34 @@ export type AnimePuppet2D = {
   dispose: () => void;
 };
 
+export type SVGCodeFaceMeta = {
+  /** Normalized face center & size inside SVG viewBox (`0..1`, `y=0` top -> `y=1` bottom) */
+  faceX: number;
+  faceY: number;
+  faceW: number;
+  faceH: number;
+  skinColor: string;
+  eyeColor: string;
+  inkColor: string;
+};
+
+export type CodeFacePowerEffect = "none" | "glow" | "dark_determination";
+
+export type CodeFaceOptions = {
+  /** Force enable/disable code-driven Canvas2D facial overlay (default: auto when SVG has `data-code-face="1"`). */
+  enabled?: boolean;
+  /** Override iris color (defaults to auto-sampled `data-eye-color` from the SVG). */
+  eyeColor?: string;
+  /** Power/awakened eye color for `intense` / `shout` (default `"#38f2ff"`). */
+  powerEyeColor?: string;
+  /** Bold ink stroke color (defaults to `data-ink-color` / `"#111018"`). */
+  inkColor?: string;
+  /** Animated power-eye effect during `intense`: `"dark_determination"` (flickering cyan flames!) | `"glow"` | `"none"`. */
+  powerEffect?: CodeFacePowerEffect;
+  /** Optional custom per-frame face overlay callback (scars, curse marks, blush, glasses, custom flames). */
+  drawExtra?: (ctx: CanvasRenderingContext2D, w: number, h: number, expr: PuppetExpr, t: number) => void;
+};
+
 export type ParsedSVGLayers = {
   viewBox: { x: number; y: number; width: number; height: number };
   layers: Record<string, string>;
@@ -96,6 +124,8 @@ export type ParsedSVGLayers = {
   hands: Record<string, [number, number]>;
   /** Layer IDs tagged `data-full-head="1"` that replace the base `head` layer completely when active */
   fullHeadLayers: string[];
+  /** Optional blanked faceplate geometry & sampled colors parsed from `<g id="head" data-code-face="1" ...>` */
+  faceMeta?: SVGCodeFaceMeta;
 };
 
 const PUPPET_CARD_VERT = /* glsl */ `
@@ -226,12 +256,17 @@ export function parseLayeredSVG(svgText: string, filterIds?: string[]): ParsedSV
   const pivots: Record<string, [number, number]> = {};
   const hands: Record<string, [number, number]> = {};
   const fullHeadLayers: string[] = [];
+  let faceMeta: SVGCodeFaceMeta | undefined;
 
   const readAttrNum = (openTag: string, name: string): number | null => {
     const m = openTag.match(new RegExp(`\\b${name}\\s*=\\s*["']([\\d.-]+)["']`, "i"));
     if (!m) return null;
     const v = Number(m[1]);
     return Number.isFinite(v) ? v : null;
+  };
+  const readAttrStr = (openTag: string, name: string): string | null => {
+    const m = openTag.match(new RegExp(`\\b${name}\\s*=\\s*["']([^"']+)["']`, "i"));
+    return m ? m[1].trim() : null;
   };
   const recordMeta = (id: string, openTag: string) => {
     const px = readAttrNum(openTag, "data-pivot-x");
@@ -242,6 +277,23 @@ export function parseLayeredSVG(svgText: string, filterIds?: string[]): ParsedSV
     if (hx !== null && hy !== null) hands[id] = [hx, hy];
     if (/\bdata-full-head\s*=\s*["'](?:1|true)["']/i.test(openTag)) {
       fullHeadLayers.push(id);
+    }
+    if (/\bdata-code-face\s*=\s*["'](?:1|true)["']/i.test(openTag)) {
+      const fx = readAttrNum(openTag, "data-face-x");
+      const fy = readAttrNum(openTag, "data-face-y");
+      const fw = readAttrNum(openTag, "data-face-w");
+      const fh = readAttrNum(openTag, "data-face-h");
+      if (fx !== null && fy !== null && fw !== null && fh !== null) {
+        faceMeta = {
+          faceX: fx,
+          faceY: fy,
+          faceW: fw,
+          faceH: fh,
+          skinColor: readAttrStr(openTag, "data-skin-color") ?? "#f8cca4",
+          eyeColor: readAttrStr(openTag, "data-eye-color") ?? "#2e88d6",
+          inkColor: readAttrStr(openTag, "data-ink-color") ?? "#111018",
+        };
+      }
     }
   };
 
@@ -273,11 +325,28 @@ export function parseLayeredSVG(svgText: string, filterIds?: string[]): ParsedSV
       if (g.getAttribute("data-full-head") === "1" || g.getAttribute("data-full-head") === "true") {
         fullHeadLayers.push(id);
       }
+      if (g.getAttribute("data-code-face") === "1" || g.getAttribute("data-code-face") === "true") {
+        const fx = Number(g.getAttribute("data-face-x"));
+        const fy = Number(g.getAttribute("data-face-y"));
+        const fw = Number(g.getAttribute("data-face-w"));
+        const fh = Number(g.getAttribute("data-face-h"));
+        if ([fx, fy, fw, fh].every(Number.isFinite) && fw > 0 && fh > 0) {
+          faceMeta = {
+            faceX: fx,
+            faceY: fy,
+            faceW: fw,
+            faceH: fh,
+            skinColor: g.getAttribute("data-skin-color") ?? "#f8cca4",
+            eyeColor: g.getAttribute("data-eye-color") ?? "#2e88d6",
+            inkColor: g.getAttribute("data-ink-color") ?? "#111018",
+          };
+        }
+      }
       const gMarkup = serializer.serializeToString(g);
       layers[id] = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vbAttr}" width="${viewBox.width}" height="${viewBox.height}">${sharedHeader}${gMarkup}</svg>`;
       layerIds.push(id);
     }
-    if (layerIds.length > 0) return { viewBox, layers, layerIds, pivots, hands, fullHeadLayers };
+    if (layerIds.length > 0) return { viewBox, layers, layerIds, pivots, hands, fullHeadLayers, faceMeta };
   }
 
   // Headless Node fallback: balanced `<g ... id="...">...</g>` extraction + shared `<defs>`/`<style>`
@@ -320,7 +389,7 @@ export function parseLayeredSVG(svgText: string, filterIds?: string[]): ParsedSV
     layerIds.push(id);
   }
 
-  return { viewBox, layers, layerIds, pivots, hands, fullHeadLayers };
+  return { viewBox, layers, layerIds, pivots, hands, fullHeadLayers, faceMeta };
 }
 
 /** Rasterize any standalone SVG markup string into a crisp high-DPI `THREE.CanvasTexture`. */
@@ -539,10 +608,389 @@ export type LoadSVGPuppetOpts = {
   pxHeight?: number;
   defaultExpr?: PuppetExpr;
   defaultForm?: string;
+  /** Live code-driven Canvas2D facial expression engine (auto-enabled when SVG has `data-code-face="1"`). */
+  codeFace?: CodeFaceOptions;
 };
 
 /**
- * Load a **Google Flow — Nano Banana 3 SVG Editor** layered `.svg` file into an articulated 2.5D Three.js puppet.
+ * Draw crisp Mahoraga stickman-cartoon bold-ink facial features & live animated expressions purely in Canvas2D code!
+ * Zero extra AI image generations required: supports all 9 expressions, natural auto-blink, live lip-sync (`talk`),
+ * comic sweat drops, and animated power-eye effects (`"dark_determination"` cyan eye flames or `"glow"`).
+ */
+export function drawProceduralFaceCanvas(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  expr: PuppetExpr,
+  opts: {
+    eyeColor: string;
+    powerEyeColor: string;
+    inkColor: string;
+    powerEffect: CodeFacePowerEffect;
+    t: number;
+    blink: boolean;
+    talkOpen: number; // 0 = closed, 0.5 = mid, 1.0 = wide open
+    padScale: number;
+    drawExtra?: CodeFaceOptions["drawExtra"];
+  }
+): void {
+  ctx.clearRect(0, 0, w, h);
+  const { eyeColor, powerEyeColor, inkColor: ink, powerEffect, t, blink, talkOpen, padScale } = opts;
+
+  // Inner calibrated face box centered inside padded canvas (padding gives room for tall eye flames & sweat drops!)
+  const fw = w / padScale;
+  const fh = h / padScale;
+  const fx0 = (w - fw) * 0.5;
+  const fy0 = (h - fh) * 0.5;
+  const cx = w * 0.5;
+
+  const eyeY = fy0 + fh * 0.35;
+  const eyeOff = fw * 0.235;
+  const noseY = fy0 + fh * 0.50;
+  const mouthY = fy0 + fh * 0.695;
+  const inkW = Math.max(4.5, fw * 0.036);
+
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  const isShock = expr === "shock";
+  const isIntense = expr === "intense";
+  const isShout = expr === "shout";
+  const isSerious = expr === "serious";
+  const isWince = expr === "wince";
+  const isSmug = expr === "smug_closed";
+  const isSmirk = expr === "smirk";
+  const isGrin = expr === "grin";
+  const isPower = isIntense || isShout;
+
+  // 1. EYES (thick uniform black ink matching Mahoraga stickman style!)
+  for (const side of [-1, 1] as const) {
+    const ex = cx + side * eyeOff;
+    ctx.save();
+    ctx.translate(ex, eyeY);
+
+    if (isWince) {
+      // Squeezed > < anime wince eyes
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = inkW * 1.15;
+      ctx.beginPath();
+      ctx.moveTo(-side * fw * 0.13, -fh * 0.08);
+      ctx.lineTo(side * fw * 0.06, 0);
+      ctx.lineTo(-side * fw * 0.13, fh * 0.08);
+      ctx.stroke();
+    } else if (isSmug) {
+      // Curved smug / happy closed arc eyes
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = inkW * 1.15;
+      ctx.beginPath();
+      ctx.arc(0, fh * 0.03, fw * 0.11, Math.PI * 1.12, Math.PI * 1.88);
+      ctx.stroke();
+    } else if (blink && !isShock) {
+      // Natural crisp anime blink line
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = inkW * 1.15;
+      ctx.beginPath();
+      ctx.moveTo(-fw * 0.125, fh * 0.01);
+      ctx.quadraticCurveTo(0, fh * 0.05, fw * 0.125, fh * 0.01);
+      ctx.stroke();
+    } else if (isShock) {
+      // Huge wide cartoon circular shock eyes with tiny pinned pupils!
+      const r = fw * 0.138;
+      ctx.fillStyle = "#ffffff";
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = inkW;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Tiny terrified pinned iris + black dot pupil
+      const jitterX = Math.sin(t * 28 + side) * fw * 0.008;
+      const jitterY = Math.cos(t * 24 - side) * fh * 0.008;
+      ctx.fillStyle = eyeColor;
+      ctx.beginPath();
+      ctx.arc(jitterX, jitterY, r * 0.34, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = ink;
+      ctx.beginPath();
+      ctx.arc(jitterX, jitterY, r * 0.18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(jitterX - r * 0.11, jitterY - r * 0.11, r * 0.09, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Classic Mahoraga bold-ink almond anime eyes!
+      const rx = fw * 0.125;
+      const ry = isSerious || isIntense ? fh * 0.088 : fh * 0.102;
+      const flatTop = isSerious || isIntense || isSmirk ? -ry * 0.72 : -ry;
+
+      // Sclera fill
+      ctx.fillStyle = isIntense && powerEffect === "dark_determination" ? "#eaffff" : "#ffffff";
+      ctx.beginPath();
+      ctx.moveTo(-rx, -ry * 0.15);
+      ctx.quadraticCurveTo(0, flatTop - ry * 0.35, rx, -ry * 0.15);
+      ctx.quadraticCurveTo(rx * 0.92, ry * 0.95, 0, ry * 0.92);
+      ctx.quadraticCurveTo(-rx * 0.92, ry * 0.95, -rx, -ry * 0.15);
+      ctx.closePath();
+      ctx.fill();
+
+      // Clip iris inside eye shape
+      ctx.save();
+      ctx.clip();
+      const gazeX = Math.sin(t * 1.1) * fw * 0.015;
+      const activeIris = isPower && powerEffect !== "none" ? powerEyeColor : eyeColor;
+      const irisR = Math.min(rx, ry) * (isPower ? 0.76 : 0.74);
+
+      if (isPower && powerEffect !== "none") {
+        const g = ctx.createRadialGradient(gazeX, 0, irisR * 0.15, gazeX, 0, irisR * 1.45);
+        g.addColorStop(0, "#ffffff");
+        g.addColorStop(0.42, activeIris);
+        g.addColorStop(1, "rgba(0, 210, 255, 0.15)");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(gazeX, 0, irisR * 1.4, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = activeIris;
+        ctx.beginPath();
+        ctx.arc(gazeX, ry * 0.05, irisR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Crisp black pupil + bright anime catchlight
+      ctx.fillStyle = isIntense && powerEffect === "dark_determination" ? "#0b4f6c" : ink;
+      ctx.beginPath();
+      ctx.arc(gazeX, ry * 0.05, irisR * (isPower ? 0.34 : 0.45), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(gazeX - irisR * 0.38, -irisR * 0.32, irisR * 0.28, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Bold black upper & lower eyelid ink outline
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = inkW * 0.95;
+      ctx.beginPath();
+      ctx.moveTo(-rx, -ry * 0.15);
+      ctx.quadraticCurveTo(0, flatTop - ry * 0.35, rx, -ry * 0.15);
+      ctx.quadraticCurveTo(rx * 0.92, ry * 0.95, 0, ry * 0.92);
+      ctx.quadraticCurveTo(-rx * 0.92, ry * 0.95, -rx, -ry * 0.15);
+      ctx.closePath();
+      ctx.stroke();
+
+      // Extra-bold Mahoraga top lash bar
+      ctx.lineWidth = inkW * 1.35;
+      ctx.beginPath();
+      ctx.moveTo(-rx * 1.04, -ry * 0.18);
+      ctx.quadraticCurveTo(0, flatTop - ry * 0.42, rx * 1.04, -ry * 0.18);
+      ctx.stroke();
+    }
+
+    // 2. LIVE ANIMATED DARK DETERMINATION CYAN EYE FLAMES (pure Canvas2D — zero generated art!)
+    if (isIntense && powerEffect === "dark_determination") {
+      const f1 = Math.sin(t * 16.0 + side * 1.7);
+      const f2 = Math.cos(t * 21.0 - side * 2.1);
+      const flameH = fh * (0.48 + 0.07 * f1);
+      const flameW = fw * 0.145;
+      const lean = side * fw * (0.07 + 0.025 * f2);
+
+      ctx.save();
+      // Outer cyan aura glow
+      ctx.shadowColor = powerEyeColor;
+      ctx.shadowBlur = fw * 0.09;
+      ctx.fillStyle = powerEyeColor;
+      ctx.beginPath();
+      ctx.moveTo(-flameW * 0.95, fh * 0.03);
+      ctx.quadraticCurveTo(-flameW * 1.05 + lean * 0.3, -flameH * 0.42, lean * 0.45 - side * flameW * 0.12, -flameH);
+      ctx.quadraticCurveTo(flameW * 0.55 + lean * 0.75, -flameH * 0.62, flameW * 0.98 + lean * 0.35, -flameH * 0.25);
+      ctx.quadraticCurveTo(flameW * 0.85, fh * 0.08, 0, fh * 0.08);
+      ctx.closePath();
+      ctx.fill();
+
+      // Secondary flickering side flame wisp
+      ctx.beginPath();
+      ctx.moveTo(side * flameW * 0.35, -fh * 0.02);
+      ctx.quadraticCurveTo(side * flameW * 1.15, -flameH * 0.38, side * flameW * (1.28 + 0.18 * f2), -flameH * 0.72);
+      ctx.quadraticCurveTo(side * flameW * 0.55, -flameH * 0.48, side * flameW * 0.15, -fh * 0.05);
+      ctx.closePath();
+      ctx.fill();
+
+      // Crisp bright white-cyan inner flame core
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = "#e6ffff";
+      ctx.beginPath();
+      ctx.moveTo(-flameW * 0.46, fh * 0.02);
+      ctx.quadraticCurveTo(-flameW * 0.35 + lean * 0.25, -flameH * 0.32, lean * 0.38, -flameH * 0.68);
+      ctx.quadraticCurveTo(flameW * 0.48 + lean * 0.35, -flameH * 0.28, flameW * 0.46, fh * 0.02);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 3. EYEBROWS (crisp thick bold-ink geometry!)
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = inkW * 1.25;
+    const browBaseY = isShock ? -fh * 0.215 : -fh * 0.145;
+    const bx = fw * 0.145;
+    let innerDY = 0;
+    let outerDY = 0;
+    if (isIntense || isShout) {
+      innerDY = fh * 0.058;
+      outerDY = -fh * 0.042;
+    } else if (isSerious) {
+      innerDY = fh * 0.036;
+      outerDY = -fh * 0.022;
+    } else if (isShock) {
+      innerDY = -fh * 0.030;
+      outerDY = fh * 0.022;
+    } else if (isSmirk) {
+      innerDY = side < 0 ? fh * 0.015 : -fh * 0.028;
+      outerDY = side < 0 ? -fh * 0.018 : fh * 0.015;
+    } else {
+      innerDY = fh * 0.014;
+      outerDY = -fh * 0.010;
+    }
+    ctx.beginPath();
+    ctx.moveTo(-side * bx, browBaseY + innerDY);
+    ctx.quadraticCurveTo(0, browBaseY + (innerDY + outerDY) * 0.35 - (isShock ? fh * 0.025 : 0), side * bx, browBaseY + outerDY);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  // 4. ANIME COMIC SWEAT DROP ON SHOCK
+  if (isShock) {
+    const dropX = cx + fw * 0.36;
+    const dropY = fy0 + fh * 0.22 + ((t * 18) % 6);
+    const dr = fw * 0.048;
+    ctx.fillStyle = "#8ce4ff";
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = inkW * 0.72;
+    ctx.beginPath();
+    ctx.moveTo(dropX, dropY - dr * 1.7);
+    ctx.quadraticCurveTo(dropX + dr * 1.1, dropY, dropX, dropY + dr);
+    ctx.quadraticCurveTo(dropX - dr * 1.1, dropY, dropX, dropY - dr * 1.7);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // 5. NOSE (clean crisp Mahoraga L-tick!)
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = inkW * 0.85;
+  ctx.beginPath();
+  ctx.moveTo(cx + fw * 0.008, noseY - fh * 0.055);
+  ctx.lineTo(cx - fw * 0.028, noseY + fh * 0.038);
+  ctx.lineTo(cx + fw * 0.024, noseY + fh * 0.052);
+  ctx.stroke();
+
+  // 6. MOUTH (all 9 expressions + live talking lip-sync!)
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = inkW * 1.05;
+  if (isShock) {
+    // Wide shocked cartoon O-mouth with dark interior & pink tongue
+    const mrX = fw * 0.115;
+    const mrY = fh * 0.115;
+    ctx.fillStyle = "#5c1422";
+    ctx.beginPath();
+    ctx.ellipse(cx, mouthY + fh * 0.02, mrX, mrY, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.save();
+    ctx.clip();
+    // Upper white teeth bar
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(cx - mrX, mouthY - mrY + fh * 0.01, mrX * 2, mrY * 0.42);
+    // Pink tongue
+    ctx.fillStyle = "#d95b6e";
+    ctx.beginPath();
+    ctx.ellipse(cx, mouthY + mrY * 0.82, mrX * 0.78, mrY * 0.48, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = inkW;
+    ctx.beginPath();
+    ctx.ellipse(cx, mouthY + fh * 0.02, mrX, mrY, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (isShout || talkOpen > 0.25) {
+    // Roaring shout OR live animated talking lip-sync mouth!
+    const openAmt = isShout ? 1.0 : talkOpen;
+    const mw = fw * (0.14 + 0.12 * openAmt);
+    const mh = fh * (0.045 + 0.115 * openAmt);
+    ctx.fillStyle = "#6e1728";
+    ctx.beginPath();
+    ctx.roundRect(cx - mw, mouthY - mh * 0.45, mw * 2, mh * 1.25, mh * 0.45);
+    ctx.fill();
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(cx - mw, mouthY - mh * 0.45, mw * 2, mh * 0.34);
+    ctx.fillStyle = "#e06276";
+    ctx.beginPath();
+    ctx.ellipse(cx, mouthY + mh * 0.65, mw * 0.7, mh * 0.42, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = inkW;
+    ctx.beginPath();
+    ctx.roundRect(cx - mw, mouthY - mh * 0.45, mw * 2, mh * 1.25, mh * 0.45);
+    ctx.stroke();
+  } else if (isIntense) {
+    // Fierce gritted white teeth (JoJo Dark Determination snarl!)
+    const mw = fw * 0.17;
+    const mh = fh * 0.088;
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.moveTo(cx - mw, mouthY + mh * 0.28);
+    ctx.quadraticCurveTo(cx - mw * 0.2, mouthY - mh * 0.55, cx + mw, mouthY - mh * 0.38);
+    ctx.quadraticCurveTo(cx + mw * 1.05, mouthY + mh * 0.55, cx + mw * 0.85, mouthY + mh * 0.68);
+    ctx.quadraticCurveTo(cx, mouthY + mh * 0.82, cx - mw, mouthY + mh * 0.55);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Crisp tooth bite seam line
+    ctx.lineWidth = inkW * 0.65;
+    ctx.beginPath();
+    ctx.moveTo(cx - mw * 0.9, mouthY + mh * 0.22);
+    ctx.quadraticCurveTo(cx, mouthY + mh * 0.08, cx + mw * 0.92, mouthY + mh * 0.14);
+    ctx.stroke();
+  } else if (isGrin) {
+    const mw = fw * 0.175;
+    const mh = fh * 0.10;
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.moveTo(cx - mw, mouthY - mh * 0.15);
+    ctx.quadraticCurveTo(cx, mouthY + mh * 1.25, cx + mw, mouthY - mh * 0.25);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (isSmirk || isSmug) {
+    ctx.beginPath();
+    ctx.moveTo(cx - fw * 0.11, mouthY + fh * 0.015);
+    ctx.quadraticCurveTo(cx + fw * 0.03, mouthY + fh * 0.045, cx + fw * 0.145, mouthY - fh * 0.045);
+    ctx.stroke();
+  } else if (isWince) {
+    ctx.beginPath();
+    ctx.moveTo(cx - fw * 0.13, mouthY + fh * 0.035);
+    ctx.quadraticCurveTo(cx - fw * 0.04, mouthY - fh * 0.03, cx, mouthY + fh * 0.018);
+    ctx.quadraticCurveTo(cx + fw * 0.04, mouthY + fh * 0.055, cx + fw * 0.13, mouthY - fh * 0.015);
+    ctx.stroke();
+  } else {
+    // Calm resolute straight line (exact Mahoraga / Johnny neutral mouth!)
+    ctx.beginPath();
+    ctx.moveTo(cx - fw * 0.125, mouthY);
+    ctx.lineTo(cx + fw * 0.125, mouthY);
+    ctx.stroke();
+  }
+
+  opts.drawExtra?.(ctx, w, h, expr, t);
+}
+
+/**
+ * Load a **Voidmetric `forge-puppet-svg`** OR **Google Flow — Nano Banana 3 SVG Editor** layered `.svg` file
+ * into an articulated 2.5D Three.js puppet.
+ * Automatically activates the live code-driven Canvas2D face engine when `<g id="head" data-code-face="1">` is present!
  * Call inside outer Remotion `delayRender()` BEFORE mounting `<ThreeCanvas>` so frame 0 renders crisply!
  */
 export async function loadLayeredSVGPuppet(
@@ -671,8 +1119,85 @@ export async function loadLayeredSVGPuppet(
     }
   }
 
+  // Mount live Code-Driven Canvas2D Face Overlay on `joints.head` when SVG has blanked faceplate metadata!
+  const useCodeFace = opts.codeFace?.enabled ?? Boolean(parsed.faceMeta);
+  let codeFaceCtx: CanvasRenderingContext2D | null = null;
+  let codeFaceTex: THREE.CanvasTexture | null = null;
+  let codeFaceLastKey = "";
+  const codeFacePad = 1.65;
+  const codeFaceEyeColor = opts.codeFace?.eyeColor ?? parsed.faceMeta?.eyeColor ?? "#2e88d6";
+  const codeFacePowerColor = opts.codeFace?.powerEyeColor ?? "#38f2ff";
+  const codeFaceInkColor = opts.codeFace?.inkColor ?? parsed.faceMeta?.inkColor ?? "#111018";
+  const codeFacePowerFx: CodeFacePowerEffect = opts.codeFace?.powerEffect ?? "glow";
+
+  if (useCodeFace && typeof document !== "undefined") {
+    const fm: SVGCodeFaceMeta = parsed.faceMeta ?? {
+      faceX: 0.5,
+      faceY: 0.225,
+      faceW: 0.24,
+      faceH: 0.14,
+      skinColor: "#f8cca4",
+      eyeColor: codeFaceEyeColor,
+      inkColor: codeFaceInkColor,
+    };
+    const cv = document.createElement("canvas");
+    cv.width = 512;
+    cv.height = 512;
+    codeFaceCtx = cv.getContext("2d");
+    codeFaceTex = new THREE.CanvasTexture(cv);
+    codeFaceTex.colorSpace = THREE.SRGBColorSpace;
+    codeFaceTex.anisotropy = 4;
+    codeFaceTex.generateMipmaps = true;
+
+    const faceMat = makePuppetCardMat(codeFaceTex, sharedState);
+    faceMat.depthWrite = false;
+    const planeW = fm.faceW * cardW * codeFacePad;
+    const planeH = fm.faceH * cardH * codeFacePad;
+    const faceGeo = new THREE.PlaneGeometry(planeW, planeH);
+    const faceMesh = new THREE.Mesh(faceGeo, faceMat);
+    faceMesh.name = "svg_code_face";
+    faceMesh.layers.set(NOINK);
+    faceMesh.renderOrder = 2;
+
+    const [fxWorld, fyWorld] = svgToRoot([fm.faceX, fm.faceY]);
+    const headWorld = new THREE.Vector3();
+    joints.head.getWorldPosition(headWorld);
+    faceMesh.position.set(fxWorld - headWorld.x, fyWorld - headWorld.y, 4.5 * 0.004);
+    joints.head.add(faceMesh);
+    disposables.push(codeFaceTex, faceMat, faceGeo);
+  }
+
   let curExpr: PuppetExpr = opts.defaultExpr ?? "neutral";
   let curForm = opts.defaultForm ?? "base";
+
+  const paintCodeFaceNow = (expr: PuppetExpr, t: number, talk: boolean, autoBlink: boolean) => {
+    if (!codeFaceCtx || !codeFaceTex) return;
+    const blink = autoBlink && t >= 0 && ((t * 1.0) % 4.1) > 3.96;
+    const talkWave = talk ? Math.max(0, Math.sin(t * 24.0) * 0.65 + Math.cos(t * 15.0) * 0.35) : 0;
+    const talkBucket = talk ? Math.round(talkWave * 4) : 0;
+    const animBucket =
+      expr === "intense" && codeFacePowerFx === "dark_determination"
+        ? Math.floor(t * 15)
+        : expr === "shock"
+        ? Math.floor(t * 12)
+        : Math.floor(t * 4);
+    const key = `${expr}|${blink ? 1 : 0}|${talkBucket}|${animBucket}`;
+    if (key === codeFaceLastKey) return;
+    codeFaceLastKey = key;
+
+    drawProceduralFaceCanvas(codeFaceCtx, 512, 512, expr, {
+      eyeColor: codeFaceEyeColor,
+      powerEyeColor: codeFacePowerColor,
+      inkColor: codeFaceInkColor,
+      powerEffect: codeFacePowerFx,
+      t,
+      blink,
+      talkOpen: talkBucket / 4,
+      padScale: codeFacePad,
+      drawExtra: opts.codeFace?.drawExtra,
+    });
+    codeFaceTex.needsUpdate = true;
+  };
 
   const syncVisibility = () => {
     let activeFullHead = false;
@@ -695,6 +1220,7 @@ export async function loadLayeredSVGPuppet(
     }
   };
   syncVisibility();
+  paintCodeFaceNow(curExpr, 0, false, false);
 
   const tmpCamPos = new THREE.Vector3();
   const tmpSelfPos = new THREE.Vector3();
@@ -709,10 +1235,15 @@ export async function loadLayeredSVGPuppet(
       // Preserve custom SVG pixel-calibrated hips height offset cleanly!
       joints.hips.position.y += baseHipsY - 0.84 * (heightM / 1.74);
     },
-    setExpr(expr) {
+    setExpr(expr, t = 0, talk = false, autoBlink = true) {
       const key = (expr === "pain" ? "wince" : expr === "snarl" ? "intense" : expr) as PuppetExpr;
-      curExpr = exprMeshes.has(key) ? key : "neutral";
-      syncVisibility();
+      if (useCodeFace) {
+        curExpr = key;
+        paintCodeFaceNow(curExpr, t, talk, autoBlink);
+      } else {
+        curExpr = exprMeshes.has(key) ? key : "neutral";
+        syncVisibility();
+      }
     },
     setForm(form) {
       curForm = form;

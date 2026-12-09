@@ -1227,6 +1227,27 @@ class PipelineContracts(unittest.TestCase):
             draw_stickman(base_png, shock=False)
             draw_stickman(shock_png, shock=True)
 
+            out_cf_svg = Path(td) / "puppet_codeface.svg"
+            rep_cf_json = Path(td) / "report_codeface.json"
+            cli.cmd_forge_puppet_svg(argparse.Namespace(
+                input=str(base_png),
+                out_svg=str(out_cf_svg),
+                expr_shock=None,
+                expr_intense=None,
+                expr_smirk=None,
+                expr_wince=None,
+                expr_shout=None,
+                debug_png=str(dbg_png),
+                output=str(rep_cf_json),
+            ))
+            rep_cf = cli.release.read_json(rep_cf_json)
+            self.assertTrue(rep_cf["face_meta"]["code_face"])
+            self.assertGreater(rep_cf["face_meta"]["blanked_px"], 100)
+            cf_svg_txt = out_cf_svg.read_text(encoding="utf-8")
+            self.assertIn('data-code-face="1"', cf_svg_txt)
+            self.assertIn("data-face-x=", cf_svg_txt)
+            self.assertIn("data-eye-color=", cf_svg_txt)
+
             cli.cmd_forge_puppet_svg(argparse.Namespace(
                 input=str(base_png),
                 out_svg=str(out_svg),

@@ -4588,10 +4588,12 @@ def cmd_forge_puppet_svg(args: argparse.Namespace) -> None:
         if val:
             expr_map[ename] = Path(val).resolve()
 
+    keep_baked = bool(getattr(args, "keep_baked_face", False))
     report = ips.forge_puppet_svg(
         Path(args.input).resolve(),
         Path(args.out_svg).resolve(),
         expr_images=expr_map,
+        code_face=False if keep_baked else (True if not expr_map else False),
         bg_thresh=int(getattr(args, "bg_thresh", 24)),
         filter_speckle=int(getattr(args, "filter_speckle", 8)),
         color_precision=int(getattr(args, "color_precision", 6)),
@@ -4915,6 +4917,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ps.add_argument("--expr-smirk", default="", help="Optional aligned smirk expression PNG/JPG")
     p_ps.add_argument("--expr-wince", default="", help="Optional aligned wince/pain expression PNG/JPG")
     p_ps.add_argument("--expr-shout", default="", help="Optional aligned shout expression PNG/JPG")
+    p_ps.add_argument("--keep-baked-face", action="store_true", help="Keep static drawn face instead of auto-blanking for live code-driven Canvas2D expressions")
     p_ps.add_argument("--bg-thresh", type=int, default=24, help="Border flood-fill background tolerance (default 24)")
     p_ps.add_argument("--filter-speckle", type=int, default=8, help="vtracer speckle filter size (default 8)")
     p_ps.add_argument("--color-precision", type=int, default=6, help="vtracer color precision bits (default 6)")
