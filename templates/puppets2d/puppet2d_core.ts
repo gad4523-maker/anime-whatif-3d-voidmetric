@@ -14,6 +14,7 @@ import { ANIME_LIGHT, makeCanvasTex } from "./anime_mat_core";
 
 export type PuppetExpr =
   | "neutral"
+  | "deadpan"
   | "smirk"
   | "grin"
   | "serious"
@@ -109,7 +110,7 @@ export type SVGCodeFaceMeta = {
   inkColor: string;
 };
 
-export type CodeFacePowerEffect = "none" | "glow" | "dark_determination";
+export type CodeFacePowerEffect = "none" | "glow" | "dark_determination" | "serious_shadow";
 
 export type CodeFaceOptions = {
   /** Force enable/disable code-driven Canvas2D facial overlay (default: auto when SVG has `data-code-face="1"`). */
@@ -120,7 +121,7 @@ export type CodeFaceOptions = {
   powerEyeColor?: string;
   /** Bold ink stroke color (defaults to `data-ink-color` / `"#111018"`). */
   inkColor?: string;
-  /** Animated power-eye effect during `intense`: `"dark_determination"` (flickering cyan flames!) | `"glow"` | `"none"`. */
+  /** Animated power-eye effect during `intense`: `"dark_determination"` (flickering cyan flames!) | `"serious_shadow"` (Saitama Serious Series brow shadow + fierce glare!) | `"glow"` | `"none"`. */
   powerEffect?: CodeFacePowerEffect;
   /** Optional custom per-frame face overlay callback (scars, curse marks, blush, glasses, custom flames). */
   drawExtra?: (ctx: CanvasRenderingContext2D, w: number, h: number, expr: PuppetExpr, t: number) => void;
@@ -134,6 +135,12 @@ export type ParsedSVGLayers = {
   pivots: Record<string, [number, number]>;
   /** Optional normalized `[hx, hy]` hand socket coordinates parsed from `data-hand-x/y` on `arm_L` / `arm_R` */
   hands: Record<string, [number, number]>;
+  /** Optional normalized `[ex, ey]` elbow bend coordinates parsed from `data-elbow-x/y` on unbroken `arm_L` / `arm_R` */
+  elbows: Record<string, [number, number]>;
+  /** Optional normalized `[kx, ky]` knee bend coordinates parsed from `data-knee-x/y` on unbroken `leg_L` / `leg_R` */
+  knees: Record<string, [number, number]>;
+  /** Optional normalized `[fx, fy]` foot tip coordinates parsed from `data-foot-x/y` on unbroken `leg_L` / `leg_R` */
+  feet: Record<string, [number, number]>;
   /** Layer IDs tagged `data-full-head="1"` that replace the base `head` layer completely when active */
   fullHeadLayers: string[];
   /** Optional blanked faceplate geometry & sampled colors parsed from `<g id="head" data-code-face="1" ...>` */
@@ -141,13 +148,29 @@ export type ParsedSVGLayers = {
 };
 
 const PUPPET_CARD_VERT = /* glsl */ `
+uniform float uBendEnabled;
+uniform vec2 uBendOrigin;
+uniform vec2 uBendAxis;
+uniform float uBendAngle;
+uniform float uBendRadius;
+
 varying vec2 vUv;
 varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
 
 void main() {
   vUv = uv;
-  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vec3 pos = position;
+  if (uBendEnabled > 0.5 && abs(uBendAngle) > 0.0001) {
+    vec2 rel = pos.xy - uBendOrigin;
+    float d = dot(rel, uBendAxis);
+    float w = smoothstep(-uBendRadius, uBendRadius, d);
+    float ang = uBendAngle * w;
+    float c = cos(ang);
+    float s = sin(ang);
+    pos.xy = uBendOrigin + vec2(rel.x * c - rel.y * s, rel.x * s + rel.y * c);
+  }
+  vec4 wp = modelMatrix * vec4(pos, 1.0);
   vWorldPos = wp.xyz;
   vec3 vn = normalMatrix * normal;
   vWorldNormal = normalize(vec3(
@@ -225,6 +248,11 @@ export function makePuppetCardMat(
       uSaturation: state?.uSaturation ?? { value: 1.0 },
       uTint: state?.uTint ?? { value: new THREE.Color("#ffffff") },
       uOpacity: state?.uOpacity ?? { value: 1.0 },
+      uBendEnabled: { value: 0.0 },
+      uBendOrigin: { value: new THREE.Vector2(0, 0) },
+      uBendAxis: { value: new THREE.Vector2(0, -1) },
+      uBendAngle: { value: 0.0 },
+      uBendRadius: { value: 0.065 },
     },
   });
 }
@@ -267,6 +295,9 @@ export function parseLayeredSVG(svgText: string, filterIds?: string[]): ParsedSV
   const layerIds: string[] = [];
   const pivots: Record<string, [number, number]> = {};
   const hands: Record<string, [number, number]> = {};
+  const elbows: Record<string, [number, number]> = {};
+  const knees: Record<string, [number, number]> = {};
+  const feet: Record<string, [number, number]> = {};
   const fullHeadLayers: string[] = [];
   let faceMeta: SVGCodeFaceMeta | undefined;
 
@@ -287,6 +318,15 @@ export function parseLayeredSVG(svgText: string, filterIds?: string[]): ParsedSV
     const hx = readAttrNum(openTag, "data-hand-x");
     const hy = readAttrNum(openTag, "data-hand-y");
     if (hx !== null && hy !== null) hands[id] = [hx, hy];
+    const ex = readAttrNum(openTag, "data-elbow-x");
+    const ey = readAttrNum(openTag, "data-elbow-y");
+    if (ex !== null && ey !== null) elbows[id] = [ex, ey];
+    const kx = readAttrNum(openTag, "data-knee-x");
+    const ky = readAttrNum(openTag, "data-knee-y");
+    if (kx !== null && ky !== null) knees[id] = [kx, ky];
+    const fx = readAttrNum(openTag, "data-foot-x");
+    const fy = readAttrNum(openTag, "data-foot-y");
+    if (fx !== null && fy !== null) feet[id] = [fx, fy];
     if (/\bdata-full-head\s*=\s*["'](?:1|true)["']/i.test(openTag)) {
       fullHeadLayers.push(id);
     }
@@ -334,6 +374,21 @@ export function parseLayeredSVG(svgText: string, filterIds?: string[]): ParsedSV
       if (hx !== null && hy !== null && Number.isFinite(Number(hx)) && Number.isFinite(Number(hy))) {
         hands[id] = [Number(hx), Number(hy)];
       }
+      const ex = g.getAttribute("data-elbow-x");
+      const ey = g.getAttribute("data-elbow-y");
+      if (ex !== null && ey !== null && Number.isFinite(Number(ex)) && Number.isFinite(Number(ey))) {
+        elbows[id] = [Number(ex), Number(ey)];
+      }
+      const kx = g.getAttribute("data-knee-x");
+      const ky = g.getAttribute("data-knee-y");
+      if (kx !== null && ky !== null && Number.isFinite(Number(kx)) && Number.isFinite(Number(ky))) {
+        knees[id] = [Number(kx), Number(ky)];
+      }
+      const fx = g.getAttribute("data-foot-x");
+      const fy = g.getAttribute("data-foot-y");
+      if (fx !== null && fy !== null && Number.isFinite(Number(fx)) && Number.isFinite(Number(fy))) {
+        feet[id] = [Number(fx), Number(fy)];
+      }
       if (g.getAttribute("data-full-head") === "1" || g.getAttribute("data-full-head") === "true") {
         fullHeadLayers.push(id);
       }
@@ -358,7 +413,7 @@ export function parseLayeredSVG(svgText: string, filterIds?: string[]): ParsedSV
       layers[id] = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vbAttr}" width="${viewBox.width}" height="${viewBox.height}">${sharedHeader}${gMarkup}</svg>`;
       layerIds.push(id);
     }
-    if (layerIds.length > 0) return { viewBox, layers, layerIds, pivots, hands, fullHeadLayers, faceMeta };
+    if (layerIds.length > 0) return { viewBox, layers, layerIds, pivots, hands, elbows, knees, feet, fullHeadLayers, faceMeta };
   }
 
   // Headless Node fallback: balanced `<g ... id="...">...</g>` extraction + shared `<defs>`/`<style>`
@@ -401,7 +456,7 @@ export function parseLayeredSVG(svgText: string, filterIds?: string[]): ParsedSV
     layerIds.push(id);
   }
 
-  return { viewBox, layers, layerIds, pivots, hands, fullHeadLayers, faceMeta };
+  return { viewBox, layers, layerIds, pivots, hands, elbows, knees, feet, fullHeadLayers, faceMeta };
 }
 
 /** Rasterize any standalone SVG markup string into a crisp high-DPI `THREE.CanvasTexture`. */
@@ -638,6 +693,7 @@ export function applyPuppetPose2D(
     joints.legR.rotation.z = -0.26 * snap;
     joints.kneeR.rotation.z = 0.38 * snap;
     joints.legL.rotation.z = 0.22 * snap;
+    joints.kneeL.rotation.z = -0.22 * snap;
     joints.head.rotation.z = 0.06 * snap;
   } else if (pose === "power_point" || pose === "cast" || pose === "wake_orb") {
     joints.hips.position.y = 0.81 * s;
@@ -692,23 +748,21 @@ export function applyPuppetPose2D(
 export const DEFAULT_SVG_LAYER_SPECS: SVGLayerSpec[] = [
   { id: "cloak_back", parent: "torso", zOrder: -4 },
   { id: "hair_back", parent: "head", zOrder: -3 },
-  // Articulated 2-segment legs (thigh behind shin for seamless borderless-front knee bend!)
+  // Unbroken smooth GPU-bendable limbs (primary standard: bends smoothly at elbows & knees without cutting!)
+  { id: "leg_R", parent: "legR", zOrder: -2 },
+  { id: "leg_L", parent: "legL", zOrder: -2 },
+  { id: "legs", parent: "hips", zOrder: -2 },
+  { id: "arm_R", parent: "armR", zOrder: -1 },
+  { id: "arm_L", parent: "armL", zOrder: -1 },
+  // Optional 2-piece legacy aliases (supported if a hand-authored SVG splits limbs)
   { id: "thigh_R", parent: "legR", zOrder: -2 },
   { id: "shin_R", parent: "kneeR", zOrder: -1.5 },
   { id: "thigh_L", parent: "legL", zOrder: -2 },
   { id: "shin_L", parent: "kneeL", zOrder: -1.5 },
-  // Legacy single-segment leg aliases
-  { id: "leg_R", parent: "legR", zOrder: -2 },
-  { id: "leg_L", parent: "legL", zOrder: -2 },
-  { id: "legs", parent: "hips", zOrder: -2 },
-  // Articulated 2-segment arms (upper arm behind forearm for seamless elbow bend, both behind torso!)
   { id: "upper_arm_R", parent: "armR", zOrder: -1.5 },
   { id: "forearm_R", parent: "elbowR", zOrder: -1 },
   { id: "upper_arm_L", parent: "armL", zOrder: -1.5 },
   { id: "forearm_L", parent: "elbowL", zOrder: -1 },
-  // Legacy single-segment arm aliases
-  { id: "arm_R", parent: "armR", zOrder: -1 },
-  { id: "arm_L", parent: "armL", zOrder: -1 },
   { id: "torso", parent: "torso", zOrder: 0 },
   { id: "hand_R", parent: "handR", zOrder: 1 },
   { id: "hand_L", parent: "handL", zOrder: 1 },
@@ -778,6 +832,7 @@ export function drawProceduralFaceCanvas(
   ctx.lineJoin = "round";
 
   const isShock = expr === "shock";
+  const isDeadpan = expr === "deadpan";
   const isIntense = expr === "intense";
   const isShout = expr === "shout";
   const isSerious = expr === "serious";
@@ -787,13 +842,52 @@ export function drawProceduralFaceCanvas(
   const isGrin = expr === "grin";
   const isPower = isIntense || isShout;
 
+  // Dramatic Saitama-style Serious Series brow-shadow & manga hatch lines behind eyes!
+  if ((isIntense || isSerious) && powerEffect === "serious_shadow") {
+    ctx.save();
+    const grad = ctx.createLinearGradient(0, fy0 - fh * 0.08, 0, eyeY + fh * 0.14);
+    grad.addColorStop(0, "rgba(18, 16, 26, 0.72)");
+    grad.addColorStop(0.62, "rgba(18, 16, 26, 0.42)");
+    grad.addColorStop(1, "rgba(18, 16, 26, 0.0)");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.roundRect(fx0 + fw * 0.06, fy0 - fh * 0.02, fw * 0.88, fh * 0.46, fw * 0.12);
+    ctx.fill();
+    // Crisp vertical manga intensity hatch strokes across forehead shadow
+    ctx.strokeStyle = "rgba(17, 16, 24, 0.55)";
+    ctx.lineWidth = Math.max(2.2, inkW * 0.36);
+    for (let i = -5; i <= 5; i++) {
+      const hx = cx + i * fw * 0.072;
+      ctx.beginPath();
+      ctx.moveTo(hx, fy0 + fh * 0.01);
+      ctx.lineTo(hx, eyeY - fh * 0.05 + (Math.abs(i) % 2) * fh * 0.04);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   // 1. EYES (thick uniform black ink matching Mahoraga stickman style!)
   for (const side of [-1, 1] as const) {
     const ex = cx + side * eyeOff;
     ctx.save();
     ctx.translate(ex, eyeY);
 
-    if (isWince) {
+    if (isDeadpan) {
+      // Iconic Saitama "OK." deadpan minimalist wide ovals + tiny blank center dots!
+      const rx = fw * 0.105;
+      const ry = fh * 0.068;
+      ctx.fillStyle = "#ffffff";
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = inkW * 0.78;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = ink;
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(3.5, fw * 0.024), 0, Math.PI * 2);
+      ctx.fill();
+    } else if (isWince) {
       // Squeezed > < anime wince eyes
       ctx.strokeStyle = ink;
       ctx.lineWidth = inkW * 1.15;
@@ -955,12 +1049,15 @@ export function drawProceduralFaceCanvas(
 
     // 3. EYEBROWS (crisp thick bold-ink geometry!)
     ctx.strokeStyle = ink;
-    ctx.lineWidth = inkW * 1.25;
-    const browBaseY = isShock ? -fh * 0.215 : -fh * 0.145;
-    const bx = fw * 0.145;
+    ctx.lineWidth = isDeadpan ? inkW * 0.65 : inkW * 1.25;
+    const browBaseY = isShock ? -fh * 0.215 : isDeadpan ? -fh * 0.145 : -fh * 0.145;
+    const bx = isDeadpan ? fw * 0.105 : fw * 0.145;
     let innerDY = 0;
     let outerDY = 0;
-    if (isIntense || isShout) {
+    if (isDeadpan) {
+      innerDY = -fh * 0.012;
+      outerDY = fh * 0.010;
+    } else if (isIntense || isShout) {
       innerDY = fh * 0.058;
       outerDY = -fh * 0.042;
     } else if (isSerious) {
@@ -1158,7 +1255,7 @@ export async function loadLayeredSVGPuppet(
   if (shRPiv) {
     const [sx, sy] = svgToRoot(shRPiv);
     joints.shoulderR.position.set(sx - hipX, sy - hipY - torsoY, -0.008);
-    const elRPiv = parsed.pivots.forearm_R;
+    const elRPiv = parsed.elbows.arm_R ?? parsed.pivots.forearm_R;
     const hRPiv = parsed.pivots.hand_R ?? parsed.hands.forearm_R ?? parsed.hands.arm_R;
     if (elRPiv) {
       const [ex, ey] = svgToRoot(elRPiv);
@@ -1177,7 +1274,7 @@ export async function loadLayeredSVGPuppet(
   if (shLPiv) {
     const [sx, sy] = svgToRoot(shLPiv);
     joints.shoulderL.position.set(sx - hipX, sy - hipY - torsoY, -0.008);
-    const elLPiv = parsed.pivots.forearm_L;
+    const elLPiv = parsed.elbows.arm_L ?? parsed.pivots.forearm_L;
     const hLPiv = parsed.pivots.hand_L ?? parsed.hands.forearm_L ?? parsed.hands.arm_L;
     if (elLPiv) {
       const [ex, ey] = svgToRoot(elLPiv);
@@ -1196,8 +1293,9 @@ export async function loadLayeredSVGPuppet(
   if (legRPiv) {
     const [lx, ly] = svgToRoot(legRPiv);
     joints.legR.position.set(lx - hipX, ly - hipY, -0.006);
-    if (parsed.pivots.shin_R) {
-      const [kx, ky] = svgToRoot(parsed.pivots.shin_R);
+    const knRPiv = parsed.knees.leg_R ?? parsed.pivots.shin_R;
+    if (knRPiv) {
+      const [kx, ky] = svgToRoot(knRPiv);
       joints.kneeR.position.set(kx - lx, ky - ly, 0.002);
     }
   }
@@ -1205,8 +1303,9 @@ export async function loadLayeredSVGPuppet(
   if (legLPiv) {
     const [lx, ly] = svgToRoot(legLPiv);
     joints.legL.position.set(lx - hipX, ly - hipY, -0.006);
-    if (parsed.pivots.shin_L) {
-      const [kx, ky] = svgToRoot(parsed.pivots.shin_L);
+    const knLPiv = parsed.knees.leg_L ?? parsed.pivots.shin_L;
+    if (knLPiv) {
+      const [kx, ky] = svgToRoot(knLPiv);
       joints.kneeL.position.set(kx - lx, ky - ly, 0.002);
     }
   }
@@ -1236,6 +1335,43 @@ export async function loadLayeredSVGPuppet(
       ? parsed.layerIds.map((id) => [id, parsed.layers[id]])
       : [["torso", svgText]];
 
+  // Map unbroken GPU-bendable limb layers to their bend joint + exact SVG bend origin & distal tip!
+  const svgToMeshLocal = (pt: [number, number]): THREE.Vector2 =>
+    new THREE.Vector2((pt[0] - 0.5) * cardW, (0.5 - pt[1]) * cardH);
+
+  const bendSpecs: Record<
+    string,
+    { origin: [number, number]; tip: [number, number]; joint: THREE.Group }
+  > = {};
+  if (parsed.elbows.arm_R) {
+    bendSpecs.arm_R = {
+      origin: parsed.elbows.arm_R,
+      tip: parsed.pivots.hand_R ?? parsed.hands.arm_R ?? [parsed.elbows.arm_R[0] - 0.06, parsed.elbows.arm_R[1] + 0.14],
+      joint: joints.elbowR,
+    };
+  }
+  if (parsed.elbows.arm_L) {
+    bendSpecs.arm_L = {
+      origin: parsed.elbows.arm_L,
+      tip: parsed.pivots.hand_L ?? parsed.hands.arm_L ?? [parsed.elbows.arm_L[0] + 0.06, parsed.elbows.arm_L[1] + 0.14],
+      joint: joints.elbowL,
+    };
+  }
+  if (parsed.knees.leg_R) {
+    bendSpecs.leg_R = {
+      origin: parsed.knees.leg_R,
+      tip: parsed.feet.leg_R ?? [parsed.knees.leg_R[0], Math.min(0.99, parsed.knees.leg_R[1] + 0.19)],
+      joint: joints.kneeR,
+    };
+  }
+  if (parsed.knees.leg_L) {
+    bendSpecs.leg_L = {
+      origin: parsed.knees.leg_L,
+      tip: parsed.feet.leg_L ?? [parsed.knees.leg_L[0], Math.min(0.99, parsed.knees.leg_L[1] + 0.19)],
+      joint: joints.kneeL,
+    };
+  }
+
   root.updateMatrixWorld(true);
   for (const [id, markup] of entries) {
     const spec: SVGLayerSpec = specMap.get(id) ?? {
@@ -1250,10 +1386,30 @@ export async function loadLayeredSVGPuppet(
     };
     const tex = await rasterizeSVGToTexture(markup, pxW, pxH);
     const mat = makePuppetCardMat(tex, sharedState);
-    const geo = new THREE.PlaneGeometry(cardW, cardH);
+    const bend = bendSpecs[id];
+    const geo = bend
+      ? new THREE.PlaneGeometry(cardW, cardH, 32, 64)
+      : new THREE.PlaneGeometry(cardW, cardH);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.name = `svg_layer_${id}`;
     mesh.layers.set(NOINK);
+
+    if (bend) {
+      const originV = svgToMeshLocal(bend.origin);
+      const tipV = svgToMeshLocal(bend.tip);
+      const delta = tipV.clone().sub(originV);
+      const segLen = Math.max(0.08, delta.length());
+      const axisV = delta.normalize();
+      mat.uniforms.uBendEnabled.value = 1.0;
+      (mat.uniforms.uBendOrigin.value as THREE.Vector2).copy(originV);
+      (mat.uniforms.uBendAxis.value as THREE.Vector2).copy(axisV);
+      mat.uniforms.uBendRadius.value = Math.min(0.115 * (heightM / 1.74), segLen * 0.36);
+      mesh.frustumCulled = false;
+      const bendJoint = bend.joint;
+      mesh.onBeforeRender = () => {
+        mat.uniforms.uBendAngle.value = bendJoint.rotation.z;
+      };
+    }
 
     const parentObj = resolveParent(spec.parent);
     const worldJointPos = new THREE.Vector3();

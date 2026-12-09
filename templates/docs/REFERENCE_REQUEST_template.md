@@ -6,14 +6,18 @@ Episode slug: `{{EPISODE_SLUG}}` · Fill every table below **BEFORE Stage 4 scul
 
 ---
 
-## 1. Named Characters & Outfit / Form Variants (4 Angles Mandatory)
+## 1. Named Characters & Outfit / Form Variants (Single Base Image + Code-Driven Face + Unbroken GPU-Bendable Limbs)
 
-List **every visible named character** and **every costume/form state** (e.g., blindfold on/off, Black Form, Mahoraga transformation). Provide either **Google Flow Nano Banana 3 SVG Editor** layered `.svg` exports (`cloak_back`, `hair_back`, `legs`, `torso`, `arm_L/R`, `hand_L/R`, `head`, `face_<expr>`, `hair_front`) OR clean 2D reference art to split into Nano Banana 3 SVG layers (`puppet2d_core.ts`). Record view/source provenance in `ref_pack/cast/<char_id>/landmarks.json`.
+List **every visible named character** and **every costume/form state** (e.g., Saitama base, Black Asta, Mahoraga).
+- **Mandatory Rules:**
+  1. **Viral Mahoraga 700K Stickman-Cartoon Style** by default (thick uniform `#111018` black ink, flat cel colors, clean A-pose on pure `#FFFFFF` background).
+  2. **ONE base A-pose image ONLY — NEVER generate separate AI expression images!** All 10 expressions (`neutral`, `deadpan`, `smirk`, `grin`, `serious`, `intense`, `shout`, `shock`, `wince`, `smug_closed`), blinking, lip-sync, and power-eye effects (`dark_determination`, `serious_shadow`, `glow`) are rendered live in Canvas2D code (`drawProceduralFaceCanvas`).
+  3. **Unbroken GPU-Bendable Limbs + Separate Hands Mandatory (NEVER break/cut arms at elbows or legs at knees!):** Run `whatif_cli.py forge-puppet-svg` (or **Google Flow Nano Banana 3 SVG Editor** with matching attributes) emitting unbroken `leg_R/L` with `data-knee-x/y`, unbroken `arm_R/L` with `data-elbow-x/y`, separate `hand_R/L`, `torso`, optional `cloak_back`, `head` with `data-code-face="1"`, and pass `whatif_cli.py check-puppet-svg --svg ...` + inspect `--debug-png`!
 
-| Channel & Character | `[char_id]` | Nano Banana 3 layered `.svg` attached (`public/assets/characters/`) OR 2D concept art to convert | Front / 3/4 / Back / Expressions | `uploaded` / `canon_default` |
-|---|---|---|---|---|---|
-| Channel MC (`mc`) | Locked `puppet2d_mc.ts` (Mahoraga 700K style / `mc_master.svg`) | — | — | `release_allowed` (locked) |
-| [Guest Character — Base Form] | [Nano Banana 3 `.svg` or 2D concept image + palette] | [Base + eye/mouth expressions] | [Awakened/transformed layers if any] | [Needed / Attached / Canon vector fallback] |
+| Channel & Character | `[char_id]` | Single Base A-Pose Image / Forged Unbroken-Limb `.svg` (`public/assets/characters/`) | Code Face Power Effect (`glow` / `dark_determination` / `serious_shadow`) | Status |
+|---|---|---|---|---|
+| Channel MC (`mc`) | Locked `puppet2d_mc.ts` (Mahoraga 700K style / `mc_master.svg`) | — | `glow` | `release_allowed` (locked) |
+| [Guest Character — Base Form] | [Single Mahoraga-style A-pose base image -> `forge-puppet-svg`] | [8-layer (+ optional `cloak_back`) SVG + `data-code-face="1"`] | [e.g., `serious_shadow` / `dark_determination` / `glow`] | [Needed / Attached / Auto-forge] |
 
 ---
 

@@ -1247,6 +1247,19 @@ class PipelineContracts(unittest.TestCase):
             self.assertIn('data-code-face="1"', cf_svg_txt)
             self.assertIn("data-face-x=", cf_svg_txt)
             self.assertIn("data-eye-color=", cf_svg_txt)
+            self.assertIn("data-elbow-x=", cf_svg_txt)
+            self.assertIn("data-knee-x=", cf_svg_txt)
+
+            # Fail-closed CLI check-puppet-svg gate MUST PASS on forged unbroken-limb code-face SVG
+            chk_ok = Path(td) / "check_ok.json"
+            cli.cmd_check_puppet_svg(argparse.Namespace(
+                svg=str(out_cf_svg), allow_baked_face=False, output=str(chk_ok),
+            ))
+            chk_rep = cli.release.read_json(chk_ok)
+            self.assertEqual(chk_rep["overall_status"], "PASS")
+            self.assertTrue(chk_rep["code_face"])
+            self.assertIn("elbow_R", chk_rep["bends"])
+            self.assertIn("knee_R", chk_rep["bends"])
 
             cli.cmd_forge_puppet_svg(argparse.Namespace(
                 input=str(base_png),
@@ -1264,26 +1277,35 @@ class PipelineContracts(unittest.TestCase):
             rep = cli.release.read_json(rep_json)
             self.assertEqual(rep["status"], "ok")
             for layer_id in (
-                "thigh_R", "shin_R", "thigh_L", "shin_L",
-                "upper_arm_R", "forearm_R", "upper_arm_L", "forearm_L",
+                "leg_R", "leg_L",
+                "arm_R", "arm_L",
                 "torso", "hand_R", "hand_L", "head", "face_shock",
             ):
                 self.assertIn(layer_id, rep["layers"])
             svg_txt = out_svg.read_text(encoding="utf-8")
-            self.assertIn('id="upper_arm_R"', svg_txt)
-            self.assertIn('id="forearm_R"', svg_txt)
-            self.assertIn('id="thigh_R"', svg_txt)
-            self.assertIn('id="shin_R"', svg_txt)
+            self.assertIn('id="arm_R"', svg_txt)
+            self.assertIn('id="leg_R"', svg_txt)
             self.assertIn('id="hand_R"', svg_txt)
             self.assertIn('id="hand_L"', svg_txt)
             self.assertIn("data-pivot-x=", svg_txt)
+            self.assertIn("data-elbow-x=", svg_txt)
+            self.assertIn("data-knee-x=", svg_txt)
             self.assertIn("data-hand-x=", svg_txt)
             self.assertIn('data-full-head="1"', svg_txt)
-            # Verify full skeleton vertical ordering: head < shoulder < elbow < hip < knee
-            self.assertLess(rep["pivots"]["head"][1], rep["pivots"]["upper_arm_R"][1])
-            self.assertLess(rep["pivots"]["upper_arm_R"][1], rep["pivots"]["forearm_R"][1])
-            self.assertLess(rep["pivots"]["forearm_R"][1], rep["pivots"]["hips"][1])
-            self.assertLess(rep["pivots"]["hips"][1], rep["pivots"]["shin_R"][1])
+            # Verify unbroken bendable skeleton vertical ordering: head < shoulder < elbow < hand & hip < knee
+            self.assertLess(rep["pivots"]["head"][1], rep["pivots"]["arm_R"][1])
+            self.assertLess(rep["pivots"]["arm_R"][1], rep["pivots"]["elbow_R"][1])
+            self.assertLess(rep["pivots"]["elbow_R"][1], rep["pivots"]["hand_R"][1])
+            self.assertLess(rep["pivots"]["hips"][1], rep["pivots"]["knee_R"][1])
+
+            # Baked-face SVG MUST fail check-puppet-svg unless --allow-baked-face is explicitly set
+            with self.assertRaises(SystemExit):
+                cli.cmd_check_puppet_svg(argparse.Namespace(
+                    svg=str(out_svg), allow_baked_face=False, output=str(Path(td) / "check_fail.json"),
+                ))
+            cli.cmd_check_puppet_svg(argparse.Namespace(
+                svg=str(out_svg), allow_baked_face=True, output=str(Path(td) / "check_baked_ok.json"),
+            ))
 
 
 if __name__ == "__main__":

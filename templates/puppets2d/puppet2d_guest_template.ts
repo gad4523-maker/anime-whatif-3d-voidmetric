@@ -1,18 +1,25 @@
-// Voidmetric 2.5D — Episode Guest / Transformation Character Puppet Template
-// Replace with your character's Google Flow **Nano Banana 3 SVG Editor** layered `.svg` export
-// saved under `workspace-remotion/public/assets/characters/<char_id>/guest_master.svg`!
+// Voidmetric 2.5D — Episode Guest / Transformation Character Puppet Template (`v7.5`)
+// DEFAULT WORKFLOW (ZERO AI EXPRESSION IMAGES & ZERO BROKEN ELBOW/KNEE CUTS!):
+//   1. Generate ONLY ONE Mahoraga-style stickman-cartoon A-pose base image on pure `#FFFFFF` background.
+//   2. Forge into an 8-layer (+ optional `cloak_back`) unbroken GPU-bendable limb SVG with auto-blanked code faceplate:
+//        python scripts/whatif_cli.py forge-puppet-svg \
+//          --input base.png \
+//          --out-svg workspace-remotion/public/assets/characters/<char_id>/guest_master.svg \
+//          --debug-png projects/<slug>/ref_pack/cast/<char_id>/puppet_debug.png
+//   3. Validate with `python scripts/whatif_cli.py check-puppet-svg --svg ...` and inspect `--debug-png`!
 //
-// Layer ID convention inside your Nano Banana 3 layered SVG:
-//   cloak_back, hair_back, leg_R, leg_L (or legs), torso, arm_R, arm_L, hand_R, hand_L,
-//   head, face_neutral, face_smirk, face_grin, face_serious, face_intense, face_shout,
-//   face_shock, face_wince, face_smug_closed, hair_front
-import { AnimePuppet2D, PuppetExpr, buildVectorPuppet2D, loadLayeredSVGPuppet } from "./puppet2d_core";
+// Unbroken GPU-Bendable Skeleton Convention (`DEFAULT_SVG_LAYER_SPECS`):
+//   leg_R/L (unbroken + `data-knee-x/y` smooth GPU knee bend!), arm_R/L (unbroken + `data-elbow-x/y` smooth GPU elbow bend!),
+//   hand_R/L (separate articulated wrists locked to bent cuffs!), torso, optional cloak_back,
+//   head (`data-code-face="1"` for live Canvas2D expressions, blinking, lip-sync & eye VFX!)
+import { AnimePuppet2D, CodeFaceOptions, PuppetExpr, buildVectorPuppet2D, loadLayeredSVGPuppet } from "./puppet2d_core";
 
 export type GuestPuppetOpts = {
   intense?: boolean;
   expr?: PuppetExpr;
   form?: string;
   heightM?: number;
+  codeFace?: CodeFaceOptions;
 };
 
 /** Synchronous 2.5D vector fallback / graybox guest puppet (customize palette & overlays per character!). */
@@ -36,7 +43,7 @@ export function buildGuestPuppet2D(opts: GuestPuppetOpts = {}): AnimePuppet2D {
 }
 
 /**
- * Async Nano Banana 3 layered `.svg` guest loader (call inside outer Remotion `delayRender()`!).
+ * Async unbroken GPU-bendable `.svg` guest loader with live code-driven facial expressions (call inside outer Remotion `delayRender()`!).
  * Falls back cleanly to `buildGuestPuppet2D` when no `.svg` URL is supplied.
  */
 export async function loadGuestPuppet2D(svgUrl?: string, opts: GuestPuppetOpts = {}): Promise<AnimePuppet2D> {
@@ -44,8 +51,9 @@ export async function loadGuestPuppet2D(svgUrl?: string, opts: GuestPuppetOpts =
     try {
       return await loadLayeredSVGPuppet(svgUrl, {
         heightM: opts.heightM ?? 1.78,
-        defaultExpr: opts.expr ?? (opts.intense ? "intense" : "smirk"),
+        defaultExpr: opts.expr ?? (opts.intense ? "intense" : "neutral"),
         defaultForm: opts.form ?? "base",
+        codeFace: opts.codeFace,
       });
     } catch {
       // Fall through cleanly to vector starter

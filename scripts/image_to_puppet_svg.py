@@ -169,19 +169,92 @@ def _segment_body_parts(
         nrx += 1
     neck_span_w = max(24, nrx - nlx + 1)
 
+    # 1b. Auto-detect a lower-body cape (`cloak_back`) hanging behind the torso & legs (e.g. Saitama, Piccolo, Asta)!
+    cape_rgba: np.ndarray | None = None
+    body_fg = fg.copy()
+    cape_probe_y0 = y0 + int(ch * 0.65)
+    cape_probe_y1 = y0 + int(ch * 0.78)
+    ankle_y0 = y0 + int(ch * 0.84)
+    ankle_y1 = y0 + int(ch * 0.94)
+    ank_ys, ank_xs = np.where(fg[ankle_y0:ankle_y1, :] > 0)
+    if len(ank_xs) >= 40:
+        ank_lx = int(np.percentile(ank_xs, 5))
+        ank_rx = int(np.percentile(ank_xs, 95))
+        mid_col = fg[cape_probe_y0:cape_probe_y1, max(0, cx - 6) : min(w, cx + 6)]
+        if float(mid_col.mean()) > 0.75:
+            mid_rgb = canvas[cape_probe_y0:cape_probe_y1, max(0, cx - 5) : min(w, cx + 5), :3].reshape(-1, 3)
+            mid_non_ink = mid_rgb[np.max(mid_rgb, axis=1) > 40]
+            if len(mid_non_ink) >= 20:
+                cape_rgb = np.median(mid_non_ink, axis=0).astype(np.uint8)
+                rgb_all = canvas[:, :, :3].astype(np.float32)
+                cape_dist = np.linalg.norm(rgb_all - cape_rgb.astype(np.float32)[None, None, :], axis=2)
+                cape_col_m = (fg > 0) & (cape_dist <= 28.0)
+                flank_l = int(cape_col_m[cape_probe_y0:cape_probe_y1, max(x0, ank_lx - 75) : max(x0, ank_lx - 8)].sum())
+                flank_r = int(cape_col_m[cape_probe_y0:cape_probe_y1, min(x1, ank_rx + 8) : min(x1, ank_rx + 75)].sum())
+                if flank_l > 80 and flank_r > 80:
+                    # Confirmed cape behind torso & legs! Start cape extraction below the shoulder clasps
+                    cape_y_start = y_neck + int(ch * 0.11)
+                    cape_wings = np.zeros((h, w), dtype=np.uint8)
+                    cape_wings[cape_y_start:, :] = np.where(cape_col_m[cape_y_start:, :], 255, 0).astype(np.uint8)
+                    # Morphological OPEN kills 1-2px anti-aliased gray edge fringes on arms/boots while keeping solid cape panels 100% intact!
+                    k7 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+                    cape_wings = cv2.morphologyEx(cape_wings, cv2.MORPH_OPEN, k7)
+                    k23 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (23, 23))
+                    cape_with_ink = cv2.bitwise_and(cv2.dilate(cape_wings, k23, iterations=1), fg * 255)
+                    cape_rgba = np.zeros_like(canvas)
+                    cys_all = np.where(cape_with_ink.sum(axis=1) > 0)[0]
+                    if len(cys_all) >= 12:
+                        cy_top, cy_bot = int(cys_all.min()), int(cys_all.max())
+                        for ry in range(cy_top, cy_bot + 1):
+                            rxs = np.where(cape_with_ink[ry, :] > 0)[0]
+                            if len(rxs) < 6:
+                                continue
+                            lx_c, rx_c = int(rxs.min()), int(rxs.max())
+                            cape_rgba[ry, lx_c : rx_c + 1, :3] = cape_rgb
+                            cape_rgba[ry, lx_c : rx_c + 1, 3] = 255
+                        cape_luma = 0.299 * canvas[:, :, 0] + 0.587 * canvas[:, :, 1] + 0.114 * canvas[:, :, 2]
+                        cape_ink_edge = (cape_with_ink > 0) & (cape_luma < 65) & (cape_wings == 0)
+                        cape_span_m = (cape_rgba[:, :, 3] > 127).astype(np.uint8) * 255
+                        cape_eroded = cv2.erode(cape_span_m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11)), iterations=1)
+                        cape_border = (cape_span_m > 0) & (cape_eroded == 0)
+                        cape_rgba[cape_border & cape_ink_edge, :3] = (18, 16, 26)
+
+                        # Strip cape wings + cape outer/bottom ink from `body_fg` while keeping torso/legs/arms intact!
+                        body_non_cape_fill = (fg > 0) & (~cape_col_m) & (cape_luma >= 65)
+                        near_body_fill = cv2.dilate(
+                            body_non_cape_fill.astype(np.uint8) * 255,
+                            cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13)),
+                            iterations=1,
+                        )
+                        cape_outer_only = np.zeros((h, w), dtype=np.uint8)
+                        cape_outer_only[cape_y_start:, :] = np.where(
+                            (cape_wings[cape_y_start:, :] > 0)
+                            | ((cape_with_ink[cape_y_start:, :] > 0) & (cape_luma[cape_y_start:, :] < 65) & (near_body_fill[cape_y_start:, :] == 0)),
+                            255,
+                            0,
+                        ).astype(np.uint8)
+                        body_fg[cape_outer_only > 0] = 0
+                        # Keep main connected foreground body components (drop tiny detached cape hem specks)
+                        n_bf, bf_lbls, bf_stats, _ = cv2.connectedComponentsWithStats(body_fg, connectivity=8)
+                        if n_bf > 1:
+                            keep_bf = np.zeros_like(body_fg)
+                            for bl in range(1, n_bf):
+                                if bf_stats[bl, cv2.CC_STAT_AREA] >= 500:
+                                    keep_bf[bf_lbls == bl] = 1
+                            body_fg = keep_bf
+
     # 2. Detect Crotch / Hip Split Y (highest row in 44%..78% where a persistent central gap splits 2 legs!)
     hy_lo = max(y_neck + int(ch * 0.18), y0 + int(ch * 0.44))
     hy_hi = y0 + int(ch * 0.78)
     y_crotch = y0 + int(ch * 0.56)
     for ry in range(hy_lo, min(h - 8, hy_hi)):
-        band = fg[ry, max(0, cx - 14) : min(w, cx + 14)]
+        band = body_fg[ry, max(0, cx - 14) : min(w, cx + 14)]
         if int(band.min()) == 0:
-            # Verify foreground exists on BOTH sides of the gap AND gap persists downward for >= 6 rows
-            left_has = int(fg[ry, x0 : cx - 2].sum()) > 10
-            right_has = int(fg[ry, cx + 2 : x1].sum()) > 10
+            left_has = int(body_fg[ry, x0 : cx - 2].sum()) > 10
+            right_has = int(body_fg[ry, cx + 2 : x1].sum()) > 10
             if left_has and right_has:
                 persists = all(
-                    int(fg[ry + dy, max(0, cx - 14) : min(w, cx + 14)].min()) == 0
+                    int(body_fg[ry + dy, max(0, cx - 14) : min(w, cx + 14)].min()) == 0
                     for dy in range(1, 7)
                 )
                 if persists:
@@ -192,12 +265,11 @@ def _segment_body_parts(
     # 3. Detect Armpit Valleys (first persistent gap separating central torso from each arm below y_neck!)
     ay_lo = max(y_neck + int(ch * 0.045), y0 + int(ch * 0.25))
     ay_hi = min(y_crotch - 2, y0 + int(ch * 0.64))
-    armpit_l: tuple[int, int] | None = None  # viewer-right (+X in canvas, character's left!)
-    armpit_r: tuple[int, int] | None = None  # viewer-left (-X in canvas, character's right!)
+    armpit_l: tuple[int, int] | None = None
+    armpit_r: tuple[int, int] | None = None
 
     def _find_side_gap(row_y: int, step: int, limit_x: int) -> tuple[int, int] | None:
-        """Walk outward from cx along row_y; return (gap_x, outer_arm_x) if torso->gap->arm exists."""
-        row = fg[row_y, :]
+        row = body_fg[row_y, :]
         in_torso = True
         gap_x = None
         for rx in range(cx, limit_x, step):
@@ -214,7 +286,6 @@ def _segment_body_parts(
         if armpit_r is None:
             res_r = _find_side_gap(ry, -1, x0)
             if res_r is not None:
-                # Confirm gap persists downward for >= 5 rows so collar notches don't false-trigger
                 if all(_find_side_gap(ry + dy, -1, x0) is not None for dy in range(1, 6)):
                     armpit_r = (res_r[0], ry)
         if armpit_l is None:
@@ -225,7 +296,6 @@ def _segment_body_parts(
         if armpit_l is not None and armpit_r is not None:
             break
 
-    # Fallback symmetric estimates if arms are unusually close
     torso_half_est = max(46, int(ch * 0.095))
     if armpit_r is None:
         armpit_r = (cx - torso_half_est, y_neck + int(ch * 0.10))
@@ -235,14 +305,13 @@ def _segment_body_parts(
     # 4. Walk straight UP from each armpit column to find the exact top surface of each shoulder!
     def _find_shoulder_top(ax: int, ay: int) -> int:
         sy = ay
-        while sy > y_neck + 2 and fg[sy - 1, ax] > 0:
+        while sy > y_neck + 2 and body_fg[sy - 1, ax] > 0:
             sy -= 1
-        # If the armpit column itself was already on the background edge, nudge 6px toward cx to trace up shoulder
         if sy >= ay - 4:
             probe_x = ax + (8 if ax < cx else -8)
             probe_x = max(x0, min(x1 - 1, probe_x))
             sy = ay
-            while sy > y_neck + 2 and fg[sy - 1, probe_x] > 0:
+            while sy > y_neck + 2 and body_fg[sy - 1, probe_x] > 0:
                 sy -= 1
         return max(y_neck + 2, sy)
 
@@ -254,7 +323,7 @@ def _segment_body_parts(
     def _find_torso_wall(ax: int, ay: int, step_inward: int) -> int:
         ry = min(y_hip - 4, ay + 12)
         rx = ax
-        while 0 <= rx < w and fg[ry, rx] == 0:
+        while 0 <= rx < w and body_fg[ry, rx] == 0:
             rx += step_inward
         return rx
 
@@ -262,33 +331,53 @@ def _segment_body_parts(
     torso_wall_l = _find_torso_wall(armpit_l[0], armpit_l[1], -1)
 
     # 5. Barrier-Cut Connected-Component Segmentation!
-    #    Drawing airtight 5px vertical barriers along torso walls cleanly isolates the ENTIRE arm_R and arm_L
-    #    (even when hands hang below hips!) without ever leaking into torso/legs!
-    fg_cut = (fg * 255).copy()
+    #    Run vertical torso-wall barriers all the way to h-1 so arms can NEVER topologically merge with torso/legs!
+    fg_cut = (body_fg * 255).copy()
     cv2.line(fg_cut, (0, y_neck), (w - 1, y_neck), 0, thickness=5)
-    cv2.line(fg_cut, (torso_wall_r, max(0, y_neck)), (torso_wall_r, min(h - 1, y_hip)), 0, thickness=5)
-    cv2.line(fg_cut, (torso_wall_l, max(0, y_neck)), (torso_wall_l, min(h - 1, y_hip)), 0, thickness=5)
+    cv2.line(fg_cut, (torso_wall_r, max(0, y_neck)), (torso_wall_r, h - 1), 0, thickness=5)
+    cv2.line(fg_cut, (torso_wall_l, max(0, y_neck)), (torso_wall_l, h - 1), 0, thickness=5)
 
     n_cc, cc_labels, cc_stats, _ = cv2.connectedComponentsWithStats(fg_cut, connectivity=4)
 
-    def _pick_arm_component(armpit_pt: tuple[int, int], step: int) -> np.ndarray:
-        """Find the connected component immediately outside the armpit gap (the whole arm + hand!)."""
+    def _pick_arm_component(armpit_pt: tuple[int, int], wall_x: int, step: int) -> np.ndarray:
+        """Find the LARGEST connected arm component strictly OUTSIDE the torso wall (never tiny shoulder flaps!)."""
         ax, ay = armpit_pt
-        out_mask = np.zeros((h, w), dtype=np.uint8)
-        for dy in (4, 10, 18, 28, -4):
+        chest_lbl = int(cc_labels[min(h - 1, (y_neck + y_hip) // 2), cx])
+        best_lbl = 0
+        best_area = 200
+        for dy in (12, 28, 52, 85, 125, 4):
             ry = max(y_sh_top, min(h - 1, ay + dy))
-            for dx in range(2, int(ch * 0.22)):
+            for dx in range(4, int(ch * 0.34)):
                 rx = ax + step * dx
                 if rx < 0 or rx >= w:
                     break
+                if (step < 0 and rx >= wall_x - 2) or (step > 0 and rx <= wall_x + 2):
+                    continue
                 lbl = int(cc_labels[ry, rx])
-                if lbl > 0 and cc_stats[lbl, cv2.CC_STAT_AREA] > 200:
-                    out_mask[cc_labels == lbl] = 255
-                    return out_mask
+                if lbl > 0 and lbl != chest_lbl:
+                    area = int(cc_stats[lbl, cv2.CC_STAT_AREA])
+                    if area > best_area:
+                        best_area = area
+                        best_lbl = lbl
+        out_mask = np.zeros((h, w), dtype=np.uint8)
+        if best_lbl > 0:
+            out_mask[cc_labels == best_lbl] = 255
+            if step < 0:
+                out_mask[:, max(0, wall_x) :] = 0
+            else:
+                out_mask[:, : min(w, wall_x + 1)] = 0
+            # Drop any thin 2-4px trailing cape-border whiskers attached to the arm via morphological open!
+            if cape_rgba is not None:
+                opened = cv2.morphologyEx(out_mask, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+                no_c, o_lbls, o_stats, _ = cv2.connectedComponentsWithStats(opened, connectivity=8)
+                if no_c > 1:
+                    main_o = 1 + int(np.argmax(o_stats[1:, cv2.CC_STAT_AREA]))
+                    main_dil = cv2.dilate((o_lbls == main_o).astype(np.uint8) * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11)))
+                    out_mask = cv2.bitwise_and(out_mask, main_dil)
         return out_mask
 
-    arm_r_mask = _pick_arm_component(armpit_r, -1)
-    arm_l_mask = _pick_arm_component(armpit_l, +1)
+    arm_r_mask = _pick_arm_component(armpit_r, torso_wall_r, -1)
+    arm_l_mask = _pick_arm_component(armpit_l, torso_wall_l, +1)
 
     # Measure true perpendicular upper-arm radius & upper-arm center for seamless ball-joint shoulder capsules!
     def _measure_upper_arm(mask: np.ndarray, armpit_pt: tuple[int, int], default_cx: int) -> tuple[int, tuple[int, int]]:
@@ -357,14 +446,25 @@ def _segment_body_parts(
     # Legs (leg_R = viewer-left x < cx, leg_L = viewer-right x >= cx) from y_hip downward (overlap behind torso!)
     yy, xx = np.mgrid[0:h, 0:w]
     legs_fg = np.zeros((h, w), dtype=np.uint8)
-    legs_fg[y_hip:, :] = fg[y_hip:, :] * 255
+    legs_fg[y_hip:, :] = body_fg[y_hip:, :] * 255
     # Strictly exclude entire arm_R and arm_L (including hanging hands!) from legs!
     legs_fg = cv2.bitwise_and(legs_fg, cv2.bitwise_not(arm_r_mask))
     legs_fg = cv2.bitwise_and(legs_fg, cv2.bitwise_not(arm_l_mask))
+    # Also clamp legs_fg strictly inside outer torso/boot bounds when cape was detected so no stray cape border leaks in!
+    if cape_rgba is not None:
+        legs_fg[:, : max(0, torso_wall_r - 12)] = 0
+        legs_fg[:, min(w, torso_wall_l + 12) :] = 0
     leg_r_mask = np.where(xx < cx, legs_fg, 0).astype(np.uint8)
     leg_l_mask = np.where(xx >= cx, legs_fg, 0).astype(np.uint8)
-    # Keep largest connected component per leg so no stray outer specks leak in
+    # Keep largest connected component per leg (and drop thin 4-6px horizontal cape-hem black outline whiskers!)
     for lm_ref in (leg_r_mask, leg_l_mask):
+        if cape_rgba is not None:
+            opened_l = cv2.morphologyEx(lm_ref, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11)))
+            no_l, ol_lbls, ol_stats, _ = cv2.connectedComponentsWithStats(opened_l, connectivity=8)
+            if no_l > 1:
+                main_ol = 1 + int(np.argmax(ol_stats[1:, cv2.CC_STAT_AREA]))
+                main_ol_dil = cv2.dilate((ol_lbls == main_ol).astype(np.uint8) * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13)))
+                lm_ref[:, :] = cv2.bitwise_and(lm_ref, main_ol_dil)
         n_lc, l_lbls, l_stats, _ = cv2.connectedComponentsWithStats(lm_ref, connectivity=8)
         if n_lc > 1:
             best_l = 1 + int(np.argmax(l_stats[1:, cv2.CC_STAT_AREA]))
@@ -596,13 +696,12 @@ def _segment_body_parts(
     parts["arm_R"], parts["hand_R"], wrist_r_pt = _split_arm_and_hand(parts["arm_R"], (sh_r_x, sh_r_y), hand_r_pt)
     parts["arm_L"], parts["hand_L"], wrist_l_pt = _split_arm_and_hand(parts["arm_L"], (sh_l_x, sh_l_y), hand_l_pt)
 
-    # Split elbows (`arm_R/L` -> `upper_arm_R/L` + `forearm_R/L`) & knees (`leg_R/L` -> `thigh_R/L` + `shin_R/L`)
-    # using the seamless "Outlined-Back / Borderless-Front" ball-joint technique (zero gap or cross-line at 0..130 deg!)
+    # Measure exact elbow & knee bend pivots on the UNBROKEN continuous `arm_R/L` and `leg_R/L` layers!
+    # (NO rigid cuts at elbows or knees! `puppet2d_core.ts` bends each continuous limb mesh smoothly on GPU!)
     def _sample_limb_fill(rgba_img: np.ndarray, mask_bool: np.ndarray, default_rgb: tuple[int, int, int]) -> tuple[int, int, int]:
         pts = rgba_img[:, :, :3][mask_bool]
         if len(pts) < 10:
             return default_rgb
-        # Exclude pure near-black ink (< 28 max channel) so dark navy pants still sample accurately!
         non_ink = pts[np.max(pts, axis=1) > 32]
         if len(non_ink) < 8:
             non_ink = pts
@@ -613,73 +712,33 @@ def _segment_body_parts(
         med = np.median(non_ink[ks == bk], axis=0).astype(int)
         return (int(med[0]), int(med[1]), int(med[2]))
 
-    def _split_limb_joint(
+    def _find_limb_mid_joint(
         limb_rgba: np.ndarray,
         root_pt: tuple[int, int],
         tip_pt: tuple[int, int],
         frac: float,
-    ) -> tuple[np.ndarray, np.ndarray, tuple[int, int]]:
+    ) -> tuple[int, int]:
         lm = limb_rgba[:, :, 3] > 127
-        lys, lxs = np.where(lm)
-        if len(lys) < 50:
-            mid = ((root_pt[0] + tip_pt[0]) // 2, (root_pt[1] + tip_pt[1]) // 2)
-            return limb_rgba, np.zeros_like(limb_rgba), mid
-
+        if int(lm.sum()) < 40:
+            return (int(round(root_pt[0] * (1 - frac) + tip_pt[0] * frac)), int(round(root_pt[1] * (1 - frac) + tip_pt[1] * frac)))
         vx = float(tip_pt[0] - root_pt[0])
         vy = float(tip_pt[1] - root_pt[1])
         vlen = max(1.0, float(np.hypot(vx, vy)))
         ux, uy = vx / vlen, vy / vlen
-        px_v, py_v = -uy, ux
-
         proj_grid = (xx.astype(np.float32) - root_pt[0]) * ux + (yy.astype(np.float32) - root_pt[1]) * uy
         projs = proj_grid[lm]
         p_lo = max(0.0, float(projs.min()))
         p_hi = float(projs.max())
         t_joint = p_lo + (p_hi - p_lo) * frac
-
         band = lm & (np.abs(proj_grid - t_joint) <= 5.0)
         bys, bxs = np.where(band)
-        if len(bxs) < 6:
-            mid = (int(round(root_pt[0] + ux * t_joint)), int(round(root_pt[1] + uy * t_joint)))
-            return limb_rgba, np.zeros_like(limb_rgba), mid
+        if len(bxs) >= 4:
+            return int(round(float(np.mean(bxs)))), int(round(float(np.mean(bys))))
+        return int(round(root_pt[0] + ux * t_joint)), int(round(root_pt[1] + uy * t_joint))
 
-        jx = int(round(float(np.mean(bxs))))
-        jy = int(round(float(np.mean(bys))))
-        joint_pt = (jx, jy)
+    elbow_r_pt = _find_limb_mid_joint(parts["arm_R"], (sh_r_x, sh_r_y), wrist_r_pt, 0.48)
+    elbow_l_pt = _find_limb_mid_joint(parts["arm_L"], (sh_l_x, sh_l_y), wrist_l_pt, 0.48)
 
-        # Measure exact perpendicular tube radius right at the joint!
-        perp_vals = (bxs.astype(np.float32) - jx) * px_v + (bys.astype(np.float32) - jy) * py_v
-        joint_d = max(14.0, float(perp_vals.max() - perp_vals.min() + 1.0))
-        joint_r = max(8, int(round(joint_d * 0.50)))
-        ink_t = max(4, min(7, int(round(joint_d * 0.155))))
-
-        upper_band = lm & (proj_grid >= t_joint - 28.0) & (proj_grid <= t_joint - 4.0)
-        lower_band = lm & (proj_grid >= t_joint + 4.0) & (proj_grid <= t_joint + 28.0)
-        upper_rgb = _sample_limb_fill(limb_rgba, upper_band, (235, 240, 246))
-        lower_rgb = _sample_limb_fill(limb_rgba, lower_band, upper_rgb)
-
-        # 1) Upper segment (BACK): black-outlined circular ball cap centered at joint_pt!
-        upper_out = np.zeros_like(limb_rgba)
-        cv2.circle(upper_out, joint_pt, joint_r, (*ink_col, 255), -1, lineType=cv2.LINE_AA)
-        cv2.circle(upper_out, joint_pt, max(4, joint_r - ink_t), (*upper_rgb, 255), -1, lineType=cv2.LINE_AA)
-        up_m = lm & (proj_grid <= t_joint)
-        upper_out[up_m] = limb_rgba[up_m]
-
-        # 2) Lower segment (FRONT): borderless fill-colored rounded cap centered at joint_pt!
-        #    Blends invisibly at 0 deg straight and lets upper's crisp outlined ball round the outer bend at 45..130 deg!
-        lower_out = np.zeros_like(limb_rgba)
-        cv2.circle(lower_out, joint_pt, max(4, joint_r - ink_t + 1), (*lower_rgb, 255), -1, lineType=cv2.LINE_AA)
-        lo_m = lm & (proj_grid >= t_joint + 2.0)
-        lower_out[lo_m] = limb_rgba[lo_m]
-        # Re-fill inner crease circle over any stray dark corner pixel right inside the joint center!
-        cv2.circle(lower_out, joint_pt, max(3, joint_r - ink_t - 1), (*lower_rgb, 255), -1, lineType=cv2.LINE_AA)
-        return upper_out, lower_out, joint_pt
-
-    # Split arms at elbows (~48% along shoulder->wrist sleeve)
-    parts["upper_arm_R"], parts["forearm_R"], elbow_r_pt = _split_limb_joint(parts["arm_R"], (sh_r_x, sh_r_y), wrist_r_pt, 0.48)
-    parts["upper_arm_L"], parts["forearm_L"], elbow_l_pt = _split_limb_joint(parts["arm_L"], (sh_l_x, sh_l_y), wrist_l_pt, 0.48)
-
-    # Split legs at knees (~48% along hip->foot so boots stay intact on shin_R/L!)
     def _leg_endpoints(leg_rgba: np.ndarray, default_x: int) -> tuple[tuple[int, int], tuple[int, int]]:
         lys, lxs = np.where(leg_rgba[:, :, 3] > 127)
         if len(lys) < 20:
@@ -694,53 +753,51 @@ def _segment_body_parts(
 
     hip_r_pt, foot_r_pt = _leg_endpoints(parts["leg_R"], cx - max(22, int(ch * 0.036)))
     hip_l_pt, foot_l_pt = _leg_endpoints(parts["leg_L"], cx + max(22, int(ch * 0.036)))
-    parts["thigh_R"], parts["shin_R"], knee_r_pt = _split_limb_joint(parts["leg_R"], hip_r_pt, foot_r_pt, 0.46)
-    parts["thigh_L"], parts["shin_L"], knee_l_pt = _split_limb_joint(parts["leg_L"], hip_l_pt, foot_l_pt, 0.46)
+    knee_r_pt = _find_limb_mid_joint(parts["leg_R"], hip_r_pt, foot_r_pt, 0.46)
+    knee_l_pt = _find_limb_mid_joint(parts["leg_L"], hip_l_pt, foot_l_pt, 0.46)
 
-    # Extend both thighs smoothly upward by ~18px behind the torso hem with rounded hip ball caps so wide
-    # running/jumping/kicking leg swings NEVER expose a gap under the jacket hem!
-    for tk, hpt in (("thigh_R", hip_r_pt), ("thigh_L", hip_l_pt)):
-        tr = parts[tk]
+    # Extend both unbroken legs smoothly upward by ~18px behind the torso hem with rounded hip ball caps
+    # so wide running/jumping/kicking leg swings NEVER expose a gap under the jacket/belt hem!
+    for lk, hpt in (("leg_R", hip_r_pt), ("leg_L", hip_l_pt)):
+        tr = parts[lk]
         tm = tr[:, :, 3] > 127
         ys_t, xs_t = np.where(tm)
         if len(xs_t) >= 20:
-            row_mid = int(np.percentile(ys_t, 50))
+            row_mid = int(np.percentile(ys_t, 35))
             xs_m = xs_t[np.abs(ys_t - row_mid) <= 4]
             leg_rad = max(12, int(round((xs_m.max() - xs_m.min() + 1) * 0.50))) if len(xs_m) >= 4 else 18
-            pants_rgb = _sample_limb_fill(tr, tm, (32, 42, 68))
+            upper_leg_m = tm & (yy <= row_mid + 20)
+            pants_rgb = _sample_limb_fill(tr, upper_leg_m, (32, 42, 68))
             hip_cap = np.zeros_like(tr)
             p_top = (hpt[0], max(0, y_hip - 14))
-            p_mid = (hpt[0], min(h - 1, y_hip + 22))
+            p_mid = (hpt[0], min(h - 1, y_crotch + 16))
             ink_lt = max(5, min(7, int(round(leg_rad * 0.28))))
             cv2.line(hip_cap, p_top, p_mid, (*ink_col, 255), thickness=leg_rad * 2, lineType=cv2.LINE_AA)
             cv2.line(hip_cap, p_top, p_mid, (*pants_rgb, 255), thickness=max(8, leg_rad * 2 - ink_lt * 2), lineType=cv2.LINE_AA)
-            # Composite original leg below y_crotch + 4 cleanly over hip cap (erasing horizontal crotch bar completely!)
             hip_cap[tm & (yy >= y_crotch + 4)] = tr[tm & (yy >= y_crotch + 4)]
-            parts[tk] = hip_cap
+            parts[lk] = hip_cap
 
-    # Remove unsplit legacy arm_R/L & leg_R/L from emitted parts so SVG stays light & crisp (12 articulated layers!)
-    for legacy_k in ("arm_R", "arm_L", "leg_R", "leg_L"):
-        parts.pop(legacy_k, None)
+    # Attach extracted cape (`cloak_back`) behind torso & legs when detected!
+    if cape_rgba is not None and int((cape_rgba[:, :, 3] > 127).sum()) > 400:
+        parts["cloak_back"] = cape_rgba
 
     pivots: dict[str, tuple[float, float]] = {
         "hips": (cx / w, y_hip / h),
         "torso": (cx / w, y_hip / h),
+        "cloak_back": (cx / w, sh_y / h),
         "head": (cx / w, y_neck / h),
-        "upper_arm_R": (sh_r_x / w, sh_r_y / h),
-        "upper_arm_L": (sh_l_x / w, sh_l_y / h),
-        "forearm_R": (elbow_r_pt[0] / w, elbow_r_pt[1] / h),
-        "forearm_L": (elbow_l_pt[0] / w, elbow_l_pt[1] / h),
-        "hand_R": (wrist_r_pt[0] / w, wrist_r_pt[1] / h),
-        "hand_L": (wrist_l_pt[0] / w, wrist_l_pt[1] / h),
-        "thigh_R": (hip_r_pt[0] / w, y_hip / h),
-        "thigh_L": (hip_l_pt[0] / w, y_hip / h),
-        "shin_R": (knee_r_pt[0] / w, knee_r_pt[1] / h),
-        "shin_L": (knee_l_pt[0] / w, knee_l_pt[1] / h),
-        # Backward-compatible aliases in report JSON
         "arm_R": (sh_r_x / w, sh_r_y / h),
         "arm_L": (sh_l_x / w, sh_l_y / h),
+        "elbow_R": (elbow_r_pt[0] / w, elbow_r_pt[1] / h),
+        "elbow_L": (elbow_l_pt[0] / w, elbow_l_pt[1] / h),
+        "hand_R": (wrist_r_pt[0] / w, wrist_r_pt[1] / h),
+        "hand_L": (wrist_l_pt[0] / w, wrist_l_pt[1] / h),
         "leg_R": (hip_r_pt[0] / w, y_hip / h),
         "leg_L": (hip_l_pt[0] / w, y_hip / h),
+        "knee_R": (knee_r_pt[0] / w, knee_r_pt[1] / h),
+        "knee_L": (knee_l_pt[0] / w, knee_l_pt[1] / h),
+        "foot_R": (foot_r_pt[0] / w, foot_r_pt[1] / h),
+        "foot_L": (foot_l_pt[0] / w, foot_l_pt[1] / h),
     }
     return parts, pivots
 
@@ -835,10 +892,18 @@ def _detect_and_blank_face(
     fw = max(1, fx1 - fx0)
     fh = max(1, fy1 - fy0)
 
+    # Detect bald/full-skin head (e.g. Saitama where skin fills >72% of head height!):
+    # Protect shiny bald scalp highlights in the top 30% AND calibrate face box strictly to the lower 66% face zone!
+    is_bald_head = (fh / max(1.0, float(hh))) > 0.72
+    face_box_y0 = fy0 + int(fh * 0.30) if is_bald_head else fy0
+    face_box_h = max(1, fy1 - face_box_y0)
+    if is_bald_head:
+        holes[:face_box_y0, :] = 0
+
     # Auto-sample iris/eye color from saturated pixels inside the upper 65% of the interior eye holes
     eye_hex = "#2d86d6"
     hole_upper = holes.copy()
-    hole_upper[fy0 + int(fh * 0.65) :, :] = 0
+    hole_upper[face_box_y0 + int(face_box_h * 0.65) :, :] = 0
     eye_pts = head_rgba[:, :, :3][hole_upper > 0]
     if len(eye_pts) >= 12:
         hsv = cv2.cvtColor(eye_pts.reshape(-1, 1, 3), cv2.COLOR_RGB2HSV).reshape(-1, 3)
@@ -859,16 +924,16 @@ def _detect_and_blank_face(
         + 0.587 * head_rgba[:, :, 1].astype(np.float32)
         + 0.114 * head_rgba[:, :, 2].astype(np.float32)
     )
-    brow_y1 = min(fy1, fy0 + int(fh * 0.40))
+    brow_y1 = min(fy1, face_box_y0 + int(face_box_h * 0.42))
     brow_x0 = fx0 + max(5, int(fw * 0.05))
     brow_x1 = fx1 - max(5, int(fw * 0.05))
     brow_mask = np.zeros((h, w), dtype=np.uint8)
     for rx in range(brow_x0, max(brow_x0, brow_x1)):
-        col_skin = np.where(skin_mask[fy0:brow_y1, rx] > 0)[0]
+        col_skin = np.where(skin_mask[face_box_y0:brow_y1, rx] > 0)[0]
         if len(col_skin) < 4:
             continue
-        top_s = fy0 + int(col_skin.min())
-        bot_s = fy0 + int(col_skin.max())
+        top_s = face_box_y0 + int(col_skin.min())
+        bot_s = face_box_y0 + int(col_skin.max())
         if bot_s - top_s < 6:
             continue
         # Any dark ink/brow stroke strictly between top_s and bot_s in this column is an eyebrow!
@@ -888,13 +953,14 @@ def _detect_and_blank_face(
 
     face_meta = {
         "face_x": round(((fx0 + fx1) * 0.5) / w, 4),
-        "face_y": round(((fy0 + fy1) * 0.5) / h, 4),
+        "face_y": round(((face_box_y0 + fy1) * 0.5) / h, 4),
         "face_w": round(fw / w, 4),
-        "face_h": round(fh / h, 4),
+        "face_h": round(face_box_h / h, 4),
         "skin_color": _rgb_to_hex(skin_rgb),
         "eye_color": eye_hex,
         "ink_color": "#111018",
         "code_face": True,
+        "is_bald_head": is_bald_head,
         "blanked_px": int((blank_mask > 0).sum()),
     }
     return blanked_head, face_meta
@@ -981,16 +1047,13 @@ def _write_debug_sheet(
         cv2.rectangle(vis, (fx0, fy0), (fx1, fy1), (35, 200, 90), 2)
         cv2.putText(vis, "CODE_FACE", (fx0, max(16, fy0 - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (20, 150, 60), 1, cv2.LINE_AA)
 
-    # Right panel: color-coded segmented parts (full 12-layer articulated skeleton with elbows, wrists, and knees!)
+    # Right panel: color-coded segmented parts (unbroken GPU-bendable arms & legs + separate hands + optional cape!)
     palette = {
-        "thigh_R": (70, 105, 205),
-        "shin_R": (95, 145, 240),
-        "thigh_L": (90, 130, 225),
-        "shin_L": (125, 175, 250),
-        "upper_arm_R": (235, 125, 55),
-        "forearm_R": (250, 165, 90),
-        "upper_arm_L": (235, 175, 45),
-        "forearm_L": (250, 210, 95),
+        "cloak_back": (175, 185, 200),
+        "leg_R": (80, 120, 220),
+        "leg_L": (110, 160, 240),
+        "arm_R": (235, 135, 65),
+        "arm_L": (240, 180, 55),
         "torso": (60, 185, 130),
         "hand_R": (230, 70, 95),
         "hand_L": (165, 95, 240),
@@ -1003,8 +1066,8 @@ def _write_debug_sheet(
             right[m] = col
     vis[:, w:] = right
 
-    # Draw joint pivot markers on both panels (skip legacy aliases to keep labels crisp!)
-    skip_labels = {"arm_R", "arm_L", "leg_R", "leg_L", "torso"}
+    # Draw joint pivot markers on both panels (including bendable elbow_R/L & knee_R/L!)
+    skip_labels = {"torso", "cloak_back", "foot_R", "foot_L"}
     for name, (px, py) in pivots.items():
         if name in skip_labels:
             continue
@@ -1067,8 +1130,9 @@ def forge_puppet_svg(
     svg_groups: list[str] = []
     emitted_layers: list[str] = []
     layer_order = (
-        "thigh_R", "shin_R", "thigh_L", "shin_L",
-        "upper_arm_R", "forearm_R", "upper_arm_L", "forearm_L",
+        "cloak_back",
+        "leg_R", "leg_L",
+        "arm_R", "arm_L",
         "torso", "hand_R", "hand_L", "head",
     )
     for layer_id in layer_order:
@@ -1079,12 +1143,22 @@ def forge_puppet_svg(
             continue
         px, py = pivots[layer_id]
         extra = ""
-        if layer_id == "forearm_R":
+        if layer_id == "arm_R":
+            ex, ey = pivots["elbow_R"]
             hx, hy = pivots["hand_R"]
-            extra = f' data-hand-x="{hx:.4f}" data-hand-y="{hy:.4f}"'
-        elif layer_id == "forearm_L":
+            extra = f' data-elbow-x="{ex:.4f}" data-elbow-y="{ey:.4f}" data-hand-x="{hx:.4f}" data-hand-y="{hy:.4f}"'
+        elif layer_id == "arm_L":
+            ex, ey = pivots["elbow_L"]
             hx, hy = pivots["hand_L"]
-            extra = f' data-hand-x="{hx:.4f}" data-hand-y="{hy:.4f}"'
+            extra = f' data-elbow-x="{ex:.4f}" data-elbow-y="{ey:.4f}" data-hand-x="{hx:.4f}" data-hand-y="{hy:.4f}"'
+        elif layer_id == "leg_R":
+            kx, ky = pivots["knee_R"]
+            fx, fy = pivots["foot_R"]
+            extra = f' data-knee-x="{kx:.4f}" data-knee-y="{ky:.4f}" data-foot-x="{fx:.4f}" data-foot-y="{fy:.4f}"'
+        elif layer_id == "leg_L":
+            kx, ky = pivots["knee_L"]
+            fx, fy = pivots["foot_L"]
+            extra = f' data-knee-x="{kx:.4f}" data-knee-y="{ky:.4f}" data-foot-x="{fx:.4f}" data-foot-y="{fy:.4f}"'
         elif layer_id == "head" and face_meta.get("code_face"):
             extra = (
                 f' data-code-face="1"'

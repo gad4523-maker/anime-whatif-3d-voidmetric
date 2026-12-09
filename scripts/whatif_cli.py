@@ -4604,6 +4604,114 @@ def cmd_forge_puppet_svg(args: argparse.Namespace) -> None:
     print(f"Forged 2.5D layered SVG puppet ({len(report['layers'])} layers, {report['tracer']}, {report['svg_bytes']} bytes) -> {report['out_svg']}")
 
 
+def cmd_check_puppet_svg(args: argparse.Namespace) -> None:
+    """Fail-closed validator for Voidmetric unbroken GPU-bendable limb + separate-hands + code-face SVG puppets."""
+    import xml.etree.ElementTree as ET
+
+    svg_path = Path(args.svg).resolve()
+    if not svg_path.is_file():
+        print(f"ERROR: Missing puppet SVG: {svg_path}", file=sys.stderr)
+        raise SystemExit(1)
+
+    svg_text = svg_path.read_text(encoding="utf-8")
+    try:
+        root = ET.fromstring(svg_text)
+    except Exception as exc:
+        print(f"ERROR: Invalid SVG XML ({svg_path}): {exc}", file=sys.stderr)
+        raise SystemExit(1)
+
+    required_layers = (
+        "leg_R", "leg_L",
+        "arm_R", "arm_L",
+        "torso", "hand_R", "hand_L", "head",
+    )
+    groups: dict[str, ET.Element] = {}
+    for el in root.iter():
+        if el.tag.endswith("}g") or el.tag == "g":
+            gid = (el.attrib.get("id") or "").strip()
+            if gid:
+                groups[gid] = el
+
+    failures: list[str] = []
+    pivots: dict[str, tuple[float, float]] = {}
+    bends: dict[str, tuple[float, float]] = {}
+
+    def _read_norm_pair(el: ET.Element, x_attr: str, y_attr: str, label: str) -> tuple[float, float] | None:
+        xs = el.attrib.get(x_attr)
+        ys = el.attrib.get(y_attr)
+        try:
+            vx, vy = float(xs), float(ys)  # type: ignore[arg-type]
+            if not (0.0 <= vx <= 1.0 and 0.0 <= vy <= 1.0):
+                failures.append(f"{label} out of [0..1] range: ({vx}, {vy})")
+                return None
+            return (vx, vy)
+        except Exception:
+            failures.append(f"{label} missing numeric {x_attr}/{y_attr} attributes")
+            return None
+
+    for lid in required_layers:
+        g = groups.get(lid)
+        if g is None:
+            failures.append(f"Missing required unbroken-skeleton layer <g id='{lid}'>")
+            continue
+        has_path = any(c.tag.endswith("}path") or c.tag == "path" for c in g.iter())
+        if not has_path:
+            failures.append(f"Layer <g id='{lid}'> contains no vector <path> elements")
+        p_pair = _read_norm_pair(g, "data-pivot-x", "data-pivot-y", f"Layer '{lid}' pivot")
+        if p_pair is not None:
+            pivots[lid] = p_pair
+        if lid in ("arm_R", "arm_L"):
+            el_pair = _read_norm_pair(g, "data-elbow-x", "data-elbow-y", f"Layer '{lid}' elbow bend")
+            if el_pair is not None:
+                bends[f"elbow_{lid[-1]}"] = el_pair
+            _read_norm_pair(g, "data-hand-x", "data-hand-y", f"Layer '{lid}' hand socket")
+        elif lid in ("leg_R", "leg_L"):
+            kn_pair = _read_norm_pair(g, "data-knee-x", "data-knee-y", f"Layer '{lid}' knee bend")
+            if kn_pair is not None:
+                bends[f"knee_{lid[-1]}"] = kn_pair
+
+    # Enforce 100% code-driven face rule by default (unless --allow-baked-face is explicitly set)
+    head_g = groups.get("head")
+    code_face_ok = False
+    if head_g is not None:
+        cf = (head_g.attrib.get("data-code-face") or "").strip().lower()
+        code_face_ok = cf in {"1", "true"}
+        if not code_face_ok and not getattr(args, "allow_baked_face", False):
+            failures.append("Head layer missing data-code-face='1' (expressions MUST be code-driven, not AI-generated images!)")
+        if code_face_ok:
+            for attr in ("data-face-x", "data-face-y", "data-face-w", "data-face-h", "data-eye-color"):
+                if not head_g.attrib.get(attr):
+                    failures.append(f"Head layer missing required code-face metadata attribute '{attr}'")
+
+    # Verify anatomical vertical ordering of unbroken bendable limb skeleton pivots
+    if all(k in pivots for k in ("head", "arm_R", "hand_R", "torso")) and "elbow_R" in bends and "knee_R" in bends:
+        if not (pivots["head"][1] < pivots["arm_R"][1] < bends["elbow_R"][1] < pivots["hand_R"][1]):
+            failures.append("Invalid arm skeleton vertical order (expected head.y < arm_R.y < elbow_R.y < hand_R.y)")
+        if not (pivots["arm_R"][1] < pivots["torso"][1] < bends["knee_R"][1]):
+            failures.append("Invalid leg skeleton vertical order (expected shoulder.y < hip/torso.y < knee_R.y)")
+
+    status = "PASS" if not failures else "FAIL"
+    report = {
+        "overall_status": status,
+        "svg": str(svg_path),
+        "layer_count": len(groups),
+        "layers": sorted(groups.keys()),
+        "code_face": code_face_ok,
+        "has_cloak": "cloak_back" in groups,
+        "pivots": {k: [round(v[0], 4), round(v[1], 4)] for k, v in pivots.items()},
+        "bends": {k: [round(v[0], 4), round(v[1], 4)] for k, v in bends.items()},
+        "failures": failures,
+    }
+    if getattr(args, "output", None):
+        write_json(Path(args.output).resolve(), report)
+    if failures:
+        print(f"Puppet SVG check FAIL ({len(failures)} failures) -> {svg_path}", file=sys.stderr)
+        for f in failures:
+            print(f"  FAIL: {f}", file=sys.stderr)
+        raise SystemExit(1)
+    print(f"Puppet SVG check PASS ({len(groups)} layers, unbroken GPU-bendable limbs, code_face={code_face_ok}) -> {svg_path}")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="whatif_cli.py", description="Voidmetric Anime What-If 3D Short CLI")
     sub = p.add_subparsers(dest="command", required=True)
@@ -4924,6 +5032,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_ps.add_argument("--debug-png", default="", help="Optional segmentation & pivot debug PNG output")
     p_ps.add_argument("--output", default="", help="Optional JSON report path")
     p_ps.set_defaults(func=cmd_forge_puppet_svg)
+
+    p_cps = sub.add_parser("check-puppet-svg", help="Fail-closed check for unbroken GPU-bendable limb + separate-hands + code-face SVG puppets")
+    p_cps.add_argument("--svg", required=True, help="Path to forged character .svg file")
+    p_cps.add_argument("--allow-baked-face", action="store_true", help="Allow static/image-swapped face instead of code-driven faceplate")
+    p_cps.add_argument("--output", default="", help="Optional JSON report path")
+    p_cps.set_defaults(func=cmd_check_puppet_svg)
 
     return p
 
