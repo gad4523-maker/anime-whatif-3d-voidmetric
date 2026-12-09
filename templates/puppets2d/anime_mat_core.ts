@@ -304,12 +304,18 @@ export function addPart(
   return mesh;
 }
 
-/** Create an sRGB THREE.CanvasTexture drawn deterministically via Canvas2D. */
+/** Create an sRGB THREE.CanvasTexture drawn deterministically via Canvas2D (headless Node-safe for CLI scene evaluation!). */
 export function makeCanvasTex(
   w: number,
   h: number,
   draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void
 ): THREE.CanvasTexture {
+  if (typeof document === "undefined") {
+    const dummy = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    dummy.colorSpace = THREE.SRGBColorSpace;
+    dummy.needsUpdate = true;
+    return dummy as unknown as THREE.CanvasTexture;
+  }
   const cv = document.createElement("canvas");
   cv.width = w;
   cv.height = h;

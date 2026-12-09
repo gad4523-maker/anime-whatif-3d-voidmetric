@@ -4,9 +4,9 @@
 //   WhipBlur (16-tap directional blur on fast whip pans) -> ToneMappingEffect(NEUTRAL) -> GradeEffect ->
 //   FilmOpticsEffect (3-scale 35mm halation, corner CA, C1 tanh shoulder, ragged shockwave ring, film grain) ->
 //   Sakuga Impact Frames / Kanada Wedges / Angular Kite-Bolts -> Karaoke Subtitles!
-import React, { useEffect, useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import * as THREE from "three";
-import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "remotion";
+import { AbsoluteFill, continueRender, delayRender, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import { ThreeCanvas } from "@remotion/three";
 import { useFrame, useThree } from "@react-three/fiber";
 import { EffectComposer } from "@react-three/postprocessing";
@@ -23,6 +23,7 @@ import { createChromaticAO } from "../bridge/ao";
 import { getEpisodeLight } from "./lights";
 import type { LightBlend } from "./lights";
 import { EpisodeWorld } from "./world";
+import { AnimePuppet2D, loadLayeredSVGPuppet } from "./puppet2d_core";
 import {
   HIT_STOPS,
   IMPACT_FRAMES,
@@ -125,9 +126,22 @@ function whipAt(id: number, f: number): [number, number] {
   return computeWhipVelUV(camAt(id, from, a), camAt(id, to, b), 9 / 16, b - a);
 }
 
-const Inner: React.FC<{ id: number; frame: number; msaa: number; preEffects: boolean; vfxDisabled: boolean }> = ({ id, frame: f, msaa, preEffects, vfxDisabled }) => {
+const cachedSvgByPath = new Map<string, Promise<string | null>>();
+function fetchGuestSvgOnce(svgPath: string): Promise<string | null> {
+  if (!cachedSvgByPath.has(svgPath)) {
+    cachedSvgByPath.set(
+      svgPath,
+      fetch(staticFile(svgPath))
+        .then((r) => (r.ok ? r.text() : null))
+        .catch(() => null)
+    );
+  }
+  return cachedSvgByPath.get(svgPath)!;
+}
+
+const Inner: React.FC<{ id: number; frame: number; msaa: number; preEffects: boolean; vfxDisabled: boolean; guestPuppet?: AnimePuppet2D }> = ({ id, frame: f, msaa, preEffects, vfxDisabled, guestPuppet }) => {
   const { camera, scene } = useThree();
-  const world = useMemo(() => new EpisodeWorld(), []);
+  const world = useMemo(() => new EpisodeWorld(guestPuppet), [guestPuppet]);
 
   const fx = useMemo(
     () => ({
@@ -222,6 +236,37 @@ const Inner: React.FC<{ id: number; frame: number; msaa: number; preEffects: boo
 const ShotView: React.FC<{ id: number; alpha: number; frame: number; filter: string; msaa: number; preEffects: boolean; vfxDisabled: boolean }> =
   ({ id, alpha, frame, filter, msaa, preEffects, vfxDisabled }) => {
   const { width, height } = useVideoConfig();
+  const guestSvgPath = (story as { GUEST_SVG_PATH?: string }).GUEST_SVG_PATH;
+  const [guestPuppet, setGuestPuppet] = useState<AnimePuppet2D | undefined>(undefined);
+  const [ready, setReady] = useState(!guestSvgPath);
+  const [handle] = useState(() => (guestSvgPath ? delayRender(`load-guest-svg`) : null));
+
+  useEffect(() => {
+    if (!guestSvgPath || handle === null) return;
+    let alive = true;
+    fetchGuestSvgOnce(guestSvgPath)
+      .then((svgMarkup) => (svgMarkup ? loadLayeredSVGPuppet(svgMarkup, { heightM: 1.74, pxHeight: 1500 }) : undefined))
+      .then((p) => {
+        if (!alive) {
+          p?.dispose();
+          return;
+        }
+        setGuestPuppet(p);
+        setReady(true);
+        continueRender(handle);
+      })
+      .catch(() => {
+        if (alive) {
+          setReady(true);
+          continueRender(handle);
+        }
+      });
+    return () => {
+      alive = false;
+    };
+  }, [guestSvgPath, handle]);
+
+  if (!ready) return <AbsoluteFill style={{ opacity: alpha, background: "#0b0618" }} />;
   return (
     <AbsoluteFill style={{ opacity: alpha, filter }}>
       <ThreeCanvas
@@ -231,7 +276,7 @@ const ShotView: React.FC<{ id: number; alpha: number; frame: number; filter: str
         gl={{ antialias: false, stencil: false, powerPreference: "high-performance", toneMappingExposure: 1.0 }}
         camera={{ fov: 40, near: 0.12, far: 1200 }}
       >
-        <Inner id={id} frame={frame} msaa={msaa} preEffects={preEffects} vfxDisabled={vfxDisabled} />
+        <Inner id={id} frame={frame} msaa={msaa} preEffects={preEffects} vfxDisabled={vfxDisabled} guestPuppet={guestPuppet} />
       </ThreeCanvas>
     </AbsoluteFill>
   );

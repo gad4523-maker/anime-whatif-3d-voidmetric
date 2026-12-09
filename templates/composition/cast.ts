@@ -41,9 +41,9 @@ export class EpisodeCast {
   readonly guest: AnimePuppet2D;
   private blobs: Map<AnimePuppet2D, THREE.Mesh>;
 
-  constructor(parent: THREE.Object3D) {
+  constructor(parent: THREE.Object3D, preloadedGuest?: AnimePuppet2D) {
     this.mc = buildMCPuppet2D({ powerEyes: false, powerColor: EPISODE_POWER_COLOR });
-    this.guest = buildGuestPuppet2D({ intense: false });
+    this.guest = preloadedGuest ?? buildGuestPuppet2D({ intense: false });
     this.mc.root.visible = false;
     this.guest.root.visible = false;
     parent.add(this.mc.root);
@@ -66,8 +66,7 @@ export class EpisodeCast {
   ) {
     puppet.root.visible = true;
     puppet.root.position.set(x, y, z);
-    const sx = puppet.root.scale.x < 0 ? -scale : scale;
-    puppet.root.scale.set(sx, scale, scale);
+    puppet.setSquash(scale, scale);
     puppet.faceCamera(cam);
     const b = this.blobs.get(puppet);
     if (b && blob) {

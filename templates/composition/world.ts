@@ -10,6 +10,7 @@ import { camAt, lightForShot } from "./story";
 import * as story from "./story";
 import type { LightBlend } from "./lights";
 import { EpisodeCast } from "./cast";
+import type { AnimePuppet2D } from "./puppet2d_core";
 import { ANIME_LIGHT } from "./anime_mat_core";
 import { readPlaybackState, readSceneFraming, type ReadSceneAsset, type SceneFraming } from "./scene_framing";
 
@@ -34,8 +35,8 @@ export class EpisodeWorld {
   };
   private fog = new THREE.Fog("#d0e6fc", 24, 280);
 
-  constructor() {
-    this.cast = new EpisodeCast(this.root);
+  constructor(preloadedGuest?: AnimePuppet2D) {
+    this.cast = new EpisodeCast(this.root, preloadedGuest);
 
     this.skyU = {
       c0: { value: new THREE.Color() },
@@ -161,6 +162,7 @@ export class EpisodeWorld {
     cam.fov = C.fov;
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
+    cam.layers.enable(NOINK);
 
     this.vfxRoot.visible = !vfxDisabled;
     this.sky.position.copy(cam.position);

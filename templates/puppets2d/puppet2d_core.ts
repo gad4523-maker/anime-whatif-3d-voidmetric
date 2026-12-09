@@ -504,12 +504,18 @@ export function parseLayeredSVG(svgText: string, filterIds?: string[]): ParsedSV
   return { viewBox, layers, layerIds, pivots, hands, elbows, knees, feet, handColors, fullHeadLayers, faceMeta };
 }
 
-/** Rasterize any standalone SVG markup string into a crisp high-DPI `THREE.CanvasTexture`. */
+/** Rasterize any standalone SVG markup string into a crisp high-DPI `THREE.CanvasTexture` (headless Node safe). */
 export async function rasterizeSVGToTexture(
   svgString: string,
   pxWidth = 1024,
   pxHeight = 1700
 ): Promise<THREE.CanvasTexture> {
+  if (typeof document === "undefined") {
+    const dt = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    dt.colorSpace = THREE.SRGBColorSpace;
+    dt.needsUpdate = true;
+    return dt as unknown as THREE.CanvasTexture;
+  }
   const cv = document.createElement("canvas");
   cv.width = pxWidth;
   cv.height = pxHeight;
@@ -716,12 +722,12 @@ export function applyPuppetPose2D(
     joints.elbowL.rotation.z = 0.68;
   } else if (pose === "shock" || pose === "recoil") {
     joints.hips.position.y = 0.85 * s;
-    joints.torso.rotation.z = -0.05;
-    joints.head.rotation.z = 0.06;
-    joints.armL.rotation.z = 0.62;
-    joints.elbowL.rotation.z = 0.72;
-    joints.armR.rotation.z = -0.62;
-    joints.elbowR.rotation.z = -0.72;
+    joints.torso.rotation.z = -0.04;
+    joints.head.rotation.z = 0.05;
+    joints.armL.rotation.z = 0.36;
+    joints.elbowL.rotation.z = 1.42;
+    joints.armR.rotation.z = -0.36;
+    joints.elbowR.rotation.z = -1.42;
     joints.legR.rotation.z = -0.14;
     joints.kneeR.rotation.z = 0.24;
     joints.legL.rotation.z = 0.14;
@@ -1983,7 +1989,7 @@ export function buildVectorPuppet2D(style: VectorPuppetStyle): AnimePuppet2D {
     ctx.lineJoin = "round";
     ctx.fillStyle = style.jacketColor;
     ctx.beginPath();
-    ctx.roundRect(42, 46, w - 84, h - 70, 52);
+    ctx.roundRect(24, 42, w - 48, h - 66, 56);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = style.shirtColor;
@@ -2026,8 +2032,8 @@ export function buildVectorPuppet2D(style: VectorPuppetStyle): AnimePuppet2D {
       ctx.fill();
       ctx.stroke();
     });
-  mountCard(joints.armL, 0.19 * s, 0.48 * s, [0.02 * s, -0.20 * s, 0.010], makeArmTex(), "armL_card");
-  mountCard(joints.armR, 0.19 * s, 0.48 * s, [-0.02 * s, -0.20 * s, 0.010], makeArmTex(), "armR_card");
+  mountCard(joints.armL, 0.20 * s, 0.48 * s, [-0.015 * s, -0.18 * s, 0.010], makeArmTex(), "armL_card");
+  mountCard(joints.armR, 0.20 * s, 0.48 * s, [0.015 * s, -0.18 * s, 0.010], makeArmTex(), "armR_card");
 
   // 4. Expressive Head Card (live cached textures per expr/blink/mouth/form!)
   const headCache = new Map<string, THREE.CanvasTexture>();

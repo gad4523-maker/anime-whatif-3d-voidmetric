@@ -45,8 +45,12 @@ const BASE_LIGHT: EpisodeLightPreset = {
   },
 };
 
+export type EpisodeLightOverrides = Omit<Partial<EpisodeLightPreset>, "grade"> & {
+  grade?: Partial<GradeParams>;
+};
+
 /** Build ANY bespoke episode lighting mood by overriding only the physical properties you want to customize! */
-export function makeLightPreset(overrides: Partial<EpisodeLightPreset> = {}): EpisodeLightPreset {
+export function makeLightPreset(overrides: EpisodeLightOverrides = {}): EpisodeLightPreset {
   return {
     ...BASE_LIGHT,
     ...overrides,

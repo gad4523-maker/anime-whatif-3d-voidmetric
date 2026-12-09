@@ -6,17 +6,19 @@
 //   f4: Guest Live Facial Expressions Sheet A (SMIRK | GRIN | SHOUT | SHOCK)
 //   f5: Guest Live Facial Expressions Sheet B (INTENSE | SERIOUS | WINCE | SMUG CLOSED)
 //   f6: Hand-Grip & Back-Prop Socket Alignment (3D Signature Weapons / Wheels on 2.5D Puppets!)
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import * as THREE from "three";
-import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "remotion";
+import { AbsoluteFill, continueRender, delayRender, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import { ThreeCanvas } from "@remotion/three";
 import { useThree } from "@react-three/fiber";
 import { EffectComposer } from "@react-three/postprocessing";
 import { BlendFunction, BloomEffect, ToneMappingEffect, ToneMappingMode } from "postprocessing";
 import { NOINK } from "../bridge/ink";
 import { ANIME_LIGHT } from "./anime_mat_core";
+import { AnimePuppet2D, loadLayeredSVGPuppet } from "./puppet2d_core";
 import { buildGuestPuppet2D } from "./puppet2d_guest";
 import { buildMCPuppet2D } from "./puppet2d_mc";
+import * as story from "./story";
 
 const STUDIO_MSAA = {{MSAA_SAMPLES}};
 
@@ -53,11 +55,20 @@ function makePedestal(radius = 0.62, ringColor = "#9d2cff"): THREE.Group {
   return g;
 }
 
-const StudioScene: React.FC = () => {
+const StudioScene: React.FC<{ guestPuppets: AnimePuppet2D[] }> = ({ guestPuppets }) => {
   const f = useCurrentFrame();
   const { camera } = useThree();
 
   const world = useMemo(() => {
+    let guestCursor = 0;
+    const nextGuest = (opts: Parameters<typeof buildGuestPuppet2D>[0] = {}) => {
+      const p = guestPuppets[guestCursor++];
+      if (p) {
+        if (opts.expr) p.setExpr(opts.expr, 0, false, false);
+        return p;
+      }
+      return buildGuestPuppet2D(opts);
+    };
     const root = new THREE.Group();
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(36, 36),
@@ -97,23 +108,23 @@ const StudioScene: React.FC = () => {
         p.position.x = x;
         s.add(p);
       });
-      const g1 = buildGuestPuppet2D({ intense: false });
+      const g1 = nextGuest({ intense: false });
       g1.setPose("idle", 0);
       g1.root.position.set(xs[0], 0, 0);
       s.add(g1.root);
 
-      const g2 = buildGuestPuppet2D({ intense: true });
+      const g2 = nextGuest({ intense: true });
       g2.setPose("power_point", 0.2);
       g2.root.position.set(xs[1], 0, 0);
       s.add(g2.root);
 
-      const g3 = buildGuestPuppet2D({ intense: false });
+      const g3 = nextGuest({ intense: false });
       g3.setPose("punch", 0.45);
       g3.setFlipX(true);
       g3.root.position.set(xs[2], 0, 0);
       s.add(g3.root);
 
-      const g4 = buildGuestPuppet2D({ intense: true });
+      const g4 = nextGuest({ intense: true });
       g4.setPose("slump", 0);
       g4.setExpr("serious", 0, false, false);
       g4.setSaturation(0.08);
@@ -124,12 +135,12 @@ const StudioScene: React.FC = () => {
     // Stage 1: Guest Dual Extreme Face Close-Ups
     {
       const s = stages[1];
-      const gL = buildGuestPuppet2D({ intense: false, expr: "smirk" });
+      const gL = nextGuest({ intense: false, expr: "smirk" });
       gL.setPose("idle", 0);
       gL.root.position.set(-0.42, 0, 0);
       s.add(gL.root);
 
-      const gR = buildGuestPuppet2D({ intense: true, expr: "intense", form: "awakened" });
+      const gR = nextGuest({ intense: true, expr: "intense", form: "awakened" });
       gR.setPose("idle", 0.1);
       gR.root.position.set(0.42, 0, 0);
       s.add(gR.root);
@@ -173,7 +184,7 @@ const StudioScene: React.FC = () => {
     {
       const s = stages[3];
       s.add(makePedestal(1.75, "#b438ff"));
-      const guest = buildGuestPuppet2D({ intense: false });
+      const guest = nextGuest({ intense: false });
       guest.setPose("power_point", 0.2);
       guest.root.position.set(-0.62, 0, 0.05);
       s.add(guest.root);
@@ -193,7 +204,7 @@ const StudioScene: React.FC = () => {
       const s = stages[stIdx];
       const xs = [-0.90, -0.30, 0.30, 0.90];
       exprs.forEach((ex, i) => {
-        const g = buildGuestPuppet2D({ intense: false });
+        const g = nextGuest({ intense: false });
         g.setPose("idle", 0);
         g.setExpr(ex, 0, false, false);
         g.root.position.set(xs[i], 0, 0);
@@ -204,7 +215,7 @@ const StudioScene: React.FC = () => {
     // Stage 6: Hand-Grip & Back-Prop Socket Alignment Showcase
     {
       const s = stages[6];
-      const gCombat = buildGuestPuppet2D({ intense: true });
+      const gCombat = nextGuest({ intense: true });
       gCombat.setPose("sword_guard", 0.2);
       gCombat.root.position.set(-0.48, 0, 0);
       s.add(gCombat.root);
@@ -216,7 +227,7 @@ const StudioScene: React.FC = () => {
     }
 
     return { root, stages };
-  }, []);
+  }, [guestPuppets]);
 
   const idx = Math.max(0, Math.min(6, f));
   world.stages.forEach((sg, i) => {
@@ -307,7 +318,41 @@ const LABELS: { title: string; cols: string[] }[] = [
 export const CastSheet3D: React.FC = () => {
   const f = useCurrentFrame();
   const { width, height } = useVideoConfig();
+  const guestSvgPath = (story as { GUEST_SVG_PATH?: string }).GUEST_SVG_PATH;
+  const [guestPuppets, setGuestPuppets] = useState<AnimePuppet2D[]>(() => []);
+  const [ready, setReady] = useState(!guestSvgPath);
+  const [handle] = useState(() => (guestSvgPath ? delayRender("Load CastSheet3D forged guest SVG") : null));
+
+  useEffect(() => {
+    if (!guestSvgPath || handle === null) return;
+    let alive = true;
+    fetch(staticFile(guestSvgPath))
+      .then((r) => (r.ok ? r.text() : null))
+      .then((svgMarkup) =>
+        svgMarkup
+          ? Promise.all(Array.from({ length: 16 }, () => loadLayeredSVGPuppet(svgMarkup, { heightM: 1.74, pxHeight: 1500 })))
+          : []
+      )
+      .then((list) => {
+        if (alive) {
+          setGuestPuppets(list);
+          setReady(true);
+          continueRender(handle);
+        }
+      })
+      .catch(() => {
+        if (alive) {
+          setReady(true);
+          continueRender(handle);
+        }
+      });
+    return () => {
+      alive = false;
+    };
+  }, [guestSvgPath, handle]);
+
   const meta = LABELS[Math.max(0, Math.min(LABELS.length - 1, f))];
+  if (!ready) return <AbsoluteFill style={{ background: "#0b0716" }} />;
   return (
     <AbsoluteFill style={{ background: "#0b0716" }}>
       <ThreeCanvas
@@ -317,7 +362,7 @@ export const CastSheet3D: React.FC = () => {
         gl={{ antialias: false, stencil: false, powerPreference: "high-performance", toneMappingExposure: 1.0 }}
         camera={{ fov: 34, near: 0.1, far: 150 }}
       >
-        <StudioScene />
+        <StudioScene guestPuppets={guestPuppets} />
       </ThreeCanvas>
       <div
         style={{
