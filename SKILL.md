@@ -15,7 +15,7 @@ description: >-
    gates (`check-reviewer`), multi-worker pixel parity (`check-worker-parity`),
    <8 GB RTX VRAM discipline, and strict `input_sealed` vs `release_approved`
    manifest sealing.
- ---
+---
 
 # Anime What-If 2.5D/3D Short — Voidmetric `v8.3` Pure Code-Drawn Original Artstyle (`artstyle_reference_master.jpg`), Original Anime 3D Worlds & Local AI Audio Pipeline
 
