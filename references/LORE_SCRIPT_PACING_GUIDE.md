@@ -12,7 +12,7 @@
 | Tier 2 | Official canon anime or film adaptation | Use for adaptation-specific claims and depiction. Record a divergence when it changes activation, scope, cost, feat, or limitation. A licensed release alone does not establish that a side story shares the chosen continuity. |
 | Tier 3 | Filler outside the chosen continuity, fan-wiki speculation, powerscaling, summaries and unsourced snippets | Follow leads back to the work and omit unsupported lore. |
 
-Record each unadapted reveal before drafting. The default full-canon policy allows flagged material. Under an adapted-only policy, remove disabled spoilers from narration, visuals, captions, thumbnail and production prompts before approval. Recheck the cutoff if releases change during production.
+**Channel Spoiler Policy (LOCKED):** Full up-to-date canon (including all unadapted manga, manhwa, and light-novel spoilers) is **ALWAYS ALLOWED by default**. Do **NOT** pause or ask the user about spoilers. Only restrict to adapted-only if the user explicitly requests anime-only for that specific episode.
 
 ## 2. Build and challenge the evidence
 

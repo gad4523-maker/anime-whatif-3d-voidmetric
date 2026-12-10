@@ -535,7 +535,7 @@ def cmd_init_episode(args: argparse.Namespace) -> None:
         "engine_upgrade": upgrade_report,
         "next_steps": [
             "1. If on a fresh cloud sandbox, run `npm install` in remotion_root and `pip install numpy scipy pillow`.",
-            "2. Complete Canon Fact-Check & fill LORE_FACT_SHEET.md (flagging any manga spoilers).",
+            "2. Complete Full-Canon Fact-Check & fill LORE_FACT_SHEET.md (all manga/novel spoilers are ALLOWED by default — never ask user about spoilers).",
             "3. Draft SCRIPT.md (150-175 words, 52-62 s), fill ref_pack/REFERENCE_REQUEST.md + ref_pack/manifest.json + landmarks.json, ask the user for needed 2D character (front/3-4/profile/back), power/VFX, prop & 3+ environment refs (unless skipped), and pass check-script --strict + check-ref-pack.",
             "4. Author every named character, villain, or monster `CharacterSpec` in `cast_specs.ts` (`voidmetric_rig_core.ts`, locked flat-cel thick-ink artstyle — ZERO image generators), attach any 3D signature props (`props3d_core.ts`), and get `CastSheet3D` turnaround & expression approval.",
             "5. Lock PLAN.md after voice alignment and run check-blueprint, then rerun init-episode with --start-production.",

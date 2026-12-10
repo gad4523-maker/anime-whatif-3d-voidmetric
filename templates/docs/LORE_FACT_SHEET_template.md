@@ -38,12 +38,11 @@ Give every spoken clause from `SCRIPT.md` a stable identifier: `C01` for canon f
 
 ## 4. Unadapted Spoiler Toggle
 
-Set the user’s spoiler policy and record it before script approval. Full canon can be researched under either policy. Use checked items in the episode only when the selected policy allows them.
+Channel default: **Full canon — all manga/manhwa/light-novel spoilers are ALLOWED automatically (do NOT ask the user about spoilers)**. Only restrict spoilers if the user explicitly requests anime-only for this episode.
 
-- **Spoiler policy:** [Include flagged material or adapted-only, with the user's instruction if supplied]
-- **Adaptation cutoff:** [Last released official episode/film checked and date]
-- [ ] [Spoiler ID, chapter/volume, plain-language warning, and the claim IDs it affects]
-- [ ] [Confirm disabled spoilers are absent from narration, on-screen text, imagery and thumbnail]
+- **Spoiler policy:** Full canon — all manga/novel spoilers ALLOWED by default (channel policy; do not ask user).
+- **Adaptation cutoff:** Full canon (unrestricted — latest released manga/novel chapter/volume checked on working date)
+- [x] Full-canon manga/novel spoilers enabled automatically per channel policy (no user confirmation required).
 
 ## 5. What-If Real-World Consequence Extrapolations
 
