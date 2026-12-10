@@ -1,0 +1,384 @@
+{
+  "schema_version": 1,
+  "slug": "asta-anti-magic",
+  "sources": [
+    {
+      "id": "asta_manga_ch1_base",
+      "subject": "Asta base appearance, Hage Village Grimoire Tower, and Demon-Slayer Sword debut",
+      "locator": "Black Clover Manga Ch. 1 (VIZ Shonen Jump edition https://www.viz.com/shonenjump/chapters/black-clover)",
+      "canon_tier": "primary_manga",
+      "view_status": "observed",
+      "permitted_use": "link_only"
+    },
+    {
+      "id": "asta_guidebook_vol16_5_profile",
+      "subject": "Asta official 155 cm height, compact stocky build, and Black Bulls profile",
+      "locator": "Black Clover Official Guidebook: Book of Magic (Vol. 16.5, Shueisha) & Vol. 1 Character Profile",
+      "canon_tier": "databook_official",
+      "view_status": "observed",
+      "permitted_use": "link_only"
+    },
+    {
+      "id": "asta_black_form_ch97_98",
+      "subject": "Witch Queen zero-mana mutation diagnosis, Black Asta half-demon form, and stamina recoil",
+      "locator": "Black Clover Manga Ch. 97-101 (VIZ Shonen Jump edition https://www.viz.com/shonenjump/chapters/black-clover)",
+      "canon_tier": "primary_manga",
+      "view_status": "observed",
+      "permitted_use": "link_only"
+    },
+    {
+      "id": "liebe_grimoire_ch268_270",
+      "subject": "Liebe character design, Licita sealing Liebe into the five-leaf grimoire, and Devil-Binding Ritual",
+      "locator": "Black Clover Manga Ch. 268-270 (VIZ Shonen Jump edition https://www.viz.com/shonenjump/chapters/black-clover)",
+      "canon_tier": "primary_manga",
+      "view_status": "observed",
+      "permitted_use": "link_only"
+    },
+    {
+      "id": "demon_slayer_sword_ch1_ch22",
+      "subject": "Demon-Slayer Sword iron mass, spell-negating edge, and Julius Novachrono mana-drain test",
+      "locator": "Black Clover Manga Ch. 1 & Ch. 22 (VIZ Shonen Jump edition https://www.viz.com/shonenjump/chapters/black-clover)",
+      "canon_tier": "primary_manga",
+      "view_status": "observed",
+      "permitted_use": "link_only"
+    },
+    {
+      "id": "black_clover_anime_ep1_ep63_ep170",
+      "subject": "Black Clover TV Anime color palette, Black Asta aura optics, and Liebe reveal reference",
+      "locator": "Black Clover TV Anime Ep. 1, Ep. 20, Ep. 63, Ep. 170 (Crunchyroll https://www.crunchyroll.com/series/GRE50KV36/black-clover)",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "link_only"
+    },
+    {
+      "id": "channel_mc_rig_locked",
+      "subject": "Locked Voidmetric Channel MC 3D rig (1.74 m)",
+      "locator": "Voidmetric internal locked Channel MC rig",
+      "canon_tier": "editorial_summary",
+      "view_status": "observed",
+      "permitted_use": "release_allowed",
+      "local_path": "src/videos/asta-anti-magic/rig3d_mc.ts",
+      "sha256": "404ab151bed02b020c5467e200c3d7c11a1295ee84d81fd3d7b86bee3ab15020"
+    },
+    {
+      "id": "ref_characters_asta_asta_back_png",
+      "subject": "User-supplied Black Clover private_study reference (characters/asta/asta_back.png)",
+      "locator": "Black_Clover_Reference_Pack.zip -> characters/asta/asta_back.png",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "f951b64a0cf9a96d9ca8c12d26c61d10dc2dd4a7799ae397abbdf4c884b27c22",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_characters_asta_asta_front_png",
+      "subject": "User-supplied Black Clover private_study reference (characters/asta/asta_front.png)",
+      "locator": "Black_Clover_Reference_Pack.zip -> characters/asta/asta_front.png",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "b88d4701230636b51d1811169edef6583519f7fabb40f0bbb62e4f20f2b496ab",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_characters_asta_asta_front_right_three_quarter_png",
+      "subject": "User-supplied Black Clover private_study reference (characters/asta/asta_front_right_three_quarter.png)",
+      "locator": "Black_Clover_Reference_Pack.zip -> characters/asta/asta_front_right_three_quarter.png",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "ef4957a32e396bf0c1a0561791241dc773d46279bfaeaa0c958b9a3b6a5726d5",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_characters_asta_asta_right_profile_png",
+      "subject": "User-supplied Black Clover private_study reference (characters/asta/asta_right_profile.png)",
+      "locator": "Black_Clover_Reference_Pack.zip -> characters/asta/asta_right_profile.png",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "960381c650eb38db4fd3ac5326474c4b8e24dc00607bd54a2583ece016f158db",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_characters_asta_black_asta_black_back_png",
+      "subject": "User-supplied Black Clover private_study reference (characters/asta_black/asta_black_back.png)",
+      "locator": "Black_Clover_Reference_Pack.zip -> characters/asta_black/asta_black_back.png",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "73c5a5a159a645f0c9aeefac20a91ff54525984226680f46a4d84ee46623db1f",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_characters_asta_black_asta_black_front_png",
+      "subject": "User-supplied Black Clover private_study reference (characters/asta_black/asta_black_front.png)",
+      "locator": "Black_Clover_Reference_Pack.zip -> characters/asta_black/asta_black_front.png",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "6edee36783976de6260e3a8c82d60e95a6610d6dd8ec41566e648154d86f6765",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_characters_asta_black_asta_black_front_right_three_quarter_png",
+      "subject": "User-supplied Black Clover private_study reference (characters/asta_black/asta_black_front_right_three_quarter.png)",
+      "locator": "Black_Clover_Reference_Pack.zip -> characters/asta_black/asta_black_front_right_three_quarter.png",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "11b4270a1495458c18f405598a35f4ccc27c28e8742980f5c4cacf285564e3d7",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_characters_asta_black_asta_black_right_profile_png",
+      "subject": "User-supplied Black Clover private_study reference (characters/asta_black/asta_black_right_profile.png)",
+      "locator": "Black_Clover_Reference_Pack.zip -> characters/asta_black/asta_black_right_profile.png",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "db3836c4619124eae989827872aa8a23ef11203a0c76573afadf207c56bb0483",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_characters_liebe_liebe_back_png",
+      "subject": "User-supplied Black Clover private_study reference (characters/liebe/liebe_back.png)",
+      "locator": "Black_Clover_Reference_Pack.zip -> characters/liebe/liebe_back.png",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "b12ba8f0610e3547946285b4025e097b51f5364997ff125ca01b29c2eb6d6bd2",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_characters_liebe_liebe_front_png",
+      "subject": "User-supplied Black Clover private_study reference (characters/liebe/liebe_front.png)",
+      "locator": "Black_Clover_Reference_Pack.zip -> characters/liebe/liebe_front.png",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "d79ba2646828d32ec378027a62701d58a29d16d4ca21e84f83934460193ce37d",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_characters_liebe_liebe_front_right_three_quarter_png",
+      "subject": "User-supplied Black Clover private_study reference (characters/liebe/liebe_front_right_three_quarter.png)",
+      "locator": "Black_Clover_Reference_Pack.zip -> characters/liebe/liebe_front_right_three_quarter.png",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "0180cb9b06bfd43fd595071f9890b0457ae610db8693288757ee9ad9368172a6",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_characters_liebe_liebe_right_profile_png",
+      "subject": "User-supplied Black Clover private_study reference (characters/liebe/liebe_right_profile.png)",
+      "locator": "Black_Clover_Reference_Pack.zip -> characters/liebe/liebe_right_profile.png",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "523be299c1bd5aa36aa7d10b37b3509d676f866525a80211230b98befc7c28c9",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_gifs_characters_asta_black_four_view_reference_gif",
+      "subject": "User-supplied Black Clover private_study reference (gifs/characters/asta_black_four_view_reference.gif)",
+      "locator": "Black_Clover_Reference_Pack.zip -> gifs/characters/asta_black_four_view_reference.gif",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "ab512c45cdfe8916861b0f5236bc6da1c8b76054fc15d5083d3a17da59a1d8df",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_gifs_characters_asta_four_view_reference_gif",
+      "subject": "User-supplied Black Clover private_study reference (gifs/characters/asta_four_view_reference.gif)",
+      "locator": "Black_Clover_Reference_Pack.zip -> gifs/characters/asta_four_view_reference.gif",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "bfa3c81b8cc05847bc31c1d0a58088a59e7cdbe3c7bfbfb492c09a5db83f5d96",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_gifs_characters_liebe_four_view_reference_gif",
+      "subject": "User-supplied Black Clover private_study reference (gifs/characters/liebe_four_view_reference.gif)",
+      "locator": "Black_Clover_Reference_Pack.zip -> gifs/characters/liebe_four_view_reference.gif",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "c84c1d9ad6a78637b10b9cb0b34912a7df106b1be324a60ef29df0552e8987a6",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_gifs_props_demon_slayer_sword_turntable_gif",
+      "subject": "User-supplied Black Clover private_study reference (gifs/props/demon_slayer_sword_turntable.gif)",
+      "locator": "Black_Clover_Reference_Pack.zip -> gifs/props/demon_slayer_sword_turntable.gif",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "3157cdbf6d8493c21bdf631d7d2ed683e8e08a5b028584ce458dd4207b8b6954",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_gifs_props_five_leaf_clover_grimoire_open_close_gif",
+      "subject": "User-supplied Black Clover private_study reference (gifs/props/five_leaf_clover_grimoire_open_close.gif)",
+      "locator": "Black_Clover_Reference_Pack.zip -> gifs/props/five_leaf_clover_grimoire_open_close.gif",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "d10be333f291fa019b7b016596ff283652904d5f3b0b3abcfeb2ee9cad5f3789",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_gifs_sets_zone_01_hage_grimoire_tower_gif",
+      "subject": "User-supplied Black Clover private_study reference (gifs/sets/zone_01_hage_grimoire_tower.gif)",
+      "locator": "Black_Clover_Reference_Pack.zip -> gifs/sets/zone_01_hage_grimoire_tower.gif",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "5bdd217de027abbbbce150ce9e66bbcba08cbf29fccc1b8252435b7bae2fd7bf",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_gifs_sets_zone_02_black_bulls_training_yard_gif",
+      "subject": "User-supplied Black Clover private_study reference (gifs/sets/zone_02_black_bulls_training_yard.gif)",
+      "locator": "Black_Clover_Reference_Pack.zip -> gifs/sets/zone_02_black_bulls_training_yard.gif",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "49c56fd319193b3da3d9bf8c5a75dc71b17ede50e5633bff1419387629fdf8b3",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_gifs_sets_zone_03_grimoire_inner_void_gif",
+      "subject": "User-supplied Black Clover private_study reference (gifs/sets/zone_03_grimoire_inner_void.gif)",
+      "locator": "Black_Clover_Reference_Pack.zip -> gifs/sets/zone_03_grimoire_inner_void.gif",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "f2916ed57cf03b05060deb3cadf567996d521a20dfce0a7f606d34fabd7238e5",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_gifs_sets_zone_04_clover_rocky_battlefield_gif",
+      "subject": "User-supplied Black Clover private_study reference (gifs/sets/zone_04_clover_rocky_battlefield.gif)",
+      "locator": "Black_Clover_Reference_Pack.zip -> gifs/sets/zone_04_clover_rocky_battlefield.gif",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "b55326915823b0aed55b6f58e88d289c08f3ac4dca3ad8cdd2237f4707794064",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_gifs_vfx_anti_magic_jagged_aura_spell_negation_slash_gif",
+      "subject": "User-supplied Black Clover private_study reference (gifs/vfx/anti_magic_jagged_aura_spell_negation_slash.gif)",
+      "locator": "Black_Clover_Reference_Pack.zip -> gifs/vfx/anti_magic_jagged_aura_spell_negation_slash.gif",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "f876721da61c77a06b8c017b9d937661003e47e027ee675756b859c346c0fa77",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_gifs_vfx_black_asta_half_body_plating_recoil_shatter_gif",
+      "subject": "User-supplied Black Clover private_study reference (gifs/vfx/black_asta_half_body_plating_recoil_shatter.gif)",
+      "locator": "Black_Clover_Reference_Pack.zip -> gifs/vfx/black_asta_half_body_plating_recoil_shatter.gif",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "76fe69c93b64541865036765b5b3ac5086ae95541596918cd69e68e389d48538",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_gifs_vfx_five_leaf_grimoire_ejection_mana_siphon_gif",
+      "subject": "User-supplied Black Clover private_study reference (gifs/vfx/five_leaf_grimoire_ejection_mana_siphon.gif)",
+      "locator": "Black_Clover_Reference_Pack.zip -> gifs/vfx/five_leaf_grimoire_ejection_mana_siphon.gif",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "d9426c80cf1d6b1a5390b1c7e55da4a6c22a61e7b5513fcb52e61ca441d88463",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_props_demon_slayer_sword_png",
+      "subject": "User-supplied Black Clover private_study reference (props/demon_slayer_sword.png)",
+      "locator": "Black_Clover_Reference_Pack.zip -> props/demon_slayer_sword.png",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "4602ece8fda57d9b04e3c48d88a9e4a94671f18f6cf0bcafd274fa95d1526219",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_props_five_leaf_clover_grimoire_png",
+      "subject": "User-supplied Black Clover private_study reference (props/five_leaf_clover_grimoire.png)",
+      "locator": "Black_Clover_Reference_Pack.zip -> props/five_leaf_clover_grimoire.png",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "05599d3437329134078332d3e38eab4a7b68db8e921998aa33373b95d523cc0c",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_props_prop_attachment_poses_png",
+      "subject": "User-supplied Black Clover private_study reference (props/prop_attachment_poses.png)",
+      "locator": "Black_Clover_Reference_Pack.zip -> props/prop_attachment_poses.png",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "960b29127f7b39fd7a0f6f70926f42fb4c73826557c6fe7111acd8d820c8331b",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_README_md",
+      "subject": "User-supplied Black Clover private_study reference (README.md)",
+      "locator": "Black_Clover_Reference_Pack.zip -> README.md",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "d1ac1345334b1fab318f71aa57f20bb9b1134a44bcf429c1bc4257daaeff4bc5",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_sets_zone_01_hage_grimoire_tower_png",
+      "subject": "User-supplied Black Clover private_study reference (sets/zone_01_hage_grimoire_tower.png)",
+      "locator": "Black_Clover_Reference_Pack.zip -> sets/zone_01_hage_grimoire_tower.png",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "120c38d5af4cbb2ab02ac2f7ac07e1a64adc392c69f2661357972f8d00be3b6d",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_sets_zone_02_black_bulls_training_yard_png",
+      "subject": "User-supplied Black Clover private_study reference (sets/zone_02_black_bulls_training_yard.png)",
+      "locator": "Black_Clover_Reference_Pack.zip -> sets/zone_02_black_bulls_training_yard.png",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "64e106a8803d8ab8ef52e385745eaef96201a6288c19af16d286e27b129eb4e3",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_sets_zone_03_grimoire_inner_void_png",
+      "subject": "User-supplied Black Clover private_study reference (sets/zone_03_grimoire_inner_void.png)",
+      "locator": "Black_Clover_Reference_Pack.zip -> sets/zone_03_grimoire_inner_void.png",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "66b2c7ff57781622753659b51252b3b64ac1ce345fef269d1b54f087beb662b7",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    },
+    {
+      "id": "ref_sets_zone_04_clover_rocky_battlefield_png",
+      "subject": "User-supplied Black Clover private_study reference (sets/zone_04_clover_rocky_battlefield.png)",
+      "locator": "Black_Clover_Reference_Pack.zip -> sets/zone_04_clover_rocky_battlefield.png",
+      "canon_tier": "primary_anime",
+      "view_status": "observed",
+      "permitted_use": "private_study",
+      "sha256": "d55f18c187bb40465ace075e76b298455b168162629f68d415f05bf29be33741",
+      "notes": "Study-only visual reference inspected locally; excluded from release bundles and never baked into 3D textures or assets."
+    }
+  ]
+}

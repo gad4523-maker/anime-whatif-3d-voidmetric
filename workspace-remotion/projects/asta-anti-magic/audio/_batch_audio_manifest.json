@@ -1,0 +1,81 @@
+{
+  "items": [
+    {
+      "engine": "moss-sfx",
+      "prompt": "Close dry acoustic fizzle of failed magic in a stone tower, brittle hollow air puff and dead dust settle, zero low-end boom, 48 kHz mono-centered transient.",
+      "negative_prompt": "low quality, muffled, speech, voices, music",
+      "duration": 3.0,
+      "steps": 50,
+      "cfg": 4.5,
+      "seed": 42,
+      "output": "F:\\burgess\\anime-whatif-3d-voidmetric\\workspace-remotion\\projects\\asta-anti-magic\\audio\\sfx\\mana_fizzle_empty.wav",
+      "skip_existing": false
+    },
+    {
+      "engine": "moss-sfx",
+      "prompt": "Crisp heavy leather-bound tome snapping open with rapid fluttering parchment pages and a dark low resonant chime, stone hall tail, 48 kHz stereo.",
+      "negative_prompt": "low quality, muffled, speech, voices, music",
+      "duration": 3.0,
+      "steps": 50,
+      "cfg": 4.5,
+      "seed": 42,
+      "output": "F:\\burgess\\anime-whatif-3d-voidmetric\\workspace-remotion\\projects\\asta-anti-magic\\audio\\sfx\\grimoire_snap_open.wav",
+      "skip_existing": false
+    },
+    {
+      "engine": "moss-sfx",
+      "prompt": "Massive rusted iron broadsword dropping tip-first onto flagstones and scraping heavily across rough cobbles, metallic ring damped by weight, 48 kHz.",
+      "negative_prompt": "low quality, muffled, speech, voices, music",
+      "duration": 3.0,
+      "steps": 50,
+      "cfg": 4.5,
+      "seed": 42,
+      "output": "F:\\burgess\\anime-whatif-3d-voidmetric\\workspace-remotion\\projects\\asta-anti-magic\\audio\\sfx\\greatsword_iron_drag_slam.wav",
+      "skip_existing": false
+    },
+    {
+      "engine": "moss-sfx",
+      "prompt": "Eerie hollow vacuum-like energy siphon pulsing downward in pitch, dry black-static crackle pulling bright chimes into silence, 48 kHz stereo.",
+      "negative_prompt": "low quality, muffled, speech, voices, music",
+      "duration": 3.0,
+      "steps": 50,
+      "cfg": 4.5,
+      "seed": 42,
+      "output": "F:\\burgess\\anime-whatif-3d-voidmetric\\workspace-remotion\\projects\\asta-anti-magic\\audio\\sfx\\mana_drain_hum.wav",
+      "skip_existing": false
+    },
+    {
+      "engine": "moss-sfx",
+      "prompt": "Heavy greatsword air-cleave colliding with crystalline magic energy, sharp black-lightning snap shattering a bright spell into silence, 48 kHz stereo.",
+      "negative_prompt": "low quality, muffled, speech, voices, music",
+      "duration": 3.0,
+      "steps": 50,
+      "cfg": 4.5,
+      "seed": 42,
+      "output": "F:\\burgess\\anime-whatif-3d-voidmetric\\workspace-remotion\\projects\\asta-anti-magic\\audio\\sfx\\antimagic_slash_negate.wav",
+      "skip_existing": false
+    },
+    {
+      "engine": "moss-sfx",
+      "prompt": "Sudden jagged rush of dark wind, snapping bone-like plates, and aggressive crimson-black static crackling outward across one side, 48 kHz stereo.",
+      "negative_prompt": "low quality, muffled, speech, voices, music",
+      "duration": 3.0,
+      "steps": 50,
+      "cfg": 4.5,
+      "seed": 42,
+      "output": "F:\\burgess\\anime-whatif-3d-voidmetric\\workspace-remotion\\projects\\asta-anti-magic\\audio\\sfx\\black_form_surge.wav",
+      "skip_existing": false
+    },
+    {
+      "engine": "moss-sfx",
+      "prompt": "Fading devil energy hiss snapping off into ragged breathing, armor-cloth thud, and knees hitting cracked stone in heavy exhaustion, 48 kHz.",
+      "negative_prompt": "low quality, muffled, speech, voices, music",
+      "duration": 3.0,
+      "steps": 50,
+      "cfg": 4.5,
+      "seed": 42,
+      "output": "F:\\burgess\\anime-whatif-3d-voidmetric\\workspace-remotion\\projects\\asta-anti-magic\\audio\\sfx\\recoil_body_drop.wav",
+      "skip_existing": false
+    }
+  ]
+}

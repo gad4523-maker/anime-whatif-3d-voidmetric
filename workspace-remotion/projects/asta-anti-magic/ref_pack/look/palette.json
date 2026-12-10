@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "stage": "stage_3_draft",
+  "visual_reality": "High-energy shonen fantasy world where magic glows vividly around peasants and knights, contrasted against Asta's heavy rusted iron and razor-sharp black-crimson Anti-Magic.",
+  "zones": [
+    {
+      "id": "hage_grimoire_tower",
+      "color_notes": "Warm weathered limestone interior with golden window shafts and floating pastel peasant magic motes",
+      "sky_to_ground": 0.65,
+      "key_to_fill": 2.4,
+      "frame_spans": [[0, 390]]
+    },
+    {
+      "id": "black_bulls_courtyard",
+      "color_notes": "Sunlit cobble and timber training yard with vibrant cobalt-slate shadow fill",
+      "sky_to_ground": 0.78,
+      "key_to_fill": 2.1,
+      "frame_spans": [[390, 660]]
+    },
+    {
+      "id": "clover_rocky_battlefield",
+      "color_notes": "Scarred canyon stone under amber-slate storm sky creating crisp separation for crimson-black Anti-Magic arcs",
+      "sky_to_ground": 0.58,
+      "key_to_fill": 2.7,
+      "frame_spans": [[660, 915], [1170, 1545], [1635, 1740]]
+    },
+    {
+      "id": "grimoire_inner_void",
+      "color_notes": "Deep obsidian-indigo mind-space with giant floating parchment pages and strong crimson-white character rim",
+      "sky_to_ground": null,
+      "key_to_fill": 3.5,
+      "frame_spans": [[915, 1170], [1545, 1635]]
+    }
+  ]
+}

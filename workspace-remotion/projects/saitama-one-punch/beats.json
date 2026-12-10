@@ -1,0 +1,18 @@
+{
+  "beats": [
+    { "name": "door_shatter", "frame": 61, "keyword": "shatter" },
+    { "name": "tile_crack", "frame": 138, "keyword": "tap" },
+    { "name": "mug_pop", "frame": 179, "keyword": "Your", "occurrence": 2 },
+    { "name": "sneeze_wall_bend", "frame": 264, "keyword": "Even" },
+    { "name": "cabbage_sprint", "frame": 326, "keyword": "sprint" },
+    { "name": "titan_drop", "frame": 476, "keyword": "Dragon-level" },
+    { "name": "plasma_blast", "frame": 611, "keyword": "fires" },
+    { "name": "deadpan_unblinking", "frame": 707, "keyword": "blink" },
+    { "name": "serious_punch", "frame": 755, "keyword": "punch" },
+    { "name": "cloud_split", "frame": 803, "keyword": "splits" },
+    { "name": "zero_effort", "frame": 938, "keyword": "Zero" },
+    { "name": "limiter_curse", "frame": 1106, "keyword": "That" },
+    { "name": "sale_ended_panic", "frame": 1402, "keyword": "panic" },
+    { "name": "final_sale_payoff", "frame": 1460, "keyword": "sale", "occurrence": 2 }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "lufs": -14.576652512330133,
+  "true_peak_estimate_dbtp": -1.570000333730068,
+  "mix_sha256": "16ad690a9429dac3c809a2e9217a5a682ccd0d2e9b7c87ed0495883c3e13731a",
+  "voice_sha256": "51b00164e85120d0cf7d191e9266436a45375fea719d7f632ab7cf71e870eb64",
+  "words_sha256": "1d4a274dc332bae7b097ee23630f44db8bf7efcc2bb6ff37298305c2b6d7086f",
+  "vo_takes_sha256": "a503101935b93bf9081d05a4ffe2f03109b7e67791bc66c90af8121f2f9467a0",
+  "selected_vo_take": "kokoro_am_onyx_speed089_p53",
+  "limiter_peak_gr_db": 2.1653195042608204,
+  "glue_peak_gr_db": 2.3369324751424343,
+  "voice_crest_peak_gr_db": 6.803745096930141,
+  "duration_s": 53.166666666666664,
+  "has_voice": true
+}

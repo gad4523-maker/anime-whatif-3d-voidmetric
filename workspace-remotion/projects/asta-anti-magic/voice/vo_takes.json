@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "selected_take": "kokoro_am_onyx_speed089_p53",
+  "selected_voice_sha256": "51b00164e85120d0cf7d191e9266436a45375fea719d7f632ab7cf71e870eb64",
+  "takes": [
+    {
+      "id": "kokoro_am_onyx_speed089_p53",
+      "engine": "kokoro-82m",
+      "license": "Apache-2.0",
+      "voice": "am_onyx",
+      "speed": 0.89,
+      "duration_s": 53.137,
+      "alignment": "stable-ts-align:small",
+      "notes": "Generated locally via Voidmetric AI Audio Lab Kokoro-82M (Apache-2.0), pause-shaped and tempo-normalized (0.94x) to 53.137s with Twist Silence 28.54..29.42s, aligned via stable-ts small (98.8% token coverage, 0 non-Twist dead-air gaps)."
+    }
+  ]
+}

@@ -1,0 +1,854 @@
+{
+  "source": "F:\\burgess\\anime-whatif-3d-voidmetric\\workspace-remotion\\projects\\asta-anti-magic\\voice\\voice.wav",
+  "wav_48k": "F:\\burgess\\anime-whatif-3d-voidmetric\\workspace-remotion\\projects\\asta-anti-magic\\voice\\voice.wav",
+  "voice_sha256": "51b00164e85120d0cf7d191e9266436a45375fea719d7f632ab7cf71e870eb64",
+  "engine": "stable-ts-align:small",
+  "duration_s": 53.137,
+  "fps": 30,
+  "total_frames": 1595,
+  "word_count": 167,
+  "weight": {
+    "name": "Whisper small",
+    "revision": "9ecf779972d90ba49c06d968637d720dd632c55bbf19d441fb42bf17a411e794",
+    "sha256": "9ecf779972d90ba49c06d968637d720dd632c55bbf19d441fb42bf17a411e794",
+    "source": "https://openaipublic.azureedge.net/main/whisper/models/9ecf779972d90ba49c06d968637d720dd632c55bbf19d441fb42bf17a411e794/small.pt",
+    "license": "MIT"
+  },
+  "words": [
+    {
+      "word": "You",
+      "start": 0.2,
+      "end": 0.2
+    },
+    {
+      "word": "try",
+      "start": 0.2,
+      "end": 0.38
+    },
+    {
+      "word": "your",
+      "start": 0.38,
+      "end": 0.56
+    },
+    {
+      "word": "first",
+      "start": 0.56,
+      "end": 0.76
+    },
+    {
+      "word": "spell,",
+      "start": 0.76,
+      "end": 1.18
+    },
+    {
+      "word": "summon",
+      "start": 1.48,
+      "end": 1.52
+    },
+    {
+      "word": "literally",
+      "start": 1.52,
+      "end": 1.84
+    },
+    {
+      "word": "zero",
+      "start": 1.84,
+      "end": 2.2
+    },
+    {
+      "word": "mana,",
+      "start": 2.2,
+      "end": 2.62
+    },
+    {
+      "word": "then",
+      "start": 2.78,
+      "end": 2.88
+    },
+    {
+      "word": "grab",
+      "start": 2.88,
+      "end": 3.12
+    },
+    {
+      "word": "iron",
+      "start": 3.12,
+      "end": 3.44
+    },
+    {
+      "word": "you",
+      "start": 3.44,
+      "end": 3.62
+    },
+    {
+      "word": "cannot",
+      "start": 3.68,
+      "end": 3.84
+    },
+    {
+      "word": "lift.",
+      "start": 3.84,
+      "end": 4.22
+    },
+    {
+      "word": "Every",
+      "start": 4.22,
+      "end": 4.42
+    },
+    {
+      "word": "peasant",
+      "start": 4.42,
+      "end": 4.72
+    },
+    {
+      "word": "around",
+      "start": 4.72,
+      "end": 4.94
+    },
+    {
+      "word": "you",
+      "start": 4.94,
+      "end": 5.12
+    },
+    {
+      "word": "casts",
+      "start": 5.16,
+      "end": 5.38
+    },
+    {
+      "word": "magic",
+      "start": 5.38,
+      "end": 5.82
+    },
+    {
+      "word": "while",
+      "start": 5.9,
+      "end": 6.0
+    },
+    {
+      "word": "your",
+      "start": 6.0,
+      "end": 6.1
+    },
+    {
+      "word": "palms",
+      "start": 6.16,
+      "end": 6.34
+    },
+    {
+      "word": "stay",
+      "start": 6.34,
+      "end": 6.68
+    },
+    {
+      "word": "empty.",
+      "start": 6.68,
+      "end": 7.16
+    },
+    {
+      "word": "One",
+      "start": 7.2,
+      "end": 7.28
+    },
+    {
+      "word": "rare",
+      "start": 7.28,
+      "end": 7.5
+    },
+    {
+      "word": "mutation",
+      "start": 7.5,
+      "end": 7.92
+    },
+    {
+      "word": "blocks",
+      "start": 7.92,
+      "end": 8.32
+    },
+    {
+      "word": "mana",
+      "start": 8.32,
+      "end": 8.7
+    },
+    {
+      "word": "from",
+      "start": 8.7,
+      "end": 8.9
+    },
+    {
+      "word": "ever",
+      "start": 8.9,
+      "end": 9.08
+    },
+    {
+      "word": "dwelling",
+      "start": 9.08,
+      "end": 9.4
+    },
+    {
+      "word": "inside",
+      "start": 9.4,
+      "end": 9.86
+    },
+    {
+      "word": "Asta's",
+      "start": 9.86,
+      "end": 10.22
+    },
+    {
+      "word": "body.",
+      "start": 10.22,
+      "end": 10.62
+    },
+    {
+      "word": "That",
+      "start": 10.64,
+      "end": 10.7
+    },
+    {
+      "word": "rusted",
+      "start": 10.7,
+      "end": 11.02
+    },
+    {
+      "word": "Demon-Slayer",
+      "start": 11.16,
+      "end": 11.82
+    },
+    {
+      "word": "Sword",
+      "start": 11.82,
+      "end": 12.02
+    },
+    {
+      "word": "carries",
+      "start": 12.02,
+      "end": 12.4
+    },
+    {
+      "word": "brutal",
+      "start": 12.4,
+      "end": 12.68
+    },
+    {
+      "word": "iron",
+      "start": 12.68,
+      "end": 13.02
+    },
+    {
+      "word": "weight",
+      "start": 13.02,
+      "end": 13.32
+    },
+    {
+      "word": "dragging",
+      "start": 13.32,
+      "end": 13.6
+    },
+    {
+      "word": "ordinary",
+      "start": 13.6,
+      "end": 14.14
+    },
+    {
+      "word": "arms",
+      "start": 14.14,
+      "end": 14.58
+    },
+    {
+      "word": "down.",
+      "start": 14.58,
+      "end": 14.98
+    },
+    {
+      "word": "Without",
+      "start": 15.06,
+      "end": 15.22
+    },
+    {
+      "word": "Asta's",
+      "start": 15.22,
+      "end": 15.64
+    },
+    {
+      "word": "years",
+      "start": 15.68,
+      "end": 15.84
+    },
+    {
+      "word": "of",
+      "start": 15.84,
+      "end": 16.02
+    },
+    {
+      "word": "obsessive",
+      "start": 16.02,
+      "end": 16.5
+    },
+    {
+      "word": "muscle",
+      "start": 16.5,
+      "end": 16.72
+    },
+    {
+      "word": "training,",
+      "start": 16.72,
+      "end": 17.27
+    },
+    {
+      "word": "your",
+      "start": 17.4,
+      "end": 17.42
+    },
+    {
+      "word": "knees",
+      "start": 17.42,
+      "end": 17.58
+    },
+    {
+      "word": "buckle.",
+      "start": 17.58,
+      "end": 17.84
+    },
+    {
+      "word": "Even",
+      "start": 18.12,
+      "end": 18.22
+    },
+    {
+      "word": "Wizard",
+      "start": 18.22,
+      "end": 18.54
+    },
+    {
+      "word": "King",
+      "start": 18.54,
+      "end": 18.82
+    },
+    {
+      "word": "Julius",
+      "start": 18.82,
+      "end": 19.18
+    },
+    {
+      "word": "felt",
+      "start": 19.18,
+      "end": 19.44
+    },
+    {
+      "word": "Asta's",
+      "start": 19.44,
+      "end": 19.9
+    },
+    {
+      "word": "blade",
+      "start": 19.96,
+      "end": 20.12
+    },
+    {
+      "word": "drain",
+      "start": 20.12,
+      "end": 20.5
+    },
+    {
+      "word": "his",
+      "start": 20.5,
+      "end": 20.68
+    },
+    {
+      "word": "magic",
+      "start": 20.76,
+      "end": 21.02
+    },
+    {
+      "word": "dry.",
+      "start": 21.02,
+      "end": 21.52
+    },
+    {
+      "word": "One",
+      "start": 21.62,
+      "end": 21.62
+    },
+    {
+      "word": "full",
+      "start": 21.62,
+      "end": 21.88
+    },
+    {
+      "word": "swing",
+      "start": 21.88,
+      "end": 22.26
+    },
+    {
+      "word": "cleanly",
+      "start": 22.26,
+      "end": 22.82
+    },
+    {
+      "word": "cleaves",
+      "start": 22.82,
+      "end": 23.18
+    },
+    {
+      "word": "incoming",
+      "start": 23.46,
+      "end": 23.56
+    },
+    {
+      "word": "spells",
+      "start": 23.56,
+      "end": 24.02
+    },
+    {
+      "word": "apart.",
+      "start": 24.02,
+      "end": 24.62
+    },
+    {
+      "word": "Most",
+      "start": 24.7,
+      "end": 24.74
+    },
+    {
+      "word": "assume",
+      "start": 24.74,
+      "end": 25.16
+    },
+    {
+      "word": "anti-magic",
+      "start": 25.16,
+      "end": 25.86
+    },
+    {
+      "word": "power",
+      "start": 25.86,
+      "end": 26.22
+    },
+    {
+      "word": "lives",
+      "start": 26.22,
+      "end": 26.62
+    },
+    {
+      "word": "inside",
+      "start": 26.62,
+      "end": 27.1
+    },
+    {
+      "word": "your",
+      "start": 27.1,
+      "end": 27.42
+    },
+    {
+      "word": "own",
+      "start": 27.42,
+      "end": 27.7
+    },
+    {
+      "word": "cursed",
+      "start": 27.7,
+      "end": 28.08
+    },
+    {
+      "word": "blood.",
+      "start": 28.08,
+      "end": 28.54
+    },
+    {
+      "word": "It",
+      "start": 29.42,
+      "end": 29.48
+    },
+    {
+      "word": "never",
+      "start": 29.48,
+      "end": 29.72
+    },
+    {
+      "word": "belonged",
+      "start": 29.72,
+      "end": 30.06
+    },
+    {
+      "word": "to",
+      "start": 30.06,
+      "end": 30.28
+    },
+    {
+      "word": "Asta,",
+      "start": 30.28,
+      "end": 30.76
+    },
+    {
+      "word": "but",
+      "start": 30.84,
+      "end": 30.9
+    },
+    {
+      "word": "belongs",
+      "start": 30.9,
+      "end": 31.22
+    },
+    {
+      "word": "to",
+      "start": 31.22,
+      "end": 31.48
+    },
+    {
+      "word": "Liebe,",
+      "start": 31.48,
+      "end": 31.8
+    },
+    {
+      "word": "a",
+      "start": 31.86,
+      "end": 31.96
+    },
+    {
+      "word": "devil",
+      "start": 31.98,
+      "end": 32.16
+    },
+    {
+      "word": "sealed",
+      "start": 32.16,
+      "end": 32.52
+    },
+    {
+      "word": "inside",
+      "start": 32.52,
+      "end": 33.02
+    },
+    {
+      "word": "his",
+      "start": 33.02,
+      "end": 33.24
+    },
+    {
+      "word": "grimoire.",
+      "start": 33.24,
+      "end": 33.44
+    },
+    {
+      "word": "Only",
+      "start": 33.44,
+      "end": 33.58
+    },
+    {
+      "word": "zero",
+      "start": 33.58,
+      "end": 33.82
+    },
+    {
+      "word": "mana",
+      "start": 33.82,
+      "end": 34.16
+    },
+    {
+      "word": "lets",
+      "start": 34.16,
+      "end": 34.46
+    },
+    {
+      "word": "Liebe's",
+      "start": 34.46,
+      "end": 34.8
+    },
+    {
+      "word": "black",
+      "start": 34.82,
+      "end": 35.0
+    },
+    {
+      "word": "energy",
+      "start": 35.0,
+      "end": 35.38
+    },
+    {
+      "word": "flow",
+      "start": 35.38,
+      "end": 35.7
+    },
+    {
+      "word": "without",
+      "start": 35.7,
+      "end": 36.0
+    },
+    {
+      "word": "draining",
+      "start": 36.0,
+      "end": 36.38
+    },
+    {
+      "word": "you.",
+      "start": 36.38,
+      "end": 36.54
+    },
+    {
+      "word": "Push",
+      "start": 36.76,
+      "end": 36.86
+    },
+    {
+      "word": "into",
+      "start": 36.86,
+      "end": 37.06
+    },
+    {
+      "word": "Black",
+      "start": 37.06,
+      "end": 37.34
+    },
+    {
+      "word": "Form,",
+      "start": 37.34,
+      "end": 37.74
+    },
+    {
+      "word": "while",
+      "start": 37.74,
+      "end": 37.84
+    },
+    {
+      "word": "jagged",
+      "start": 37.84,
+      "end": 38.28
+    },
+    {
+      "word": "anti-magic",
+      "start": 38.28,
+      "end": 38.9
+    },
+    {
+      "word": "claws",
+      "start": 38.98,
+      "end": 39.14
+    },
+    {
+      "word": "across",
+      "start": 39.14,
+      "end": 39.42
+    },
+    {
+      "word": "half",
+      "start": 39.42,
+      "end": 39.8
+    },
+    {
+      "word": "your",
+      "start": 39.8,
+      "end": 39.92
+    },
+    {
+      "word": "body.",
+      "start": 39.92,
+      "end": 40.16
+    },
+    {
+      "word": "No",
+      "start": 40.38,
+      "end": 40.46
+    },
+    {
+      "word": "Mana",
+      "start": 40.46,
+      "end": 40.74
+    },
+    {
+      "word": "Skin",
+      "start": 40.74,
+      "end": 41.02
+    },
+    {
+      "word": "shields",
+      "start": 41.02,
+      "end": 41.38
+    },
+    {
+      "word": "your",
+      "start": 41.38,
+      "end": 41.6
+    },
+    {
+      "word": "muscles",
+      "start": 41.6,
+      "end": 41.9
+    },
+    {
+      "word": "while",
+      "start": 41.9,
+      "end": 42.16
+    },
+    {
+      "word": "devil",
+      "start": 42.34,
+      "end": 42.44
+    },
+    {
+      "word": "energy",
+      "start": 42.44,
+      "end": 42.86
+    },
+    {
+      "word": "shreds",
+      "start": 43.1,
+      "end": 43.32
+    },
+    {
+      "word": "your",
+      "start": 43.32,
+      "end": 43.42
+    },
+    {
+      "word": "stamina.",
+      "start": 43.42,
+      "end": 43.8
+    },
+    {
+      "word": "Once",
+      "start": 44.02,
+      "end": 44.06
+    },
+    {
+      "word": "Black",
+      "start": 44.18,
+      "end": 44.32
+    },
+    {
+      "word": "Form",
+      "start": 44.32,
+      "end": 44.56
+    },
+    {
+      "word": "fades,",
+      "start": 44.56,
+      "end": 45.02
+    },
+    {
+      "word": "violent",
+      "start": 45.16,
+      "end": 45.42
+    },
+    {
+      "word": "full-body",
+      "start": 45.42,
+      "end": 45.86
+    },
+    {
+      "word": "recoil",
+      "start": 45.86,
+      "end": 46.24
+    },
+    {
+      "word": "drops",
+      "start": 46.24,
+      "end": 46.62
+    },
+    {
+      "word": "you",
+      "start": 46.62,
+      "end": 46.82
+    },
+    {
+      "word": "flat.",
+      "start": 46.82,
+      "end": 47.16
+    },
+    {
+      "word": "Earn",
+      "start": 47.16,
+      "end": 47.26
+    },
+    {
+      "word": "Liebe's",
+      "start": 47.26,
+      "end": 47.62
+    },
+    {
+      "word": "respect,",
+      "start": 47.62,
+      "end": 48.0
+    },
+    {
+      "word": "or",
+      "start": 48.08,
+      "end": 48.1
+    },
+    {
+      "word": "that",
+      "start": 48.1,
+      "end": 48.2
+    },
+    {
+      "word": "grimoire",
+      "start": 48.2,
+      "end": 48.58
+    },
+    {
+      "word": "stays",
+      "start": 48.58,
+      "end": 48.8
+    },
+    {
+      "word": "dead",
+      "start": 48.8,
+      "end": 49.14
+    },
+    {
+      "word": "iron.",
+      "start": 49.14,
+      "end": 49.46
+    },
+    {
+      "word": "You",
+      "start": 49.72,
+      "end": 49.74
+    },
+    {
+      "word": "never",
+      "start": 49.74,
+      "end": 49.94
+    },
+    {
+      "word": "inherited",
+      "start": 49.94,
+      "end": 50.4
+    },
+    {
+      "word": "a",
+      "start": 50.4,
+      "end": 50.6
+    },
+    {
+      "word": "cheat",
+      "start": 50.6,
+      "end": 50.76
+    },
+    {
+      "word": "code,",
+      "start": 50.76,
+      "end": 51.1
+    },
+    {
+      "word": "only",
+      "start": 51.22,
+      "end": 51.42
+    },
+    {
+      "word": "inherited",
+      "start": 51.42,
+      "end": 51.9
+    },
+    {
+      "word": "Asta's",
+      "start": 51.9,
+      "end": 52.46
+    },
+    {
+      "word": "grind.",
+      "start": 52.46,
+      "end": 52.9
+    }
+  ]
+}

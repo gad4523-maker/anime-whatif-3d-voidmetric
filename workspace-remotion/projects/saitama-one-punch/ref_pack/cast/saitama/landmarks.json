@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "character_id": "saitama",
+  "views": {
+    "front": "observed",
+    "three_quarter": "inferred",
+    "profile": "inferred",
+    "back": "inferred"
+  },
+  "notes": "2.5D Mahoraga-style layered SVG puppet with bald shiny egg head, yellow jumpsuit, white collar clasps, black belt with gold buckle, crimson cuffed gloves & boots, and dynamic articulated silver-grey cape."
+}

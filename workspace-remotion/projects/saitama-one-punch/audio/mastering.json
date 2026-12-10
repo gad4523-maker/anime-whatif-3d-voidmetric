@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "lufs": -14.536121290142809,
+  "true_peak_estimate_dbtp": -1.569999713440593,
+  "mix_sha256": "40db40c357818ec3e7e8a35d51daae9745685f31807df9642241c54b37451c1f",
+  "voice_sha256": "66f7356674650269f9f6c7a20f248425db71f226f8a093ed6167dd3489503f5d",
+  "words_sha256": "4c0fb0f3bdef22fac4baf5c8a7b069766a400fa0e8b0755b3f2fbf5546f1985a",
+  "vo_takes_sha256": null,
+  "selected_vo_take": null,
+  "limiter_peak_gr_db": 0.9528145610424431,
+  "glue_peak_gr_db": 1.4786079863078427,
+  "voice_crest_peak_gr_db": 2.0392379554179154,
+  "duration_s": 49.4,
+  "has_voice": true
+}

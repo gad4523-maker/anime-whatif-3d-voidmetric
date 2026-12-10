@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "character_id": "channel_mc",
+  "height_m": 1.74,
+  "views": {
+    "front": "observed",
+    "three_quarter": "observed",
+    "profile": "observed",
+    "back": "observed"
+  },
+  "notes": "Locked Channel MC rig (rig3d_mc.ts) reused untouched."
+}

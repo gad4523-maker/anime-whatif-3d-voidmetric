@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "prop_id": "five_leaf_grimoire",
+  "owner": "hand",
+  "grip_origin": [0.0, 0.06, 0.0],
+  "forward_axis": [0.0, 1.0, 0.0],
+  "roll_axis": [0.0, 0.0, 1.0],
+  "guard_y": 0.14,
+  "min_guard_clearance_m": 0.02,
+  "pos_tolerance_m": 0.01,
+  "angle_tolerance_deg": 15.0,
+  "max_transfer_jump_m": 0.02,
+  "notes": "Tattered charcoal hardcover tome with embossed five-leaf clover crest and animated hinged page spread."
+}

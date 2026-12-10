@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "slug": "saitama-one-punch",
+  "sources": [
+    {
+      "id": "opm_manga_canon",
+      "locator": "One-Punch Man Manga Ch. 1, 5-6, 11, 35-37, 88-89 (ONE & Yusuke Murata, Shueisha)",
+      "canon_tier": "primary_manga",
+      "view_status": "observed",
+      "permitted_use": "link_only"
+    },
+    {
+      "id": "saitama_forged_svg",
+      "locator": "Forged Mahoraga-style 9-layer unbroken GPU-bendable SVG puppet for Saitama",
+      "canon_tier": "primary_manga",
+      "view_status": "observed",
+      "permitted_use": "release_allowed",
+      "local_path": "public/assets/characters/saitama/guest_master.svg"
+    }
+  ]
+}

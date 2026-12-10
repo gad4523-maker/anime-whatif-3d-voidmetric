@@ -229,6 +229,7 @@ MANAGED_BRIDGE_ENGINE_FILES = (
 MANAGED_EPISODE_SRC_ENGINE_FILES = (
     ("puppets2d/anime_mat_core.ts", "anime_mat_core.ts"),
     ("puppets2d/puppet2d_core.ts", "puppet2d_core.ts"),
+    ("puppets2d/voidmetric_rig_core.ts", "voidmetric_rig_core.ts"),
     ("puppets2d/puppet2d_mc.ts", "puppet2d_mc.ts"),
     ("rigs3d/gltf_source.ts", "gltf_source.ts"),
     ("rigs3d/props3d_core.ts", "props3d_core.ts"),
@@ -237,6 +238,8 @@ MANAGED_EPISODE_SRC_ENGINE_FILES = (
     ("vfx/destruct3d_core.ts", "destruct3d.ts"),
     ("vfx/particles3d_core.ts", "particles3d.ts"),
     ("composition/world_fx_core.ts", "world_fx.ts"),
+    ("composition/paint3d_core.ts", "paint3d_core.ts"),
+    ("composition/world_kit_core.ts", "world_kit_core.ts"),
     ("composition/Subtitles.tsx", "Subtitles.tsx"),
     ("composition/caption_layout.ts", "caption_layout.ts"),
     ("composition/sakuga_fx.tsx", "sakuga_fx.tsx"),
@@ -412,9 +415,10 @@ def cmd_init_episode(args: argparse.Namespace) -> None:
     (remotion_root / "public" / "assets").mkdir(parents=True, exist_ok=True)
     (remotion_root / "public" / "assets" / "characters").mkdir(parents=True, exist_ok=True)
 
-    # Voidmetric 2.5D Layered SVG Puppet Engine (Google Flow Nano Banana 3 SVG Editor) + Channel MC + Guest starter
+    # Voidmetric v8.0 Pure Code-Drawn Versatile Multi-Angle Character Rig (`voidmetric_rig_core.ts`) + legacy SVG compatibility
     for puppet_file, dst_name in [
         ("anime_mat_core.ts", "anime_mat_core.ts"),
+        ("voidmetric_rig_core.ts", "voidmetric_rig_core.ts"),
         ("puppet2d_core.ts", "puppet2d_core.ts"),
         ("puppet2d_mc.ts", "puppet2d_mc.ts"),
         ("puppet2d_guest_template.ts", "puppet2d_guest.ts"),
@@ -440,6 +444,8 @@ def cmd_init_episode(args: argparse.Namespace) -> None:
         "sakuga_fx.tsx",
         "cam3d_core.ts",
         "env3d_core.ts",
+        "paint3d_core.ts",
+        "world_kit_core.ts",
         "lights.ts",
         "subtitles_data.ts",
         *(["LookCheck3D.tsx", "story.ts", "cast.ts", "world.ts", "scene_framing.ts"] if production else []),

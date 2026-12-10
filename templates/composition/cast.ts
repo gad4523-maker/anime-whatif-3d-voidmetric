@@ -1,7 +1,7 @@
-// Voidmetric 2.5D — Episode Cast Controller (Layered Nano Banana 3 SVG Puppets inside Painted 3D Worlds!)
-// Poses & animates articulated 2.5D puppets (`buildMCPuppet2D`/`loadMCPuppet2D`, `buildGuestPuppet2D`/`loadGuestPuppet2D`),
-// synced to scene light (`CHAR` + `ANIME_LIGHT`), with real-time `faceCamera`, `setExpr`, `setForm`, `setSaturation`,
-// and `backSocket` / `handR` / `handL` 3D hero signature prop mounts!
+// Voidmetric v8.0 — Multi-Character Pure Code-Drawn Cast Controller (`VoidmetricStage`) + Legacy Puppet Compatibility!
+// PRIMARY DEFAULT: Stage unlimited pure code-drawn anime characters, monsters, and reacting crowds via `this.stage`
+// (`VoidmetricStage`, `CharacterSpec`, `drawCharacterFront`, `drawCharacterSide`, `lidAt`, `strikeK`, `reactAt`) — ZERO image generators!
+// Also keeps `mc` / `guest` 3D socket mounts available for episodes combining code-drawn cast with 3D hero signature props.
 import * as THREE from "three";
 import { NOINK } from "../bridge/ink";
 import { blobMaterial } from "../bridge/cardshade";
@@ -9,7 +9,11 @@ import { makeCanvasTex } from "./anime_mat_core";
 import { AnimePuppet2D } from "./puppet2d_core";
 import { buildMCPuppet2D } from "./puppet2d_mc";
 import { buildGuestPuppet2D } from "./puppet2d_guest";
+import { VoidmetricStage, RigPlace, RigFxPlace, lidAt, strikeK, reactAt } from "./voidmetric_rig_core";
 import { EPISODE_POWER_COLOR } from "./story";
+
+export { lidAt, strikeK, reactAt };
+export type { RigPlace, RigFxPlace };
 
 const CARD_GEO = new THREE.PlaneGeometry(1, 1);
 
@@ -59,11 +63,15 @@ function makeActorBlob(parent: THREE.Object3D): { contact: THREE.Mesh; tail: THR
 }
 
 export class EpisodeCast {
+  /** Primary v8.0 multi-character pooled code-drawn stage (supports 1..30+ original anime characters, crowds & monsters!). */
+  readonly stage: VoidmetricStage;
   readonly mc: AnimePuppet2D;
   readonly guest: AnimePuppet2D;
   private blobs: Map<AnimePuppet2D, { contact: THREE.Mesh; tail: THREE.Mesh }>;
+  private defaultSun = new THREE.Vector3(0.5, 0.75, -0.4).normalize();
 
   constructor(parent: THREE.Object3D, preloadedGuest?: AnimePuppet2D) {
+    this.stage = new VoidmetricStage(parent);
     this.mc = buildMCPuppet2D({ powerEyes: false, powerColor: EPISODE_POWER_COLOR });
     this.guest = preloadedGuest ?? buildGuestPuppet2D({ intense: false });
     this.mc.root.visible = false;
@@ -104,16 +112,20 @@ export class EpisodeCast {
     }
   }
 
-  update(_shotId: number, _f: number, _cam: THREE.PerspectiveCamera, _actorShadow: boolean) {
+  /**
+   * Author every shot's cast placements here using `this.stage.render(places, fx, cam, sunDir, actorShadow)`.
+   * Use `lidAt(f, seed, swaps)` for 4-frame shaped blinks, `strikeK(f, hitF)` for 1-frame snap impacts,
+   * and `reactAt(wordF)` for 0-3 frame anticipation!
+   */
+  update(_shotId: number, _f: number, cam: THREE.PerspectiveCamera, actorShadow: boolean, sunDir?: THREE.Vector3) {
     this.mc.root.visible = false;
     this.guest.root.visible = false;
     for (const sh of this.blobs.values()) {
       sh.contact.visible = false;
       sh.tail.visible = false;
     }
-    // Place, pose, and orient only the cast called for by the locked shot:
-    // this.place(this.mc, x, 0, z, _cam);
-    // this.mc.setPose("idle", _f / 30);
-    // this.mc.setExpr("smirk", _f / 30, false);
+    const places: RigPlace[] = [];
+    const extraFx: RigFxPlace[] = [];
+    this.stage.render(places, extraFx, cam, sunDir ?? this.defaultSun, actorShadow);
   }
 }

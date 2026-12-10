@@ -1,0 +1,60 @@
+{
+  "bpm": 136,
+  "scale_root_hz": 82.41,
+  "scale_intervals": [0, 2, 3, 5, 7, 8, 10, 12],
+  "cutoff_hz": 2250.0,
+  "drums": true,
+  "fps": 30,
+  "target_lufs": -14.5,
+  "true_peak_db": -1.1,
+  "music_wav": "music.wav",
+  "music_prompt": "High-energy anime hero guitar and brass pulse at 136 BPM, quirky upbeat intro shifting into thunderous orchestral brass climax, dropping silent for emotional twist, ending on snappy comedic brass sting",
+  "music_lyrics": "[Instrumental]",
+  "voice_spec": {
+    "engine": "edge_tts",
+    "voice": "en-US-AndrewNeural",
+    "speed": 1.04,
+    "text": "You wake up with infinite strength and immediately shatter your own apartment door."
+  },
+  "acts": {
+    "hook_end_s": 10.8,
+    "escalation_end_s": 34.9,
+    "twist_silence_start_s": 34.9,
+    "twist_silence_end_s": 36.9,
+    "twist_silence_depth_db": -54.0,
+    "climax_end_s": 49.40
+  },
+  "default_space": {
+    "t60": 0.62,
+    "preDelay": 0.008,
+    "hiCut": 4800,
+    "loCut": 120,
+    "wet": 0.20
+  },
+  "rises": [
+    { "start_s": 15.0, "end_s": 15.9, "db": -10 },
+    { "start_s": 24.0, "end_s": 25.15, "db": -7 }
+  ],
+  "sfx_files": {},
+  "sfx_prompts": {
+    "door_shatter": "Crisp wooden apartment door exploding off hinges into splinters, comic anime impact",
+    "tile_crack": "Concrete floor tile cracking sharply under a calm footstep",
+    "sonic_dash": "Explosive super-speed wind whoosh across city blocks",
+    "titan_land": "Colossal monster slamming into asphalt street with low sub-bass thud",
+    "energy_blast": "Roaring plasma energy blast rushing past concrete",
+    "serious_punch": "Cataclysmic atmospheric punch shockwave splitting clouds across the sky",
+    "sale_sting": "Retro supermarket closing chime with comedic anime shock sting"
+  },
+  "cues": [
+    { "t": 2.06, "type": "impact", "db": -4, "role": "hero", "tag": "door_shatter" },
+    { "t": 4.24, "type": "crack", "db": -8, "role": "hero", "tag": "tile_crack" },
+    { "t": 6.00, "type": "snap", "db": -9, "role": "hero", "tag": "mug_snap" },
+    { "t": 8.84, "type": "whoosh", "db": -7, "role": "hero", "tag": "sneeze_gust" },
+    { "t": 10.88, "type": "whoosh", "db": -6, "role": "hero", "tag": "sonic_dash" },
+    { "t": 15.90, "type": "boom", "db": -3, "role": "hero", "tag": "titan_land" },
+    { "t": 20.38, "type": "beam", "db": -5, "role": "hero", "tag": "energy_blast" },
+    { "t": 25.18, "type": "boom", "db": -2, "role": "hero", "tag": "serious_punch" },
+    { "t": 26.78, "type": "whoosh", "db": -4, "role": "hero", "tag": "cloud_split" },
+    { "t": 46.78, "type": "sting", "db": -5, "role": "hero", "tag": "sale_sting" }
+  ]
+}
