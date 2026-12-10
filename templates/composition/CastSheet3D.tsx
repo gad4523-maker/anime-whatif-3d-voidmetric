@@ -1,417 +1,191 @@
-// Stage 4 Mandatory 2.5D Layered SVG Character Showcase (1600x1000, 7 plates: frames 0..6)
-//   f0: Guest 2.5D Character Showcase (Front Idle | Action Pose | Flipped View | Desaturated Horror State)
-//   f1: Guest Extreme Face Close-Ups (Crisp Base Portrait | Intense Awakened State)
-//   f2: Locked Channel MC Showcase (Mahoraga 700K Style: Normal | Power Eyes | Shock | Wince)
-//   f3: Full Cast Canon Height Lineup (Guest + Locked Channel MC side-by-side!)
-//   f4: Guest Live Facial Expressions Sheet A (SMIRK | GRIN | SHOUT | SHOCK)
-//   f5: Guest Live Facial Expressions Sheet B (INTENSE | SERIOUS | WINCE | SMUG CLOSED)
-//   f6: Hand-Grip & Back-Prop Socket Alignment (3D Signature Weapons / Wheels on 2.5D Puppets!)
-import React, { useEffect, useMemo, useState } from "react";
+// Voidmetric v8.3 — Stage 4 Pure Code-Drawn Multi-Angle Cast Showcase (1600x1000, 7 plates: frames 0..6, ZERO Image Generators!)
+//   f0: Hero Character 4-Panel Showcase (Front Neutral | Serious/Power Glare | Side-Profile Planted IK Sprint | Panic/Action)
+//   f1: Hero Extreme Face Close-Ups (Clean Base Portrait | Awakened / Power Eye Glare)
+//   f2: Channel Artstyle Versatility Lineup (Johnny Ref Match | Saitama | Gojo | Crimson Monster — pure code!)
+//   f3: Episode Cast Height & Silhouette Lineup (Hero + Supporting Cast side-by-side in 3D!)
+//   f4: Live Expressions Sheet A (SMIRK | GRIN | SHOUT | SHOCK)
+//   f5: Live Expressions Sheet B (INTENSE | SERIOUS | WINCE | DEADPAN SIDE-EYE)
+//   f6: Side-Profile Planted 2-Bone IK Stride Cycle (4 phases across 1 full run cycle — zero foot-sliding!)
+import React, { useMemo } from "react";
 import * as THREE from "three";
-import { AbsoluteFill, continueRender, delayRender, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
+import { AbsoluteFill, useCurrentFrame } from "remotion";
 import { ThreeCanvas } from "@remotion/three";
 import { useThree } from "@react-three/fiber";
 import { EffectComposer } from "@react-three/postprocessing";
 import { BlendFunction, BloomEffect, ToneMappingEffect, ToneMappingMode } from "postprocessing";
 import { NOINK } from "../bridge/ink";
-import { ANIME_LIGHT } from "./anime_mat_core";
-import { AnimePuppet2D, loadLayeredSVGPuppet } from "./puppet2d_core";
-import { buildGuestPuppet2D } from "./puppet2d_guest";
-import { buildMCPuppet2D } from "./puppet2d_mc";
-import * as story from "./story";
+import { CHAR } from "../bridge/shade";
+import {
+  VoidmetricStage,
+  CharacterSpec,
+  RigPlace,
+  RigExpr,
+  SPEC_JOHNNY,
+  SPEC_SAITAMA,
+  SPEC_GOJO,
+  SPEC_CRIMSON_TITAN,
+} from "./voidmetric_rig_core";
+import * as castMod from "./cast_specs";
 
 const STUDIO_MSAA = {{MSAA_SAMPLES}};
 
 const makeStudioBloom = () =>
   new BloomEffect({
     blendFunction: BlendFunction.ADD,
-    intensity: 0.48,
+    intensity: 0.45,
     luminanceThreshold: 1.0,
     luminanceSmoothing: 0.2,
     mipmapBlur: true,
-    levels: 6,
+    levels: 5,
     radius: 0.6,
   });
 
-function makePedestal(radius = 0.62, ringColor = "#9d2cff"): THREE.Group {
-  const g = new THREE.Group();
-  const base = new THREE.Mesh(
-    new THREE.CylinderGeometry(radius, radius * 1.08, 0.08, 36),
-    new THREE.MeshStandardMaterial({ color: "#191426", roughness: 0.35, metalness: 0.35 })
-  );
-  base.position.y = -0.04;
-  base.receiveShadow = true;
-  base.layers.set(NOINK);
-  g.add(base);
+const PLATE_TITLES = [
+  "F0 — HERO MULTI-ANGLE SHOWCASE (FRONT | POWER | SIDE IK | PANIC)",
+  "F1 — HERO EXTREME FACE CLOSE-UPS (BASE | AWAKENED POWER EYES)",
+  "F2 — VOIDMETRIC v8.3 ORIGINAL ARTSTYLE VERSATILITY (100% PURE CODE)",
+  "F3 — CAST SILHOUETTE & CANON HEIGHT LINEUP",
+  "F4 — LIVE EXPRESSIONS SHEET A (SMIRK | GRIN | SHOUT | SHOCK)",
+  "F5 — LIVE EXPRESSIONS SHEET B (INTENSE | SERIOUS | WINCE | SIDE-EYE)",
+  "F6 — SIDE-PROFILE PLANTED 2-BONE IK STRIDE PHASES (0% | 25% | 50% | 75%)",
+];
 
-  const ring = new THREE.Mesh(
-    new THREE.TorusGeometry(radius * 0.96, 0.011, 10, 44),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(ringColor).multiplyScalar(2.2) })
-  );
-  ring.rotation.x = Math.PI * 0.5;
-  ring.position.y = 0.004;
-  ring.layers.set(NOINK);
-  g.add(ring);
-  return g;
+function getEpisodeSpecs(): { hero: CharacterSpec; lineup: CharacterSpec[] } {
+  const m = castMod as unknown as { HERO_SPEC?: CharacterSpec; CAST_SPECS?: CharacterSpec[] };
+  const hero = m.HERO_SPEC ?? SPEC_JOHNNY;
+  const lineup = m.CAST_SPECS && m.CAST_SPECS.length >= 2 ? m.CAST_SPECS : [SPEC_JOHNNY, SPEC_SAITAMA, SPEC_GOJO, SPEC_CRIMSON_TITAN];
+  return { hero, lineup };
 }
 
-const StudioScene: React.FC<{ guestPuppets: AnimePuppet2D[] }> = ({ guestPuppets }) => {
+const StudioScene: React.FC = () => {
   const f = useCurrentFrame();
   const { camera } = useThree();
 
-  const world = useMemo(() => {
-    let guestCursor = 0;
-    const nextGuest = (opts: Parameters<typeof buildGuestPuppet2D>[0] = {}) => {
-      const p = guestPuppets[guestCursor++];
-      if (p) {
-        if (opts.expr) p.setExpr(opts.expr, 0, false, false);
-        return p;
-      }
-      return buildGuestPuppet2D(opts);
-    };
-    const root = new THREE.Group();
+  const { root, stage, sunDir } = useMemo(() => {
+    const r = new THREE.Group();
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(36, 36),
-      new THREE.MeshStandardMaterial({ color: "#120d1f", roughness: 0.65, metalness: 0.25 })
+      new THREE.MeshStandardMaterial({ color: "#151224", roughness: 0.65, metalness: 0.2 }),
     );
     floor.rotation.x = -Math.PI * 0.5;
-    floor.position.y = -0.08;
+    floor.position.y = -0.02;
     floor.receiveShadow = true;
     floor.layers.set(NOINK);
-    root.add(floor);
+    r.add(floor);
 
-    const grid = new THREE.GridHelper(24, 24, "#3e2668", "#23153c");
-    grid.position.y = -0.075;
+    const grid = new THREE.GridHelper(24, 24, "#4b3878", "#241b3d");
+    grid.position.y = -0.015;
     grid.layers.set(NOINK);
-    root.add(grid);
+    r.add(grid);
 
-    root.add(new THREE.HemisphereLight("#e8deff", "#26183a", 0.95));
-    const key = new THREE.DirectionalLight("#fff8ee", 2.2);
+    r.add(new THREE.HemisphereLight("#eef2ff", "#2c2246", 1.1));
+    const key = new THREE.DirectionalLight("#fff8ee", 2.1);
     key.position.set(4, 7, 6);
-    key.castShadow = true;
-    root.add(key);
+    r.add(key);
 
-    const stages: THREE.Group[] = [];
-    for (let i = 0; i < 7; i++) {
-      const sg = new THREE.Group();
-      sg.visible = false;
-      root.add(sg);
-      stages.push(sg);
-    }
-
-    // Stage 0: Guest 2.5D Puppet 4-Panel Showcase
-    {
-      const s = stages[0];
-      const xs = [-1.95, -0.65, 0.65, 1.95];
-      xs.forEach((x) => {
-        const p = makePedestal(0.54, "#b438ff");
-        p.position.x = x;
-        s.add(p);
-      });
-      const g1 = nextGuest({ intense: false });
-      g1.setPose("idle", 0);
-      g1.root.position.set(xs[0], 0, 0);
-      s.add(g1.root);
-
-      const g2 = nextGuest({ intense: true });
-      g2.setPose("power_point", 0.2);
-      g2.root.position.set(xs[1], 0, 0);
-      s.add(g2.root);
-
-      const g3 = nextGuest({ intense: false });
-      g3.setPose("punch", 0.45);
-      g3.setFlipX(true);
-      g3.root.position.set(xs[2], 0, 0);
-      s.add(g3.root);
-
-      const g4 = nextGuest({ intense: true });
-      g4.setPose("slump", 0);
-      g4.setExpr("serious", 0, false, false);
-      g4.setSaturation(0.08);
-      g4.root.position.set(xs[3], 0, 0);
-      s.add(g4.root);
-    }
-
-    // Stage 1: Guest Dual Extreme Face Close-Ups
-    {
-      const s = stages[1];
-      const gL = nextGuest({ intense: false, expr: "smirk" });
-      gL.setPose("idle", 0);
-      gL.root.position.set(-0.42, 0, 0);
-      s.add(gL.root);
-
-      const gR = nextGuest({ intense: true, expr: "intense", form: "awakened" });
-      gR.setPose("idle", 0.1);
-      gR.root.position.set(0.42, 0, 0);
-      s.add(gR.root);
-    }
-
-    // Stage 2: Locked Channel MC (Mahoraga 700K Style) 4-Panel Showcase
-    {
-      const s = stages[2];
-      const xs = [-1.95, -0.65, 0.65, 1.95];
-      xs.forEach((x) => {
-        const p = makePedestal(0.54, "#c840ff");
-        p.position.x = x;
-        s.add(p);
-      });
-      const m1 = buildMCPuppet2D({ powerEyes: false });
-      m1.setPose("idle", 0);
-      m1.setExpr("smirk", 0, false, false);
-      m1.root.position.set(xs[0], 0, 0);
-      s.add(m1.root);
-
-      const m2 = buildMCPuppet2D({ powerEyes: true });
-      m2.setPose("power_aura", 0);
-      m2.setExpr("grin", 0, false, false);
-      m2.root.position.set(xs[1], 0, 0);
-      s.add(m2.root);
-
-      const m3 = buildMCPuppet2D({ powerEyes: true });
-      m3.setPose("shock", 0);
-      m3.setExpr("shock", 0, false, false);
-      m3.root.position.set(xs[2], 0, 0);
-      s.add(m3.root);
-
-      const m4 = buildMCPuppet2D({ powerEyes: false });
-      m4.setPose("wince", 0);
-      m4.setExpr("wince", 0, false, false);
-      m4.root.position.set(xs[3], 0, 0);
-      s.add(m4.root);
-    }
-
-    // Stage 3: Full Cast Canon Height Lineup
-    {
-      const s = stages[3];
-      s.add(makePedestal(1.75, "#b438ff"));
-      const guest = nextGuest({ intense: false });
-      guest.setPose("power_point", 0.2);
-      guest.root.position.set(-0.62, 0, 0.05);
-      s.add(guest.root);
-
-      const mc = buildMCPuppet2D({ powerEyes: true });
-      mc.setPose("wake_orb", 0.1);
-      mc.root.position.set(0.68, 0, 0.05);
-      s.add(mc.root);
-    }
-
-    // Stage 4 & Stage 5: Guest Live 8-Expression Facial Showcase Sheets
-    const exprGroups: [string[], number][] = [
-      [["smirk", "grin", "shout", "shock"], 4],
-      [["intense", "serious", "wince", "smug_closed"], 5],
-    ];
-    for (const [exprs, stIdx] of exprGroups) {
-      const s = stages[stIdx];
-      const xs = [-0.90, -0.30, 0.30, 0.90];
-      exprs.forEach((ex, i) => {
-        const g = nextGuest({ intense: false });
-        g.setPose("idle", 0);
-        g.setExpr(ex, 0, false, false);
-        g.root.position.set(xs[i], 0, 0);
-        s.add(g.root);
-      });
-    }
-
-    // Stage 6: Hand-Grip & Back-Prop Socket Alignment Showcase
-    {
-      const s = stages[6];
-      const gCombat = nextGuest({ intense: true });
-      gCombat.setPose("sword_guard", 0.2);
-      gCombat.root.position.set(-0.48, 0, 0);
-      s.add(gCombat.root);
-
-      const mAction = buildMCPuppet2D({ powerEyes: true });
-      mAction.setPose("wake_orb", 0.15);
-      mAction.root.position.set(0.48, 0, 0);
-      s.add(mAction.root);
-    }
-
-    return { root, stages };
-  }, [guestPuppets]);
-
-  const idx = Math.max(0, Math.min(6, f));
-  world.stages.forEach((sg, i) => {
-    sg.visible = i === idx;
-  });
-
-  ANIME_LIGHT.uLightDir.value.set(0.45, 0.72, 0.62).normalize();
-  ANIME_LIGHT.uRimBoost.value = idx === 1 || idx >= 4 ? 1.15 : 1.0;
+    return { root: r, stage: new VoidmetricStage(r), sunDir: new THREE.Vector3(0.45, 0.72, 0.52).normalize() };
+  }, []);
 
   const cam = camera as THREE.PerspectiveCamera;
-  cam.up.set(0, 1, 0);
-  if (idx === 0 || idx === 2) {
-    cam.position.set(0, 1.12, 4.95);
-    cam.fov = 34;
-    cam.lookAt(0, 1.04, 0);
-  } else if (idx === 1) {
-    cam.position.set(0, 1.56, 1.65);
-    cam.fov = 30;
-    cam.lookAt(0, 1.52, 0.04);
-  } else if (idx === 4 || idx === 5) {
-    cam.position.set(0, 1.56, 2.75);
-    cam.fov = 30;
-    cam.lookAt(0, 1.52, 0.04);
-  } else if (idx === 6) {
-    cam.position.set(0, 1.16, 1.95);
-    cam.fov = 28;
-    cam.lookAt(0, 1.12, 0.08);
+  const idx = Math.max(0, Math.min(6, f));
+  if (idx === 1) {
+    cam.position.set(0, 1.56, 2.35);
+    cam.lookAt(0, 1.54, 0);
   } else {
-    cam.position.set(0, 1.18, 4.35);
-    cam.fov = 35;
-    cam.lookAt(0, 1.08, 0);
+    cam.position.set(0, 1.25, 5.2);
+    cam.lookAt(0, 1.15, 0);
   }
+  cam.fov = 38;
   cam.updateProjectionMatrix();
   cam.updateMatrixWorld();
   cam.layers.enable(NOINK);
 
-  const fx = useMemo(
-    () => ({
-      bloom: makeStudioBloom(),
-      tone: new ToneMappingEffect({ mode: ToneMappingMode.NEUTRAL }),
-    }),
-    []
-  );
-  const passes = useMemo(
-    () => [<primitive key="bloom" object={fx.bloom} />, <primitive key="tone" object={fx.tone} />],
-    [fx]
-  );
+  CHAR.uCharTint.value.set(1, 1, 1);
+  CHAR.uCharShade.value = 0.85;
+  CHAR.uGrad.value = 0.04;
+  CHAR.uBodyGrad.value = 0.04;
+  CHAR.uSideTint.value.set(0.92, 0.94, 0.98);
+
+  const { hero, lineup } = getEpisodeSpecs();
+  const xs4 = [-2.05, -0.68, 0.68, 2.05];
+  const places: RigPlace[] = [];
+
+  if (idx === 0) {
+    places.push(
+      { spec: hero, x: xs4[0], y: 0, z: 0, front: { mode: "stand", expr: "neutral" } },
+      { spec: hero, x: xs4[1], y: 0, z: 0, front: { mode: "guard", expr: "intense", t: 0.4 } },
+      { spec: hero, x: xs4[2], y: 0, z: 0, side: true, sideOpts: { mode: "sprint", phase: 0.18, expr: "serious", wind: 2.0 } },
+      { spec: hero, x: xs4[3], y: 0, z: 0, front: { mode: "panic", expr: "shock", sweat: true } },
+    );
+  } else if (idx === 1) {
+    places.push(
+      { spec: hero, x: -0.52, y: 0, z: 0, front: { mode: "stand", expr: "neutral" } },
+      { spec: hero, x: 0.52, y: 0, z: 0, front: { mode: "stand", expr: "intense", t: 0.5 } },
+    );
+  } else if (idx === 2) {
+    [SPEC_JOHNNY, SPEC_SAITAMA, SPEC_GOJO, SPEC_CRIMSON_TITAN].forEach((sp, i) => {
+      places.push({ spec: sp, x: xs4[i], y: 0, z: 0, front: { mode: i === 2 ? "guard" : "stand", expr: i === 3 ? "shout" : i === 2 ? "intense" : "neutral" } });
+    });
+  } else if (idx === 3) {
+    lineup.slice(0, 4).forEach((sp, i) => {
+      const n = Math.min(4, lineup.length);
+      const x = ((i - (n - 1) / 2) * 1.45);
+      places.push({ spec: sp, x, y: 0, z: 0, front: { mode: "stand", expr: "neutral" } });
+    });
+  } else if (idx === 4) {
+    (["smirk", "grin", "shout", "shock"] as RigExpr[]).forEach((expr, i) => {
+      places.push({ spec: hero, x: xs4[i], y: 0, z: 0, front: { mode: "stand", expr } });
+    });
+  } else if (idx === 5) {
+    (["intense", "serious", "wince", "sideeye"] as RigExpr[]).forEach((expr, i) => {
+      places.push({ spec: hero, x: xs4[i], y: 0, z: 0, front: { mode: "stand", expr, look: expr === "sideeye" ? 1.15 : 0, t: 0.4 } });
+    });
+  } else {
+    [0.0, 0.25, 0.5, 0.75].forEach((phase, i) => {
+      places.push({ spec: hero, x: xs4[i], y: 0, z: 0, side: true, sideOpts: { mode: "sprint", phase, expr: "serious", wind: 1.8 } });
+    });
+  }
+
+  stage.render(places, [], cam, sunDir, false);
 
   return (
     <>
-      <primitive object={world.root} dispose={null} />
-      <EffectComposer multisampling={STUDIO_MSAA}>{passes}</EffectComposer>
+      <primitive object={root} dispose={null} />
+      <EffectComposer multisampling={Math.max(2, STUDIO_MSAA)}>
+        <primitive object={makeStudioBloom()} dispose={null} />
+        <primitive object={new ToneMappingEffect({ mode: ToneMappingMode.NEUTRAL })} dispose={null} />
+      </EffectComposer>
     </>
   );
 };
 
-const LABELS: { title: string; cols: string[] }[] = [
-  {
-    title: "GUEST CHARACTER — 2.5D LAYERED SVG PUPPET TURNAROUND",
-    cols: ["FRONT IDLE", "POWER ACTION", "FLIPPED PUNCH", "DESATURATED STATE"],
-  },
-  {
-    title: "GUEST CHARACTER — EXTREME FACE & LAYERED INK CLOSE-UPS",
-    cols: ["BASE EXPRESSION (SMIRK)", "AWAKENED STATE (INTENSE)"],
-  },
-  {
-    title: "LOCKED CHANNEL MC — MAHORAGA 700K STYLE 2.5D PUPPET",
-    cols: ["IDLE SMIRK", "AWAKENED POWER EYES", "SHOCK RECOIL", "PAIN WINCE"],
-  },
-  {
-    title: "FULL CAST CANON HEIGHT & STYLE LINEUP",
-    cols: ["GUEST SVG CHARACTER", "LOCKED CHANNEL MC (~1.74m)"],
-  },
-  {
-    title: "GUEST CHARACTER — LIVE FACIAL EXPRESSIONS (SET A)",
-    cols: ["SMIRK", "GRIN", "SHOUT (BATTLE CRY)", "SHOCK"],
-  },
-  {
-    title: "GUEST CHARACTER — LIVE FACIAL EXPRESSIONS (SET B)",
-    cols: ["INTENSE", "SERIOUS", "WINCE (> <)", "SMUG CLOSED (^ ^)"],
-  },
-  {
-    title: "CAST HAND SOCKETS & 3D SIGNATURE PROP ALIGNMENT",
-    cols: ["GUEST HAND / PROP SOCKET", "LOCKED CHANNEL MC HAND STANCE"],
-  },
-];
-
 export const CastSheet3D: React.FC = () => {
   const f = useCurrentFrame();
-  const { width, height } = useVideoConfig();
-  const guestSvgPath = (story as { GUEST_SVG_PATH?: string }).GUEST_SVG_PATH;
-  const [guestPuppets, setGuestPuppets] = useState<AnimePuppet2D[]>(() => []);
-  const [ready, setReady] = useState(!guestSvgPath);
-  const [handle] = useState(() => (guestSvgPath ? delayRender("Load CastSheet3D forged guest SVG") : null));
-
-  useEffect(() => {
-    if (!guestSvgPath || handle === null) return;
-    let alive = true;
-    fetch(staticFile(guestSvgPath))
-      .then((r) => (r.ok ? r.text() : null))
-      .then((svgMarkup) =>
-        svgMarkup
-          ? Promise.all(Array.from({ length: 16 }, () => loadLayeredSVGPuppet(svgMarkup, { heightM: 1.74, pxHeight: 1500 })))
-          : []
-      )
-      .then((list) => {
-        if (alive) {
-          setGuestPuppets(list);
-          setReady(true);
-          continueRender(handle);
-        }
-      })
-      .catch(() => {
-        if (alive) {
-          setReady(true);
-          continueRender(handle);
-        }
-      });
-    return () => {
-      alive = false;
-    };
-  }, [guestSvgPath, handle]);
-
-  const meta = LABELS[Math.max(0, Math.min(LABELS.length - 1, f))];
-  if (!ready) return <AbsoluteFill style={{ background: "#0b0716" }} />;
   return (
-    <AbsoluteFill style={{ background: "#0b0716" }}>
+    <AbsoluteFill style={{ background: "#120e1e" }}>
       <ThreeCanvas
-        width={width}
-        height={height}
-        shadows
+        width={1600}
+        height={1000}
         gl={{ antialias: false, stencil: false, powerPreference: "high-performance", toneMappingExposure: 1.0 }}
-        camera={{ fov: 34, near: 0.1, far: 150 }}
+        camera={{ fov: 38, near: 0.1, far: 120 }}
       >
-        <StudioScene guestPuppets={guestPuppets} />
+        <StudioScene />
       </ThreeCanvas>
-      <div
-        style={{
-          position: "absolute",
-          top: 18,
-          left: 28,
-          right: 28,
-          fontFamily: "sans-serif",
-          fontSize: 22,
-          fontWeight: 800,
-          color: "#f4ecff",
-          textShadow: "0 2px 10px rgba(0,0,0,0.85)",
-          pointerEvents: "none",
-        }}
-      >
-        {meta.title}
-      </div>
-      <div
-        style={{
-          position: "absolute",
-          bottom: 18,
-          left: 28,
-          right: 28,
-          display: "grid",
-          gridTemplateColumns: `repeat(${meta.cols.length}, 1fr)`,
-          gap: 12,
-          fontFamily: "sans-serif",
-          pointerEvents: "none",
-        }}
-      >
-        {meta.cols.map((c, idx) => (
-          <div
-            key={idx}
-            style={{
-              textAlign: "center",
-              fontFamily: "sans-serif",
-              fontSize: 15,
-              fontWeight: 700,
-              color: "#e9dcff",
-              background: "rgba(18, 12, 34, 0.72)",
-              padding: "6px 10px",
-              borderRadius: 8,
-              border: "1px solid rgba(180, 120, 255, 0.35)",
-            }}
-          >
-            {c}
-          </div>
-        ))}
-      </div>
+      <AbsoluteFill style={{ pointerEvents: "none", justifyContent: "flex-start", alignItems: "center", paddingTop: 22 }}>
+        <div
+          style={{
+            background: "rgba(13,12,18,0.88)",
+            color: "#ffe866",
+            fontFamily: "'Arial Black', sans-serif",
+            fontSize: 24,
+            padding: "10px 22px",
+            borderRadius: 10,
+            border: "2px solid #ffffff",
+          }}
+        >
+          {PLATE_TITLES[Math.max(0, Math.min(6, f))]}
+        </div>
+      </AbsoluteFill>
     </AbsoluteFill>
   );
 };

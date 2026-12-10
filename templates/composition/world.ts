@@ -1,6 +1,8 @@
-// Voidmetric v4.0 Custom-Only Painted 3D World & Bespoke VFX Starter (ZERO Hardcoded Rooms or VFX Presets!)
-// Build EVERY location, painted texture (`makePaintedMat`/`makeEnvTex`/`hash01`), custom lighting mood (`makeLightPreset`),
-// and bespoke 3D shader/particle effect (`createCustomVFXMat`/`NOISE_GLSL`/`setNoInkTree`/`getGlowSpriteTex`) uniquely for each episode!
+// Voidmetric v8.3 Original Shinkai/MAPPA Anime 3D World & Bespoke VFX Starter!
+// Build EVERY location using our original Japanese/Shonen anime 3D kit (`world_kit_core.ts`, `paint3d_core.ts`:
+// `ANIME_LOOKS`, `Batch`, `addAnimeTower`, `addAnimeTree`, `addUtilityPole`, `addToriiGate`, `createVendingMachine3D`,
+// `createAnimeNeonSign3D`, `animeCloudHD`, `createExplainerBoard3D`, `createRetroTV3D`, `createStoreSign3D`)
+// and pure code-drawn multi-angle cast (`EpisodeCast` -> `VoidmetricStage` in `cast.ts`)!
 import * as THREE from "three";
 import { TONE, CHAR, untone } from "../bridge/shade";
 import { NOINK } from "../bridge/ink";
@@ -13,6 +15,8 @@ import { EpisodeCast } from "./cast";
 import type { AnimePuppet2D } from "./puppet2d_core";
 import { ANIME_LIGHT } from "./anime_mat_core";
 import { readPlaybackState, readSceneFraming, type ReadSceneAsset, type SceneFraming } from "./scene_framing";
+import { Batch, ANIME_LOOKS, addAnimeTower, addAnimeTree, animeCloudHD } from "./world_kit_core";
+void Batch; void ANIME_LOOKS; void addAnimeTower; void addAnimeTree; void animeCloudHD;
 
 const rad = (d: number) => (d * Math.PI) / 180;
 
@@ -169,7 +173,7 @@ export class EpisodeWorld {
     const lightBlendAt = (story as { lightBlendAt?: (id: number, f: number) => LightBlend | undefined }).lightBlendAt;
     const light = blendEpisodeLight(lightForShot(shotId, presentationFrame), lightBlendAt?.(shotId, presentationFrame));
     const L = this.applyLight(light, cam, look, scene);
-    this.cast.update(shotId, f, cam, L.actorShadow);
+    this.cast.update(shotId, f, cam, L.actorShadow, this.skyU.sunDir.value);
     this.root.updateMatrixWorld(true);
     return look;
   }

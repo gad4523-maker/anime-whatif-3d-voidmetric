@@ -1,10 +1,10 @@
-# Voidmetric `v6.5` — Master Prompt (Codex / Gemini Tasks, Zero-Bridge High-ROI Flow)
+# Voidmetric `v8.3` — Master Prompt (Codex / Gemini Tasks, Zero-Bridge High-ROI Flow)
 
-Copy the block below into a **new** Codex or Gemini Tasks conversation. Fill in `[MODE]` and `[CHARACTER]`, attach any upfront reference images or voiceover (or wait for the agent's Stage 3 `REFERENCE_REQUEST.md` checklist), and send.
+Copy the block below into a **new** Codex or Gemini Tasks conversation. Fill in `[MODE]` and `[CHARACTER]`, attach any upfront study reference images or voiceover (or wait for the agent's Stage 3 `REFERENCE_REQUEST.md` checklist), and send.
 
 **Your simple 2-step workflow:**
-1. **In Codex / Gemini Tasks:** Paste this prompt -> it runs full-canon research, builds viral Mahoraga-style 2.5D layered SVG characters (unbroken GPU-bendable elbows & knees, separate hands, 100% code-driven live expressions!), real 3D signature props, bespoke worlds, Studio Sakuga Cel VFX, camera pacing, subtitles, and fallback physical audio -> hands you **`episode_<slug>_pc_bundle.zip`** + copy-paste **Voice / SFX / BGM prompts**.
-2. **On Your PC (`Voidmetric PC Render Studio v6.5`, `http://127.0.0.1:7860`):**
+1. **In Codex / Gemini Tasks:** Paste this prompt -> it runs full-canon research, builds **100% pure code-drawn multi-angle characters** (`voidmetric_rig_core.ts`, matching `references/artstyle_reference_master.jpg`, zero image generators!), **original Shinkai/MAPPA anime 3D worlds** (`world_kit_core.ts`), Studio Sakuga Cel VFX, fast-cut `1.6–2.0 s` camera pacing, in-world explainer boards, subtitles, and fallback physical audio -> hands you **`episode_<slug>_pc_bundle.zip`** + copy-paste **Voice / SFX / BGM prompts**.
+2. **On Your PC (`Voidmetric PC Render Studio v8.3`, `http://127.0.0.1:7860`):**
    - Drop the `.zip` into **Tab 1 (`Render Studio`)**
    - Generate voice (`Kokoro-82M`), SFX (`MOSS-SFX`), and music (`ACE-Step 1.5`) in **Tab 4 (`Local AI Audio`)** -> click **Inject into Episode** & re-master `-14.5 LUFS` (auto-updates provenance & re-seals sealed bundles!)
    - Click **Start PC Render** -> native **2K (`1440×2560`, 30 fps)** MP4 on your RTX 4060!
@@ -12,7 +12,7 @@ Copy the block below into a **new** Codex or Gemini Tasks conversation. Fill in 
 ---
 
 ```text
-Clone https://github.com/gad4523-maker/anime-whatif-3d-voidmetric.git and read SKILL.md completely. Run Voidmetric v6.5 (`cloud-1080p` Look-Check settings: EFFECT_MSAA=2, --gl=swangle, --concurrency=1).
+Clone https://github.com/gad4523-maker/anime-whatif-3d-voidmetric.git and read SKILL.md completely. Run Voidmetric v8.3 (`cloud-1080p` Look-Check settings: EFFECT_MSAA=2, --gl=swangle, --concurrency=1).
 
 MODE: [OVERNIGHT_AUTOPILOT | INTERACTIVE | FAST_REDO]
 Topic: "What If You Woke Up With [CHARACTER]'s [POWER / ABILITY]?"
@@ -25,7 +25,7 @@ HIGH-ROI WORKFLOW RULES (STRICT)
    - Write a 52–62s (150–175 word) script. Open with a power-specific paradox in 16 words or fewer and two distinct visual changes by f84. Map every sentence to visible action and earn the final payoff through the canon mechanic.
    - Include:
      * `On-Screen Named Cast Roster` + **`On-Screen Signature Powers, Props & Visual Mechanics`** (lock exact canon visual appearance, materials, optical clarity, hand socket orientation, and key environmental nouns of EVERY signature ability/domain/weapon/prop!)
-     * **Explicit Stage 3 Visual Reference & `ref_pack/` Gate:** Populate `projects/<slug>/ref_pack/REFERENCE_REQUEST.md`, `manifest.json`, and `cast/<char_id>/landmarks.json` (`references/REF_PACK_SPEC.md`), separating `link_only`/`private_study` research from `bake_allowed`/`release_allowed` files (`check-ref-pack --manifest ...`). BEFORE starting Stage 4, ALWAYS present the itemized request asking me for: (a) **Every Named Character & Outfit/Form Variant** (Google Flow **Nano Banana 3 SVG Editor** layered `.svg` exports OR 2D reference images to convert into SVG layers), (b) **Signature Powers/VFX/Hand-Signs**, (c) **Held 3D Weapons & Hero Props**, (d) **All `3+` Set Environments & Lighting Mood**, and (e) **Voiceover Audio** + spoiler sign-off. In `MODE: INTERACTIVE`, STOP at Stage 3 until I reply; in `MODE: OVERNIGHT_AUTOPILOT`, pause once at Stage 3 to ask unless I already attached refs or explicitly stated `"skip refs / use canon defaults"` (carrying unresolved commercial gates forward as `DRAFT` blockers).
+     * **Explicit Stage 3 Visual Reference & `ref_pack/` Gate:** Populate `projects/<slug>/ref_pack/REFERENCE_REQUEST.md`, `manifest.json`, and `cast/<char_id>/landmarks.json` (`references/REF_PACK_SPEC.md`), separating `link_only`/`private_study` research from `bake_allowed`/`release_allowed` files (`check-ref-pack --manifest ...`). BEFORE starting Stage 4, ALWAYS present the itemized request asking me for: (a) **Study References for Every Named Character & Outfit/Form Variant** (drawn 100% in code via `voidmetric_rig_core.ts` matching `references/artstyle_reference_master.jpg`), (b) **Signature Powers/VFX/Hand-Signs**, (c) **Held 3D Weapons & Hero Props**, (d) **All `3+` Anime Set Environments & Lighting Mood**, and (e) **Voiceover Audio** + spoiler sign-off. In `MODE: INTERACTIVE`, STOP at Stage 3 until I reply; in `MODE: OVERNIGHT_AUTOPILOT`, pause once at Stage 3 to ask unless I already attached refs or explicitly stated `"skip refs / use canon defaults"` (carrying unresolved commercial gates forward as `DRAFT` blockers).
      * Ready-to-copy-paste **Voidmetric Studio Tab 4 Prompts**:
        1) Clean Narrator Script (`Kokoro-82M` or rights-cleared recording — NEVER stock noncommercial `F5-TTS` weights in commercial releases; record chosen take in `voice/vo_takes.json`)
        2) 5–8 bespoke `MOSS-SoundEffect-v2.0` SFX prompts (with target cue filenames & timestamps)

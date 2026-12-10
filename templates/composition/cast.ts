@@ -11,6 +11,7 @@ import { buildMCPuppet2D } from "./puppet2d_mc";
 import { buildGuestPuppet2D } from "./puppet2d_guest";
 import { VoidmetricStage, RigPlace, RigFxPlace, lidAt, strikeK, reactAt } from "./voidmetric_rig_core";
 import { EPISODE_POWER_COLOR } from "./story";
+export { HERO_SPEC, CAST_SPECS } from "./cast_specs";
 
 export { lidAt, strikeK, reactAt };
 export type { RigPlace, RigFxPlace };

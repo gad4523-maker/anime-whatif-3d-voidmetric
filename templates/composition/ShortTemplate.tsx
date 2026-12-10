@@ -1,4 +1,4 @@
-// Voidmetric v4.1 Anime What-If 3D Short — Remotion + Three.js + 35mm Optical Finishing & Sakuga Composition!
+// Voidmetric v8.3 Anime What-If 2.5D/3D Short — Remotion + Three.js + 35mm Optical Finishing & Sakuga Composition!
 // Post-processing chain:
 //   InkPass (world layer 0 only) -> LensBlur.pre -> LensBlur.main -> HDR AnamorphicStreak -> 6-level HDR Mipmap BloomEffect ->
 //   WhipBlur (16-tap directional blur on fast whip pans) -> ToneMappingEffect(NEUTRAL) -> GradeEffect ->

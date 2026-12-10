@@ -258,7 +258,7 @@ MANAGED_EPISODE_AUDIO_ENGINE_FILES = (
     ("audio/dsp.py", "dsp.py"),
 )
 PROTECTED_AUTHORED_FILES = (
-    "story.ts", "cast.ts", "world.ts", "puppet2d_guest.ts", "subtitles_data.ts",
+    "story.ts", "cast.ts", "cast_specs.ts", "world.ts", "puppet2d_guest.ts", "subtitles_data.ts",
     "directing_data.ts", "EpisodeShort.tsx", "CastSheet3D.tsx",
     "SCRIPT.md", "LORE_FACT_SHEET.md", "PLAN.md", "audio_cues.json",
 )
@@ -380,7 +380,7 @@ def cmd_init_episode(args: argparse.Namespace) -> None:
     starter = TEMPLATES_DIR / "starter-remotion"
     bootstrap = args.bootstrap_remotion or not (remotion_root / "package.json").exists()
     if bootstrap:
-        for rel in ["package.json", "remotion.config.ts", "tsconfig.json", "src/index.ts", "src/voidmetric_deps.d.ts"]:
+        for rel in ["package.json", "package-lock.json", "remotion.config.ts", "tsconfig.json", "src/index.ts", "src/voidmetric_deps.d.ts"]:
             copy_if_missing(starter / rel, remotion_root / rel)
     else:
         copy_if_missing(
@@ -447,6 +447,7 @@ def cmd_init_episode(args: argparse.Namespace) -> None:
         "paint3d_core.ts",
         "world_kit_core.ts",
         "lights.ts",
+        "cast_specs.ts",
         "subtitles_data.ts",
         *(["LookCheck3D.tsx", "story.ts", "cast.ts", "world.ts", "scene_framing.ts"] if production else []),
     ]:
@@ -536,7 +537,7 @@ def cmd_init_episode(args: argparse.Namespace) -> None:
             "1. If on a fresh cloud sandbox, run `npm install` in remotion_root and `pip install numpy scipy pillow`.",
             "2. Complete Canon Fact-Check & fill LORE_FACT_SHEET.md (flagging any manga spoilers).",
             "3. Draft SCRIPT.md (150-175 words, 52-62 s), fill ref_pack/REFERENCE_REQUEST.md + ref_pack/manifest.json + landmarks.json, ask the user for needed 2D character (front/3-4/profile/back), power/VFX, prop & 3+ environment refs (unless skipped), and pass check-script --strict + check-ref-pack.",
-            "4. Export layered character `.svg` files via Google Flow Nano Banana 3 SVG Editor into `public/assets/characters/`, wire `puppet2d_guest.ts`, attach any 3D signature props (`backSocket` / `handR` / `handL`), and get `CastSheet3D` turnaround approval.",
+            "4. Author every named character, villain, or monster `CharacterSpec` in `cast_specs.ts` (`voidmetric_rig_core.ts`, locked flat-cel thick-ink artstyle — ZERO image generators), attach any 3D signature props (`props3d_core.ts`), and get `CastSheet3D` turnaround & expression approval.",
             "5. Lock PLAN.md after voice alignment and run check-blueprint, then rerun init-episode with --start-production.",
             "6. Author the locked shots and run check-framing --story-ts --plan, check-camera, and EpisodeLookCheck3D.",
             "7. Render via `render-cloud` (cloud-1080p) or native EpisodeShort2K (local-2k), then run `qa-audit`.",

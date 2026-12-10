@@ -1,4 +1,4 @@
-# Voidmetric Independent Blinded Reviewer Prompt (`v6.5`)
+# Voidmetric Independent Blinded Reviewer Prompt (`v8.3`)
 
 Copy and run this prompt in a **separate Reviewer agent / session** (the Builder **MUST NOT** self-approve their own candidate). Freeze the commit hash, workspace inputs, `out/shots.json`, and `episode.json` manifest before handing off.
 
