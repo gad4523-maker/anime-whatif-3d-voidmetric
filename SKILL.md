@@ -13,11 +13,11 @@ description: >-
    manifest sealing.
  ---
 
-# Anime What-If 2.5D/3D Short — Voidmetric `v8.0` Pure Code-Drawn Multi-Angle Anime Rigs, Hand-Painted 3D Worlds & Local AI Audio Pipeline
+# Anime What-If 2.5D/3D Short — Voidmetric `v8.1` Pure Code-Drawn Original Artstyle (`artstyle_reference_master.jpg`), Painted 3D Worlds & Local AI Audio Pipeline
 
 ## Overview
 
-Produces viral **~60-second vertical 30 fps 2.5D Anime explainer Shorts** (preserving our original 700K-view Mahoraga / Saitama anime-cartoon artstyle — NEVER copied wire-stickmen!) with **ZERO image generators for characters**: **100% pure code-drawn multi-angle Canvas2D anime rigs (`voidmetric_rig_core.ts`)** (front/3-4 + true side-profile with planted 2-bone IK stride, filled ink-outlined sleeves & trousers, 5-finger gloved hands, cuffed boots, versatile `CharacterSpec` for ANY anime character or monster, 14 expressions, 4-frame shaped blinks, and unlimited crowd pooling) lit inside **hand-painted cel-outlined 3D worlds (`paint3d_core.ts` + `world_kit_core.ts`)** with **physical unlit `NOINK` 3D in-world explainer boards**, **real 3D signature hero props**, fast-cut `1.6–2.0 s` camera rhythm, and **Voidmetric PC Render Studio** (2K GPU Renderer + Commercial-Safe Local RTX 4060 AI Audio Studio).
+Produces viral **~60-second vertical 30 fps 2.5D Anime explainer Shorts** locked to our **official flat-cel thick-ink channel artstyle** ([`references/artstyle_reference_master.jpg`](references/artstyle_reference_master.jpg) & [`references/voidmetric_v8_1_artstyle_proof.png`](references/voidmetric_v8_1_artstyle_proof.png) — bold uniform `#0d0c12` black ink, crisp flat cel fills, angular V-chin or oval/monster anime heads with neck & ears, layered back-hair tufts, almond anime eyes with catchlight dot, boxy patterned torsos, color-blocked filled sleeves, round cartoon ball-ring hands, vertical filled trousers, and scalloped/cuffed boots — NEVER copied wire-stickmen and ZERO image generators for characters!) rendered via **`voidmetric_rig_core.ts`** inside **hand-painted cel-outlined 3D worlds (`paint3d_core.ts` + `world_kit_core.ts`)** with **physical unlit `NOINK` 3D in-world explainer boards**, **real 3D signature hero props**, fast-cut `1.6–2.0 s` camera rhythm, and **Voidmetric PC Render Studio** (2K GPU Renderer + Commercial-Safe Local RTX 4060 AI Audio Studio).
 
 **ONLY two channel-identity elements stay locked across episodes:**
 1. **Recurring 2.5D Channel MC Puppet** (`puppet2d_mc.ts` — Mahoraga 700K spiky-hair hoodie style, or custom `mc_master.svg`)

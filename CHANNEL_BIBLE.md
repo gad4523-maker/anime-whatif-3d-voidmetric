@@ -4,11 +4,16 @@ Maintain this log across every episode so your channel builds an unmistakable, c
 
 ---
 
-## Locked Channel Identity
-- **Channel Face (Locked 2.5D MC Puppet):** `templates/puppets2d/puppet2d_mc.ts` (viral 700K-view Mahoraga style — spiky dark hair, crisp geometric anime jaw, dark open zip hoodie over white tee, slim pants, golden power-eye toggle, articulated arms/hands/head, full `setSaturation`/`setExpr`/`backSocket`, or optional Nano Banana 3 `mc_master.svg`).
-- **Visual Style:** 2.5D Layered SVG Characters (`Google Flow Nano Banana 3 SVG Editor`, lit via `makePuppetCardMat` / `cardshade`) inside `mromidev`-style cel-outlined 3D worlds + real 3D signature hero props (`backSocket`/`handR`/`handL`) + 2D comic starbursts / HUD logs (`createAnimeHUDCard`) + 6-level HDR Mipmap Bloom.
-- **Subtitle Brand Style:** Bundled OFL `Montserrat-Black.ttf`, `60px` baseline (`height / 1920` scaled), crisp dark outline + active-word purple/gold karaoke highlight, **NO black background box**, **NO pop-up/bounce animation**.
-- **Audio Brand Spec:** Untouched voiceover, `-14.5 LUFS` integrated master (`48 kHz / 24-bit` → AAC `256k`), episode-authored music drop at the earned mechanism reveal.
+## Locked Channel Identity (`v8.1` — Pure Code-Drawn Original Artstyle)
+- **Official Master Artstyle Reference:** [`references/artstyle_reference_master.jpg`](references/artstyle_reference_master.jpg) + pure-code versatility proof [`references/voidmetric_v8_1_artstyle_proof.png`](references/voidmetric_v8_1_artstyle_proof.png).
+- **Signature Character Look (ZERO Image Generators — `templates/puppets2d/voidmetric_rig_core.ts`):**
+  - **Bold uniform `#0d0c12` black ink outlines** + **razor-clean flat cel fills** (zero muddy radial gradients on clothes/skin, zero copied thin wire-stickmen!).
+  - **Versatile Anime/Monster Head Shapes:** Signature **`angular_mahoraga`** V-chin anime jaw by default (Johnny Joestar / Gojo / Asta / MC), plus `oval` (Saitama), `sharp_shonen`, `square_jaw`, `round_cute`, `tall_stoic`, `monster_horned`, and `curse_skull` — with clean neck, ears, and layered back-hair tufts peeking behind the jaw.
+  - **Expressive Almond Anime Eyes:** Thick flat-topped upper eyelash bar, crisp white sclera, rich colored iris, black pupil, single white specular catchlight dot, crisp L-shaped nose tick, 14 expressions, power eye glares (`dark_determination`, `serious_shadow`, `six_eyes`, `sharingan_ring`, `glow`), and **4-frame shaped blinks** (`lidAt`).
+  - **Clean Silhouette Wardrobe & Limbs:** Tall boxy rounded-rect torso with custom vector patterns (`drawStar5`, straps, hoodies, zippers, armor plates, kimono wraps), smooth outward-curved filled tube sleeves (with optional color-blocking & cuff stripes), iconic **round cartoon ball-ring hands** (`ball` default + `fist`, `point`, `open`, `grip`, `claw`), straight vertical filled trousers, and detailed **scalloped-top spurred or cuffed boots** — supporting **both Front/3-4 AND true Side-Profile planted 2-bone IK stride** (`drawCharacterFront` + `drawCharacterSide`) plus unlimited crowd pooling (`VoidmetricStage`).
+- **World & Explainer Style (`paint3d_core.ts` + `world_kit_core.ts`):** Hand-painted cel-outlined 3D worlds (`facadeHD`, `roofHD`, `stoneHD`, `cobbleHD`, `grassHD`, `planksHD`, `tatamiHD`, `roadHD`, `craterHD`, `Batch`, `addHouse`, `addVeg`), physical unlit `NOINK` 3D in-world explainer boards (`createExplainerBoard3D`, `createRetroTV3D`, `createStoreSign3D`), real 3D signature hero props (`backSocket`/`handR`/`handL`), and fast-cut `1.6–2.0 s` camera rhythm (`pushK` dollies, 7-frame 15 Hz kicks, held 1-second payoff).
+- **Subtitle Brand Style:** Bundled OFL `Montserrat-Black.ttf`, crisp dark outline + active-word highlight, **NO black background box**.
+- **Audio Brand Spec:** Untouched voiceover, `-14.5 to -15.0 LUFS` integrated master (`48 kHz / 24-bit` → AAC `256k`, `<= -1.2 dBTP`), dynamic music dips + comic/impact stops.
 
 ---
 
