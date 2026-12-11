@@ -24,7 +24,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-          python -m pip install --upgrade pip pillow numpy
+          python -m pip install --upgrade pip pillow numpy opencv-python-headless
 
       - name: Check toolchain & helper parity syntax
         run: |
